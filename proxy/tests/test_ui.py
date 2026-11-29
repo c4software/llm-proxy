@@ -64,6 +64,21 @@ def test_unchanged_static_file_is_revalidated_without_its_content(ui):
                          headers={"If-None-Match": '"autre"'}).status_code == 200
 
 
+def test_a_range_request_gets_its_range_even_when_revalidated(page_build):
+    """L'image de la VM Linux est lue par plages (docs/linux.md) : une
+    requête Range rend 206 et la plage, même avec l'ETag en cache — un 304
+    ferait rendre au navigateur la réponse entière, sans plage."""
+    image = page_build.parent / "vendor" / "linux.erofs"
+    image.write_bytes(bytes(range(256)) * 16)
+    c = TestClient(A.app)
+    etag = c.get("/ui/static/vendor/linux.erofs").headers["etag"]
+    for headers in ({"Range": "bytes=16-31"}, {"Range": "bytes=16-31", "If-None-Match": etag}):
+        r = c.get("/ui/static/vendor/linux.erofs", headers=headers)
+        assert r.status_code == 206, headers
+        assert r.content == bytes(range(16, 32)), headers
+        assert r.headers["content-range"] == "bytes 16-31/4096", headers
+
+
 def test_the_page_is_the_build_and_its_assets_are_kept_a_year(page_build):
     """La page est le index.html du build, tel quel, jamais gardée : c'est
     elle qui porte les noms à empreinte de ses fichiers (Vite), gardés un an.

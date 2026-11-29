@@ -1,121 +1,80 @@
-// Le PILOTE de la VM Linux (v86) : le même module au build (state.mjs,
-// sous Node, qui démarre la VM et sauve son état) et dans la page (le
-// Worker du cadre isolé, chat/linux.js), servi sous vendor/linux/vm.js.
+// Le PILOTE de la VM Linux (unkernel) : le même module au build
+// (image.mjs, sous Node, qui vérifie l'image) et dans la page (le Worker
+// worker.mjs), servi sous vendor/linux/vm.js.
 //
-// Tout est passé en ArrayBuffer : v86 ne reçoit jamais d'URL, il ne
-// télécharge rien. La carte réseau (virtio) n'est reliée à rien, sauf
-// `network` : son trafic passe alors par le relais Wisp du proxy (`relay`,
-// une adresse wisps://…, de vraies connexions TCP — ui/linux_relay.py),
-// à défaut par fetch() (le backend « fetch » de v86 : du HTTP vers les
-// sites qui permettent CORS) ; vm.network() la configure dans l'invité.
+// unkernel : le noyau Linux compilé en WebAssembly, les programmes de
+// l'invité (aarch64) émulés par kwemu. L'appelant donne le noyau, l'image
+// du système, les disques et le réseau (le SDK les décrit) ; le pilote
+// mène l'invité : les scripts du modèle par exec() du SDK (un programme
+// sur des tubes, par vsock), le terminal de l'utilisateur par un bash sur
+// un pty (spawn). Chaque conversation a son dossier ; /work y mène.
 //
-//   createVM(V86, files, {memoryMB, network, relay})
-//                                      files : {wasm, bios, vgaBios} et
-//                                      {state} (reprise) ou {bzimage, initrd}
-//   vm.ready()                         la VM répond (après démarrage ou reprise)
-//   vm.exec(script, {timeout, inputs, out})
+//   createVM(UK, {kernel, distro, disks, net, memoryMiB})
+//                                      UK : le module unkernel
+//   vm.ready()                         l'invité répond
+//   vm.open(dossier, {cols, rows, ephemeral})
+//                                      /work → ce dossier ; un terminal neuf
+//                                      (`ephemeral` : sans historique gardé)
+//   vm.exec(script, {timeout, inputs, out, mark})
 //                                      → {log, exitCode, outputs}
-//   vm.readFiles(chemin, {max})        un fichier, ou les fichiers d'un dossier
+//   vm.readFiles(chemin, {maxFiles, maxSize})
+//                                      un fichier, ou les fichiers d'un dossier
 //                                      (récursif, cachés exclus) → [{name, bytes}]
-//   vm.onConsole(fn), vm.type(octets)  le terminal de l'utilisateur (ttyS0)
+//   vm.writeFile(chemin, octets)       un fichier, ses dossiers créés
+//   vm.archive(), vm.restore(octets)   /work en tar.gz, et son contraire
+//   vm.empty(dossier), vm.remove(chemins)
+//
+// Tout ce qui touche /work passe par une FILE : un appel à la fois, et
+// open() attend son tour — un script ne change pas de dossier en route.
+//   vm.onConsole(fn), vm.type(octets)  le terminal de l'utilisateur
+//   vm.onNote(fn)                      un incident à montrer (terminal perdu)
+//   vm.resize(cols, rows), vm.redraw()
 //   vm.typeExec(ligne, {timeout})      une commande TAPÉE dans ce terminal,
 //                                      sous les yeux de l'utilisateur
 //                                      → {log, exitCode} | {busy} | {running, log}
-//   vm.destroy()
-//
-// Le canal du modèle est ttyS1 (l'agent vm-agent, brut, sans écho) ; les
-// scripts et ce qu'ils produisent passent par le dossier 9p de la VM
-// (/mnt/host/.vm, la racine /.vm du système de fichiers 9p de v86), bien
-// plus rapide que le port série (≈ 8 Ko/s).
+//   vm.sync(), vm.destroy()
 
-// Le noyau : console sur ttyS0, silencieux ; `init_on_free` remet à zéro
-// la mémoire libérée, ce qui réduit l'état sauvé une fois compressé.
-export const CMDLINE = "console=ttyS0 quiet loglevel=3 tsc=reliable mitigations=off random.trust_cpu=on "
-  + "init_on_free=on rdinit=/init";
-export const MEMORY_MB = 256;        // 192 au moins : l'initramfs tient en mémoire
+const BASHRC = "/etc/vm-bashrc";     // guest/bashrc, posé dans l'image par image.mjs
+const ROOT = { user: "root" };
+const BOOT_MS = 120_000;             // le démarrage de l'invité, au plus
+const PROMPT_MS = 20_000;            // la première invite d'un terminal neuf, au plus
+const MAX_CAPTURE = 2_000_000;       // caractères gardés d'une commande tapée
 
-// Les options de v86. Une reprise d'état exige les MÊMES périphériques
-// que la VM sauvée (uart1, filesystem, net_device.type) : ne pas les
-// changer sans reconstruire l'état. Le backend réseau, lui, n'est pas dans
-// l'état : relié ou non, c'est la même carte.
-export function createVM(V86, files, { memoryMB = MEMORY_MB, network = false, relay = "" } = {}) {
-  const options = {
-    wasm_fn: async (env) => (await WebAssembly.instantiate(files.wasm, env)).instance.exports,
-    bios: { buffer: files.bios },
-    vga_bios: { buffer: files.vgaBios },
-    memory_size: memoryMB * 1024 * 1024,
-    vga_memory_size: 2 * 1024 * 1024,
-    uart1: true,                     // ttyS1 : le canal du modèle
-    filesystem: {},                  // 9p en mémoire, sans baseurl : rien n'est lu au réseau
-    net_device: { type: "virtio", ...(network ? { relay_url: relay || "fetch" } : {}) },
-    disable_keyboard: true, disable_mouse: true, disable_speaker: true,
-    autostart: true,
-  };
-  if (files.state) options.initial_state = { buffer: files.state };   // zstd, décompressé par v86
-  else Object.assign(options, { bzimage: { buffer: files.bzimage }, initrd: { buffer: files.initrd }, cmdline: CMDLINE });
-  return new VM(new V86(options), !!files.state);
-}
-
-const nonce = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(36)).join("").slice(0, 12);
-// Un nom pour bash, entre apostrophes.
+// Un nom pour sh, entre apostrophes.
 export const quote = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+const nonce = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(36)).join("").slice(0, 12);
+const text = (b) => new TextDecoder().decode(b).trim();
 
-// Le port série du modèle (ttyS1) : ce qu'il écrit, et l'attente d'un repère.
-class Channel {
-  constructor(emulator) {
-    this.emulator = emulator;
-    this.buf = "";
-    this.waiters = [];
-    emulator.add_listener("serial1-output-byte", (b) => {
-      this.buf += String.fromCharCode(b);
-      if (this.buf.length > 65536) this.buf = this.buf.slice(-4096);
-      this.check();
-    });
-  }
-  check() {
-    this.waiters = this.waiters.filter((w) => {
-      const m = w.re.exec(this.buf);
-      if (!m) return true;
-      this.buf = this.buf.slice(m.index + m[0].length);
-      clearTimeout(w.timer);
-      w.resolve(m);
-      return false;
-    });
-  }
-  // Envoie une ligne et attend le repère `re` (au plus `ms`).
-  ask(line, re, ms) {
-    const p = new Promise((resolve, reject) => {
-      const w = { re, resolve };
-      w.timer = setTimeout(() => {
-        this.waiters = this.waiters.filter((x) => x !== w);
-        reject(new Error(`la VM ne répond pas (${re.source})`));
-      }, ms);
-      this.waiters.push(w);
-      this.check();
-    });
-    if (line) this.emulator.serial_send_bytes(1, Uint8Array.from(line, (c) => c.charCodeAt(0)));
-    return p;
-  }
+export async function createVM(UK, { kernel, distro, disks = [], net, memoryMiB }) {
+  const k = await UK.createKernel({ kernel, distro, disks, ...(net ? { net } : {}), ...(memoryMiB ? { memoryMiB } : {}) });
+  return new VM(k);
 }
 
-// Le terminal de l'utilisateur (ttyS0), suivi : son bash émet des
-// séquences OSC 633 que le terminal n'affiche pas (guest/bashrc, comme
-// l'intégration shell de VS Code) — « C » quand une commande part (PS0),
-// « D;<code> » quand l'invite revient (PROMPT_COMMAND). Libre = à
-// l'invite, et rien de tapé depuis par l'utilisateur.
+// Le terminal de l'utilisateur, suivi : son bash émet des séquences
+// OSC 633 que le terminal n'affiche pas (guest/bashrc, comme l'intégration
+// shell de VS Code) — « C » quand une commande part (PS0), « D;<code> »
+// quand l'invite revient (PROMPT_COMMAND). Libre = à l'invite, et rien de
+// tapé depuis par l'utilisateur.
 const OSC = /\x1b\]633;([CD])(?:;(\d+))?\x07/g;
 class Console {
-  constructor(emulator) {
-    this.emulator = emulator;
+  constructor() {
     this.text = "";                  // les octets reçus (latin1), depuis le dernier repère
-    this.busy = false;
+    this.busy = true;                // pas libre avant sa première invite
     this.dirty = false;              // l'utilisateur a tapé depuis l'invite
     this.capture = null;             // une commande tapée par typeExec, attendue
-    emulator.add_listener("serial0-output-byte", (b) => {
-      this.text += String.fromCharCode(b);
-      if (b === 7) this.scan();
-      else if (!this.capture && this.text.length > 4096) this.text = this.text.slice(-64);
-    });
+    this.prompted = new Promise((resolve) => { this.onPrompt = resolve; });
+  }
+  feed(bytes) {
+    let s = "";
+    for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    this.text += s;
+    const c = this.capture;
+    if (c && c.started && this.text.length - c.from > MAX_CAPTURE) {
+      this.text = this.text.slice(-MAX_CAPTURE);
+      c.from = 0;
+    }
+    if (bytes.includes(7)) this.scan();
+    else if (!c && this.text.length > 4096) this.text = this.text.slice(-64);
   }
   scan() {
     OSC.lastIndex = 0;
@@ -128,9 +87,12 @@ class Console {
       } else {
         this.busy = false;
         this.dirty = false;
-        if (c && c.started) {
+        this.onPrompt();
+        // Sans « C » : une ligne sans commande (vide, un commentaire) ; bash
+        // n'émet pas PS0, l'invite revient seule.
+        if (c) {
           this.capture = null;
-          c.resolve({ text: this.text.slice(c.from, m.index), exitCode: Number(m[2] || 0) });
+          c.resolve({ text: c.started ? this.text.slice(c.from, m.index) : "", exitCode: Number(m[2] || 0) });
         }
       }
       end = m.index + m[0].length;
@@ -138,6 +100,13 @@ class Console {
     const c = this.capture;
     const keep = c && c.started ? c.from : end;
     if (keep) { this.text = this.text.slice(keep); if (c && c.started) c.from = 0; }
+  }
+  // Le shell s'est terminé (un `exit` tapé) : la commande attendue aussi.
+  end(exitCode) {
+    this.onPrompt();                 // plus d'invite à attendre
+    const c = this.capture;
+    this.capture = null;
+    if (c) c.resolve({ text: c.started ? this.text.slice(c.from) : "", exitCode });
   }
   idle() { return !this.busy && !this.dirty && !this.capture; }
 }
@@ -153,128 +122,203 @@ function plain(latin1) {
 }
 
 class VM {
-  constructor(emulator, restored) {
-    this.emulator = emulator;
-    this.restored = restored;
-    this.channel = new Channel(emulator);
-    this.console = new Console(emulator);
+  constructor(kernel) {
+    this.kernel = kernel;
+    this.console = new Console();
+    this.listeners = [];
+    this.notes = [];
+    this.pty = null;
+    this.dir = "";
+    this.ephemeral = false;
+    this.size = { cols: 80, rows: 24 };
     this.queue = Promise.resolve();
   }
 
-  // Démarrée : l'agent annonce qu'il est prêt. Reprise : il répond déjà,
-  // mais l'horloge est celle du build et l'aléa celui de toutes les copies
-  // de l'état — `init` les remet.
-  async ready(ms = 120_000) {
-    if (!this.restored) { await this.channel.ask("", /__AGENT_READY__\r?\n/, ms); return; }
-    await new Promise((r) => this.emulator.add_listener("emulator-loaded", r));
-    await this.channel.ask("ping\n", /__PONG__\r?\n/, ms);
-    const hex = Array.from(crypto.getRandomValues(new Uint8Array(64)), (b) => b.toString(16).padStart(2, "0")).join("");
-    await this.channel.ask(`init ${Math.floor(Date.now() / 1000)} ${hex}\n`, /__INIT_OK__\r?\n/, 20_000);
+  // `fn` à son tour dans la file.
+  serial(fn) {
+    const run = this.queue.then(fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+  // Un programme de la file qui doit réussir : sa sortie, ou une Error.
+  async must(script, input) {
+    const r = await this.sh(script, { input });
+    if (r.exitCode) throw new Error(text(r.stderr) || `code ${r.exitCode}`);
+    return r.stdout;
   }
 
-  // Le réseau dans l'invité (VM créée avec `network`) : la carte, et les
-  // adresses fixes de la passerelle de v86, `fetch` ou Wisp (192.168.86.1,
-  // qui répond aussi au DNS, par DoH) — sans DHCP, qui voudrait le module af_packet.
-  // Rend vrai si la route est posée.
-  async network() {
-    const r = await this.exec("modprobe virtio_net 2>/dev/null; ip link set eth0 up "
-      + "&& ip addr add 192.168.86.100/24 dev eth0 2>/dev/null; ip route replace default via 192.168.86.1 "
-      + "&& echo 'nameserver 192.168.86.1' > /etc/resolv.conf", { timeout: 30 });
-    return r.exitCode === 0;
+  // Un programme de l'invité, en root, hors de /work : {stdout, stderr,
+  // exitCode} en octets.
+  async sh(script, { input, ms = 300_000, maxBuffer = 256e6 } = {}) {
+    const r = await this.kernel.exec("sh", ["-c", script], { ...ROOT, cwd: "/", input, encoding: "buffer", maxBuffer,
+                                                            timeout: BOOT_MS, signal: AbortSignal.timeout(ms) });
+    return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode ?? 128 + (r.signal || 9) };
   }
 
-  // Un fichier du dossier 9p (/.vm/<nom>), ou null s'il n'existe pas
-  // (read_file refuse aussi un fichier vide : il vaut alors des octets vides).
-  async read(name) {
-    const fs = this.emulator.fs9p;
-    if (fs.SearchPath(`/.vm/${name}`).id === -1) return null;
-    try { return await this.emulator.read_file(`/.vm/${name}`); } catch { return new Uint8Array(0); }
+  // /work → le dossier de la conversation, et /out → /work/out ; refait à
+  // chaque appel (l'utilisateur a pu les effacer).
+  links() {
+    const d = quote(this.dir);
+    return `mkdir -p ${d}/out && { [ "$(readlink /work)" = ${d} ] || { rm -rf /work && ln -s ${d} /work; }; } `
+      + `&& { [ "$(readlink /out)" = /work/out ] || { rm -rf /out && ln -s /work/out /out; }; }`;
+  }
+
+  // L'invité répond (le serveur de sessions attendu BOOT_MS au plus).
+  async ready() {
+    const r = await this.sh("true", { ms: BOOT_MS });
+    if (r.exitCode) throw new Error(`la VM ne démarre pas : ${text(r.stderr)}`);
+  }
+
+  // /work → `dir` ; un terminal neuf, dans /work.
+  open(dir, { cols, rows, ephemeral = false } = {}) {
+    return this.serial(async () => {
+      if (cols && rows) this.size = { cols, rows };
+      this.dir = dir;
+      this.ephemeral = ephemeral;
+      await this.must(this.links());
+      const old = this.pty;
+      this.pty = null;
+      if (old) await old.close().catch(() => {});
+      await this.terminal();
+    });
+  }
+
+  // Le terminal relancé après un `exit` : dans la file, s'il est toujours le
+  // sien (ni open() ni destroy() entre-temps).
+  respawn(pty) {
+    return this.serial(async () => {
+      if (this.pty !== pty || this.dead) return;
+      this.pty = null;
+      await this.must(this.links());
+      await this.terminal();
+    }).catch((e) => { for (const fn of this.notes) fn(`terminal perdu : ${e.message}`); });
+  }
+
+  // Un bash interactif sur un pty, rendu à sa première invite ; relancé
+  // s'il se termine (`exit`).
+  async terminal() {
+    // PWD : bash montre /work, pas le dossier où il mène ; une conversation
+    // éphémère (incognito) ne laisse pas d'historique.
+    const env = { PWD: "/work", ...(this.ephemeral ? { HISTFILE: "/dev/null" } : {}) };
+    const pty = await this.kernel.spawn("bash", ["--rcfile", BASHRC, "-i"], { ...ROOT, cwd: "/work", env, ...this.size });
+    this.pty = pty;
+    const con = this.console = new Console();
+    (async () => {
+      const reader = pty.output.getReader();
+      for (;;) {
+        const { value, done } = await reader.read().catch(() => ({ done: true, value: undefined }));
+        if (done) break;
+        con.feed(value);
+        for (const fn of this.listeners) fn(value);
+      }
+      const end = await pty.ended.catch(() => null);
+      con.end(end && end.type === "exit" ? end.code : 1);
+      this.respawn(pty);
+    })();
+    let timer;
+    await Promise.race([con.prompted, new Promise((r) => { timer = setTimeout(r, PROMPT_MS); })]);
+    clearTimeout(timer);
   }
 
   /**
    * Un script bash, dans /work, sans entrée, tué après `timeout` secondes
    * (code 137). `inputs` ([{name, bytes}]) : posés sous /work avant, à leur
    * chemin. `out` : les fichiers qu'il a écrits sous /out pendant l'appel
-   * sont rendus ({name, bytes}) — ils y RESTENT : /out est /work/out, gardé
-   * avec /work. Un appel à la fois (les suivants attendent).
+   * sont rendus ({name, bytes}) — ils y RESTENT : /out est /work/out.
+   * Un appel à la fois (les suivants attendent).
    *
    * `mark` : pour un script tapé dans le terminal (typeExec), l'appel est
    * en deux temps — un exec qui pose le repère `mark` (sans `out`), puis,
    * après la commande, un exec qui rend /out depuis ce repère (`out`).
    */
   exec(script, { timeout = 60, inputs = [], out = false, mark = "" } = {}) {
-    const run = this.queue.then(() => this.run(script, timeout, inputs, out, mark));
-    this.queue = run.catch(() => {});
-    return run;
+    return this.serial(() => this.run(script, timeout, inputs, out, mark));
   }
 
   async run(script, timeout, inputs, out, mark) {
     const id = nonce();
-    const enc = new TextEncoder();
     const since = `/tmp/.vm-mark-${(mark || id).replace(/[^a-z0-9]/g, "")}`;
-    // Le relevé de /out : chaque fichier, sa date (à la nanoseconde) et sa
-    // taille — `find -newer` de busybox compare à la seconde.
+    const tmp = `/tmp/.vm-${id}`;
+    // Le relevé de /out : chaque fichier, sa date (à la nanoseconde) et sa taille.
     const listing = "(cd /work/out && find . -type f -exec stat -c '%y|%s|%n' {} + 2>/dev/null)";
-    // /out est /work/out : ce qui y est produit reste dans la VM, gardé.
-    const lines = ["mkdir -p /work/out",
-      "[ -L /out ] || { cp -a /out/. /work/out/ 2>/dev/null; rm -rf /out; ln -s /work/out /out; }",
-      // (« # » : une ligne témoin — un relevé vide ferait tout filtrer à `grep -f`.)
-      ...(!mark || !out ? [`{ echo '#'; ${listing}; } > ${since}`] : []), "cd /work"];
-    for (const [k, f] of inputs.entries()) {
-      await this.emulator.create_file(`/.vm/${id}.in${k}`, f.bytes);
-      const dest = quote(`/work/${f.name}`);
-      lines.push(`mkdir -p "$(dirname ${dest})" && mv /mnt/host/.vm/${id}.in${k} ${dest}`);
+    await this.must(this.links()).catch((e) => { throw new Error(`/work : ${e.message}`); });
+    for (const f of inputs) {
+      await this.put(`/work/${f.name}`, f.bytes).catch((e) => { throw new Error(`« ${f.name} » : ${e.message}`); });
     }
-    await this.emulator.create_file(`/.vm/${id}.user`, enc.encode(script));
-    // Les erreurs du script vont au journal ; l'avis « Killed » de ce bash-ci, nulle part.
-    lines.push(`{ timeout -s KILL ${Math.max(1, Math.round(timeout))} bash /mnt/host/.vm/${id}.user </dev/null 2>&1; } 2>/dev/null`,
-               "rc=$?");
+    await this.must(`cat > ${tmp}.sh`, script);
+    // Le relevé n'est posé que s'il sert : un appel avec `out`, ou le repère
+    // d'un script tapé (« # » : une ligne témoin — un relevé vide ferait tout
+    // filtrer à `grep -f`).
+    const lines = [...((out && !mark) || (mark && !out) ? [`{ echo '#'; ${listing}; } > ${since}`] : []), "cd /work",
+      // Les erreurs du script vont à la sortie ; l'avis « Killed » de ce bash-ci, nulle part.
+      `{ timeout -s KILL ${Math.max(1, Math.round(timeout))} bash ${tmp}.sh </dev/null 2>&1; } 2>/dev/null`,
+      "rc=$?", `rm -f ${tmp}.sh`];
     if (out) {
       // Les fichiers de /out neufs ou changés depuis le relevé : rendus, et gardés.
       lines.push(`touch ${since}; ${listing} | grep -vxF -f ${since} | sed 's/^[^|]*|[^|]*|//' > ${since}.new; `
-        + `[ -s ${since}.new ] && (cd /work/out && tar -cf /mnt/host/.vm/${id}.tar -T ${since}.new); `
-        + `rm -f ${since} ${since}.new`);
+        + `[ -s ${since}.new ] && (cd /work/out && tar -cf ${tmp}.tar -T ${since}.new); rm -f ${since} ${since}.new`);
     }
     lines.push("exit $rc");
-    await this.emulator.create_file(`/.vm/${id}.sh`, enc.encode(lines.join("\n") + "\n"));
-    let m;
-    try {
-      // L'agent laisse une marge : les fichiers fournis et /out passent hors délai.
-      m = await this.channel.ask(`${id} ${Math.round(timeout) + 120}\n`, new RegExp(`__END_${id}_(\\d+)__\\r?\\n`),
-                                 (timeout + 180) * 1000);
-      const log = (await this.read(`${id}.log`)) || new Uint8Array(0);
-      const tar = out ? await this.read(`${id}.tar`) : null;
-      return { log, exitCode: Number(m[1]), outputs: tar ? untar(tar) : [] };
-    } finally {
-      if (m) await this.channel.ask(`done ${id}\n`, new RegExp(`__DONE_${id}__\\r?\\n`), 20_000).catch(() => {});
+    // Une marge : les fichiers fournis et /out passent hors délai.
+    const r = await this.kernel.exec("bash", ["-c", lines.join("\n")], { ...ROOT, cwd: "/", encoding: "buffer",
+      maxBuffer: 160e6, signal: AbortSignal.timeout((timeout + 120) * 1000) });
+    let outputs = [];
+    if (out) {
+      const t = await this.sh(`[ -f ${tmp}.tar ] && cat ${tmp}.tar; rm -f ${tmp}.tar`);
+      outputs = t.stdout.length ? untar(t.stdout) : [];
     }
+    return { log: r.stdout, exitCode: r.exitCode ?? 128 + (r.signal || 9), outputs };
   }
 
   /**
    * Un fichier (chemin absolu), ou les fichiers d'un dossier — récursif,
-   * fichiers et dossiers cachés exclus, `maxFiles` au plus, de moins de
-   * `maxSize` octets — en une archive tar passée par le 9p ; noms absolus.
+   * fichiers et dossiers cachés de ce dossier exclus, `maxFiles` au plus,
+   * de moins de `maxSize` octets — en une archive tar ; noms absolus.
    * Lève une Error si le chemin n'existe pas.
    */
-  async readFiles(path, { maxFiles = 500, maxSize = 1_000_000 } = {}) {
-    const q = quote(path);
-    const r = await this.exec(`[ -e ${q} ] || { echo "« ${path.replace(/"/g, "")} » n'existe pas"; exit 2; }; `
-      + `if [ -f ${q} ]; then tar -cf - ${q}; else find ${q} -type f -size -${Math.ceil(maxSize / 1024)}k `
-      + `! -path '*/.*' | sort | head -${maxFiles} | tar -cf - -T -; fi 2>/dev/null`, { timeout: 120 });
-    if (r.exitCode === 2) throw new Error(new TextDecoder().decode(r.log).trim());
-    return untar(r.log).map((f) => ({ name: "/" + f.name.replace(/^\/+/, ""), bytes: f.bytes }));
+  readFiles(path, { maxFiles = 500, maxSize = 1_000_000 } = {}) {
+    return this.serial(async () => {
+      const q = quote(path);
+      await this.must(this.links());
+      const r = await this.sh(`[ -e ${q} ] || { printf '« %s » n’existe pas' ${q} >&2; exit 2; }; `
+        + `[ ! -f ${q} ] || [ "$(stat -Lc %s ${q})" -le ${maxSize} ] || { printf '« %s » : plus de ${maxSize} octets' ${q} >&2; exit 2; }; `
+        + `if [ -f ${q} ]; then tar -chf - ${q}; else find -H ${q} -mindepth 1 -name '.*' -prune -o -type f `
+        + `-size -${Math.ceil(maxSize / 1024)}k -print | sort | head -${maxFiles} | tar -cf - -T -; fi 2>/dev/null`, { ms: 120_000 });
+      if (r.exitCode === 2) throw new Error(text(r.stderr));
+      return untar(r.stdout).map((f) => ({ name: "/" + f.name.replace(/^\/+/, ""), bytes: f.bytes }));
+    });
   }
 
-  // Le terminal de l'utilisateur : ttyS0, ce qu'il affiche et ce qu'il y tape.
-  onConsole(fn) { this.emulator.add_listener("serial0-output-byte", fn); }
+  // Les octets d'un fichier (dossiers créés ; un fichier existant garde ses droits).
+  put(path, bytes) {
+    const q = quote(path);
+    return this.must(`${this.links()} && mkdir -p "$(dirname ${q})" && cat > ${q}`, bytes);
+  }
+  writeFile(path, bytes) { return this.serial(() => this.put(path, bytes)); }
+
+  // /work en tar.gz ; et une archive de ce genre dépliée dans /work.
+  archive() { return this.serial(() => this.must(`${this.links()} && cd /work && tar -czf - .`)); }
+  restore(bytes) { return this.serial(() => this.must(`${this.links()} && cd /work && tar -xzf -`, bytes)); }
+
+  // Vider un dossier ; effacer des chemins.
+  empty(dir) { return this.serial(() => this.must(`[ ! -d ${quote(dir)} ] || find ${quote(dir)} -mindepth 1 -delete`)); }
+  remove(paths) { return this.serial(() => this.must(`rm -rf ${paths.map(quote).join(" ")}`)); }
+
+  // Le terminal de l'utilisateur : ce qu'il affiche et ce qu'il y tape.
+  onConsole(fn) { this.listeners.push(fn); }
+  onNote(fn) { this.notes.push(fn); }
   type(bytes) {
     // Une ligne entamée (pas un simple Entrée) : le terminal n'est plus libre.
     if (bytes.some((b) => b !== 13 && b !== 10)) this.console.dirty = true;
-    this.emulator.serial_send_bytes(0, bytes);
+    if (this.pty) this.pty.write(bytes).catch(() => {});
+  }
+  resize(cols, rows) {
+    this.size = { cols: Math.max(2, cols | 0), rows: Math.max(2, rows | 0) };
+    if (this.pty) this.pty.resize(this.size.cols, this.size.rows);
   }
 
   // Réafficher l'invite (Ctrl-L), sans compter comme une frappe.
-  redraw() { this.emulator.serial_send_bytes(0, new Uint8Array([12])); }
+  redraw() { if (this.pty) this.pty.write(new Uint8Array([12])).catch(() => {}); }
 
   /**
    * Une commande (une ligne, ou un bloc `( … )` de plusieurs lignes),
@@ -284,18 +328,27 @@ class VM {
    * tapé. Après `timeout` secondes, la commande continue dans le terminal
    * (un serveur, un programme interactif) : {running: true, log}.
    */
-  async typeExec(line, { timeout = 60 } = {}) {
-    const con = this.console;
-    if (!con.idle()) return { busy: true };
+  typeExec(line, { timeout = 60 } = {}) {
+    return this.serial(() => this.type1(line, timeout));
+  }
+
+  async type1(line, timeout) {
+    const con = this.console, pty = this.pty;
+    if (!pty || !con.idle()) return { busy: true };
     const done = new Promise((resolve) => { con.capture = { started: false, from: 0, resolve }; });
-    // Tapée vite, mais visiblement : par petits morceaux.
-    const bytes = new TextEncoder().encode(line);
-    const step = Math.max(2, Math.ceil(bytes.length / 60));
-    for (let i = 0; i < bytes.length; i += step) {
-      this.emulator.serial_send_bytes(0, bytes.subarray(i, i + step));
-      await new Promise((r) => setTimeout(r, 12));
+    try {
+      // Tapée vite, mais visiblement : par petits morceaux.
+      const bytes = new TextEncoder().encode(line);
+      const step = Math.max(2, Math.ceil(bytes.length / 60));
+      for (let i = 0; i < bytes.length; i += step) {
+        await pty.write(bytes.subarray(i, i + step));
+        await new Promise((r) => setTimeout(r, 12));
+      }
+      await pty.write(new Uint8Array([13]));
+    } catch (e) {
+      if (con.capture) con.capture = null;   // le terminal reste libre
+      throw e;
     }
-    this.emulator.serial_send_bytes(0, new Uint8Array([13]));
     let timer;
     const late = new Promise((r) => { timer = setTimeout(() => r(null), timeout * 1000); });
     const got = await Promise.race([done, late]);
@@ -308,22 +361,35 @@ class VM {
     return { running: true, log: enc.encode(plain(c && c.started ? con.text.slice(c.from) : "")) };
   }
 
-  destroy() { return this.emulator.destroy(); }
+  // Les écritures de l'invité, jusqu'au disque (IndexedDB dans la page).
+  sync() { return this.kernel.sync(); }
+
+  destroy() {
+    this.dead = true;
+    this.kernel.stop();
+  }
 }
 
-// Une archive tar (ustar, celle de busybox) → [{name, bytes}], fichiers seuls.
+// Une archive tar → [{name, bytes}], fichiers seuls ; les noms longs du
+// tar de busybox (en-tête GNU « L ») compris.
 export function untar(buf) {
   const out = [];
   const dec = new TextDecoder();
   const str = (o, n) => dec.decode(buf.subarray(o, o + n)).replace(/\0.*$/s, "");
+  let long = "";
   for (let o = 0; o + 512 <= buf.length;) {
     const name = str(o, 100);
     if (!name) break;
     const size = parseInt(str(o + 124, 12).trim() || "0", 8);
     const type = String.fromCharCode(buf[o + 156] || 48);
     const prefix = str(o + 345, 155);
-    const path = (prefix ? prefix + "/" : "") + name;
-    if (type === "0") out.push({ name: path.replace(/^\.\//, ""), bytes: buf.slice(o + 512, o + 512 + size) });
+    const data = buf.subarray(o + 512, o + 512 + size);
+    if (type === "L") long = dec.decode(data).replace(/\0.*$/s, "");
+    else {
+      const path = long || (prefix ? prefix + "/" : "") + name;
+      if (type === "0") out.push({ name: path.replace(/^\.\//, ""), bytes: data.slice() });
+      long = "";
+    }
     o += 512 + Math.ceil(size / 512) * 512;
   }
   return out;

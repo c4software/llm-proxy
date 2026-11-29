@@ -2,7 +2,7 @@
   "name": "llm-proxy-wasm",
   "private": true,
   "type": "module",
-  "description": "L'outillage Node de la page : sa construction par Vite (web/static, composants .vue → web/dist), ses tests (Vitest) et la vérification de ses types (vue-tsc) ; les runtimes des bacs du navigateur (PHP, SQLite, PostgreSQL, Chart.js, sucrase, TypeScript, xterm.js, highlight.js ; v86 pour la VM Linux de proxy/linux), servis sous web/static/vendor/",
+  "description": "L'outillage Node de la page : sa construction par Vite (web/static, composants .vue → web/dist), ses tests (Vitest) et la vérification de ses types (vue-tsc) ; les runtimes des bacs du navigateur (PHP, SQLite, PostgreSQL, Chart.js, sucrase, TypeScript, xterm.js, highlight.js ; unkernel pour la VM Linux de proxy/linux), servis sous web/static/vendor/",
   "scripts": {
     "build": "node build.mjs && vite build",
     "dev": "vite",
@@ -22,7 +22,7 @@
     "sql.js": "1.15.0",
     "sucrase": "3.35.1",
     "typescript": "6.0.3",
-    "v86": "0.5.470",
+    "unkernel": "0.2.0-261128-df6d726",
     "vue": "3.5.41"
   },
   "devDependencies": {

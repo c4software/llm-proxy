@@ -1,15 +1,14 @@
 """
 Le RELAIS RÉSEAU de la VM Linux de la page (docs/linux.md) : un serveur
-Wisp v1, le protocole du backend `wisp://` de v86 — de vraies connexions
-TCP (https, apk, pip, git, ssh), multiplexées sur un WebSocket. Sans lui,
-la VM n'a que le backend `fetch` de v86 : des requêtes http vers les seuls
-sites qui permettent CORS.
+Wisp v1, le protocole du réseau d'unkernel dans le navigateur (son
+`wispBackend`) — de vraies connexions TCP (https, apk, git), multiplexées
+sur un WebSocket. Sans lui, la VM n'a pas de réseau.
 
   POST /ui/linux/relay        la page, avec sa session : un jeton signé,
                               le chemin du WebSocket ; 403 si le compte
-                              n'y a pas droit (la page garde alors `fetch`)
-  WS   /ui/linux/wisp/<jeton> la VM (cadre sans origine, donc sans cookie :
-                              le jeton vaut droit d'accès)
+                              n'y a pas droit (la VM reste alors sans réseau)
+  WS   /ui/linux/wisp/<jeton> la VM (le Worker de la page) : le jeton
+                              vaut droit d'accès, la session n'y est pas lue
 
 Qui : [ui].linux_relay — « * » (tous les comptes actifs ; sans comptes
 OIDC, toute session de la page) ou des adresses de comptes. Vide : pas de
@@ -19,10 +18,11 @@ liste (au redémarrage) ou le bloquer coupe ses relais suivants.
 Où : les seules adresses PUBLIQUES (net.is_public : ni réseau local, ni
 Tailscale, ni loopback, ni les conteneurs voisins), quel que soit
 [tools.net].allow_private — ici, c'est du code écrit par le modèle qui
-choisit la cible. Les noms sont résolus par la VM (DoH, dans le
-navigateur) : le relais reçoit surtout des adresses, et c'est l'adresse
-qu'il juge, pas un domaine. Ports refusés : [ui].linux_relay_blocked_ports
-(25 par défaut : pas de courrier sortant depuis l'adresse du proxy).
+choisit la cible. Le relais reçoit des noms (unkernel donne à l'invité
+des adresses de remplacement, et passe le nom au relais) : il les résout
+lui-même, et c'est l'adresse obtenue qu'il juge, pas le domaine. Ports
+refusés : [ui].linux_relay_blocked_ports (25 par défaut : pas de courrier
+sortant depuis l'adresse du proxy).
 
 Combien : [ui].linux_relay_max_bytes, les octets qu'un client (son compte,
 ou le condensé de sa clé) fait passer par le relais, dans les deux sens,
@@ -30,7 +30,7 @@ sur une fenêtre de BUDGET_WINDOW (24 h) ; atteints, ses flux sont fermés
 (THROTTLED) et les suivants refusés jusqu'à la fenêtre d'après. 0 : sans
 plafond. Un flux sans un octet dans un sens ni dans l'autre pendant
 [ui].linux_relay_idle_seconds est fermé, comme un WebSocket sans flux
-(v86 rouvre la connexion au besoin). 0 : sans délai.
+(la VM rouvre la connexion au besoin). 0 : sans délai.
 
 Le protocole (v1, sans l'extension v2) : chaque message binaire est
 [type u8][flux u32 LE][charge]. CONNECT (1) : type de flux u8 (1 = TCP ;
@@ -39,7 +39,8 @@ u32, combien de DATA le client peut encore envoyer sur ce flux ; CLOSE
 (4) : la raison, u8. Le serveur ouvre par un CONTINUE sur le flux 0 (le
 crédit de départ de chaque flux), puis en renvoie un sur un flux quand la
 moitié de son crédit est écrite vers la cible. Jamais de CONTINUE sur un
-flux que le client a fermé : v86 lève une exception sur un flux inconnu.
+flux que le client a fermé : un client peut lever une exception sur un
+flux inconnu.
 """
 
 import asyncio
@@ -65,7 +66,7 @@ router = APIRouter()
 UI_CHAT = config.flag("ui.chat", False)
 ACCOUNTS = [a.strip().lower() for a in config.strings("ui.linux_relay") if a.strip()]
 BLOCKED_PORTS = frozenset(int(p) for p in config.get("ui.linux_relay_blocked_ports", [25]))
-TOKEN_TTL = 24 * 3600            # s ; v86 se reconnecte avec la même adresse
+TOKEN_TTL = 24 * 3600            # s ; la VM se reconnecte avec la même adresse
 BUFFER = 128                     # DATA d'avance accordés par flux
 MAX_STREAMS = 64                 # flux ouverts par WebSocket
 MAX_RELAYS = 4                   # WebSockets ouverts par client

@@ -152,6 +152,9 @@ const ChatPanel = {
     // Le relais réseau de la VM Linux, ouvert à ce compte ([ui].linux_relay).
     watch(() => !!(props.session.chat && props.session.chat.linux_relay), (on) => { linuxVm.relay = on; },
           { immediate: true });
+    // À qui est la machine Linux de ce navigateur : le compte, ou la clé.
+    watch(() => (props.session.account && props.session.account.email) || props.session.client || "",
+          (who) => { linuxVm.account = who; }, { immediate: true });
     const devicePrefs = VueUse.useLocalStorage("llm-proxy-chat-device", null,
                                                { serializer: VueUse.StorageSerializers.object });
     const defaultDevice = () => (Array.isArray(devicePrefs.value) ? devicePrefs.value : tools.defaultFamilies());

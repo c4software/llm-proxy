@@ -67,10 +67,10 @@ Le tableau de bord `/ui` inclut un chat connecté aux backends du proxy
 - **Runtimes dans l'onglet** : JavaScript, TypeScript (exécution et
   vérification de types), PHP 8.3, SQLite et PostgreSQL (PGlite). Ils
   travaillent sans réseau sur les fichiers du dossier ouvert, qui restent
-  sur l'appareil. La VM Linux (v86, Alpine : bash, python3, git, sqlite) est
-  partagée avec un terminal ; le proxy peut lui ouvrir l'accès réseau par un
-  relais Wisp ([VM Linux](docs/linux.md)). Seuls les résultats sont transmis
-  au modèle.
+  sur l'appareil. La VM Linux (unkernel, Alpine : bash, python3, git, sqlite)
+  est partagée avec un terminal ; le proxy peut lui ouvrir l'accès réseau par
+  un relais Wisp ([VM Linux](docs/linux.md)). Seuls les résultats sont
+  transmis au modèle.
 - **Code Mode** : un programme JavaScript du bac enchaîne les outils
   hébergés sélectionnés (recherche, lecture, filtrage) dans un seul appel
   ([Code Mode](docs/navigateur.md#code-mode--run_tools_program)).

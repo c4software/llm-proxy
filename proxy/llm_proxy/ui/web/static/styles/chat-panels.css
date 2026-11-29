@@ -185,9 +185,9 @@
   font: inherit; font-size: 12px; color: var(--ink); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; padding: 1px 4px; cursor: pointer;
 }
-/* Le terminal Linux : le cadre de la VM (linuxvm.js, hors du panneau, dans
-   <body>) est posé par-dessus .linux-term. */
-.linux-term { flex: 1; min-height: 0; }
+/* Le terminal Linux : l'élément xterm.js de linuxvm.js, posé dans .linux-term. */
+.linux-term { flex: 1; min-height: 0; padding: 6px 2px 2px 8px; background: var(--panel); overflow: hidden; }
+.linux-xterm { overflow: hidden; }
 .linux-note {
   margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted);
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;

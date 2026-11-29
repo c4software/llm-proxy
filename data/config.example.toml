@@ -515,8 +515,8 @@ conversations_database = "conversations.db"
 # ouvre le réseau de la VM, par un WebSocket Wisp vers le proxy — le trafic
 # PART DU SERVEUR, vers les seules adresses publiques. « * » = tous les
 # comptes actifs (sans comptes OIDC : toute session de la page), ou des
-# adresses de comptes. Vide (défaut) = pas de relais : la VM garde le
-# backend `fetch` du navigateur (http vers les sites qui permettent CORS).
+# adresses de comptes. Vide (défaut) = pas de relais : la VM reste sans
+# réseau, et le panneau Terminal n'a pas de bouton Réseau.
 # linux_relay = ["moi@exemple.fr"]
 linux_relay = []
 # Ports refusés par le relais (25 : pas de courrier sortant depuis le serveur).

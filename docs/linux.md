@@ -12,26 +12,27 @@ pas par lui.
 
 À la différence de `code_execution` ([Exécution de code](execution-de-code.md)),
 outil hébergé exécuté dans un conteneur sur le serveur avec Python, Node,
-Go et des paquets installables lorsque le réseau est ouvert, la VM Linux est
-émulée dans l'onglet. Elle ne sollicite le serveur que pour le service de
-fichiers statiques ; elle est plus lente et ne permet pas d'installer des
-paquets.
+Go et des paquets installables lorsque le réseau est ouvert, la VM Linux
+tourne dans l'onglet. Elle ne sollicite le serveur que pour le service de
+fichiers statiques, et pour le relais réseau lorsqu'il est ouvert ; elle
+est plus lente qu'un conteneur.
 
 ## Ce qu'elle est
 
 | | |
 |---|---|
-| Émulateur | [v86](https://github.com/copy/v86) 0.5.470 : un PC x86 32 bits en WebAssembly (BSD-2-Clause) |
-| Système | Alpine Linux 3.24 i386, noyau `linux-virt` |
+| Noyau | [unkernel](https://github.com/pithings/unkernel) 0.2.0 : Linux 7.3 compilé en WebAssembly ; les programmes de l'invité (aarch64) sont émulés, avec un JIT (noyau GPL-2.0, SDK MIT) |
+| Système | Alpine Linux 3.24 aarch64, en lecture seule, sous la racine overlay d'unkernel |
 | Paquets | bash, python3, les outils GNU (coreutils, findutils, grep, sed, diffutils, patch), git, jq, sqlite, make, bc, curl, htop, less, tree, procps, xz, et busybox ; pas d'éditeur (le `vi` de busybox) |
-| Mémoire | 256 Mo ; tout le système tient dans l'initramfs, en mémoire, sans disque |
-| Réseau | coupé ; l'utilisateur peut l'ouvrir pour une conversation (par le relais du proxy, ou des requêtes web par le navigateur) |
-| Téléchargé | ≈ 35 Mo au premier usage, puis revalidé par le navigateur (`304`) |
-| Démarrage | ≈ 1,5 s : la VM reprend un état déjà démarré, sauvé au build |
-| Un appel | ≈ 0,3 s pour un script court, sauvegarde de `/work` comprise |
+| Persistance | une machine par navigateur : ses écritures vont au disque de données d'unkernel, dans IndexedDB (4 Go au plus) |
+| Réseau | coupé ; l'utilisateur peut l'ouvrir pour une conversation, si son compte a le relais du proxy |
+| Téléchargé | le noyau (12 Mo) et le SDK (1,3 Mo) au premier usage, puis revalidés par le navigateur (`304`) ; l'image (≈ 25 Mo) est lue à la demande, par plages |
+| Démarrage | ≈ 0,3 s à froid (mesuré sous Node, au build) |
+| Navigateurs | Chrome et Edge 137+, Firefox 153+, Safari 27+ : ceux qui ont JSPI (WebAssembly) |
 
-L'émulation est lente : un calcul Python important peut prendre plusieurs
-secondes (`sum(i*i for i in range(10**6))` prend environ 3 s).
+Les programmes sont émulés, le noyau non : appels système, `fork` et accès
+aux fichiers sont proches de la vitesse native, le calcul pur est plus lent
+(`sum(i*i for i in range(10**6))` prend environ 1,4 s dans Chrome).
 
 ## Côté utilisateur
 
@@ -44,44 +45,58 @@ conversation affichée. Pour permettre au **modèle** d'utiliser la VM,
 cocher **Linux** dans le menu **Outils**, section *Navigateur* : le modèle
 reçoit alors `run_shell`.
 
-**Le panneau Terminal** affiche la VM de la conversation ou la démarre.
-Il donne accès à un bash exécuté en root dans `/work`, sur la même machine
-que celle du modèle.
+**Le panneau Terminal** affiche la VM ou la démarre. Il donne accès à un
+bash exécuté en root dans `/work`, sur la même machine que celle du modèle.
 
 | Bouton | Effet |
 |---|---|
 | Télécharger | `/work` en `work.tar.gz` |
-| Réseau | ouvrir ou couper le réseau de la VM pour cette conversation (ci-dessous) ; la VM redémarre, `/work` gardé |
-| Redémarrer | une VM neuve, `/work` gardé |
-| Arrêter | la VM s'arrête et rend sa mémoire, `/work` gardé |
-| Repartir de zéro | une VM neuve et un `/work` **vide**, après confirmation |
+| Réseau | ouvrir ou couper le réseau de la VM pour cette conversation (ci-dessous) ; la VM redémarre ; absent sans relais pour le compte |
+| Redémarrer | la VM redémarre ; la machine est gardée |
+| Arrêter | la VM s'arrête et rend sa mémoire ; la machine est gardée |
+| Repartir de zéro | vide le `/work` de la conversation et redémarre la VM, après confirmation |
 | Large | élargit le panneau ; sa largeur se tire aussi par son bord gauche (gardée dans ce navigateur), comme celle des artifacts |
 | Fermer | le panneau seulement : la VM continue |
 
-**`/work` est conservé par conversation**, dans une archive `tar.gz` stockée
-dans ce navigateur (IndexedDB). Le contenu est rechargé à la reprise de la
-VM. Il est enregistré :
+### La machine
 
-- après chaque appel du modèle ;
-- 10 s après la dernière frappe dans le terminal ;
-- au changement de conversation ;
-- à la fermeture du panneau ;
-- quand l'onglet passe en arrière-plan.
+Le navigateur garde **une machine par compte** (ou par clé), d'une session
+à l'autre ; un autre compte connecté dans le même navigateur a la sienne. Ce qui
+y est écrit (fichiers, paquets ajoutés par `apk add`, historique du shell)
+va au disque de données d'unkernel, stocké dans IndexedDB ; l'image du
+système reste en lecture seule dessous. Les écritures sont poussées vers le
+disque après chaque appel du modèle, au redémarrage et quand l'onglet
+passe en arrière-plan.
 
-En navigation privée, le contenu reste en mémoire uniquement. La
-suppression de la conversation efface son `/work`. Au-delà de 100 Mo
-compressés, `/work` n'est plus conservé (le résultat le signale). Le reste
-du système (`/tmp`, `/root` et les autres emplacements d'écriture) est
-réinitialisé à chaque démarrage.
+**Chaque conversation a son dossier**, `/conversations/<id>`, et `/work` y
+mène : le dossier courant du modèle et du terminal. Celui d'une
+conversation incognito est sous `/tmp/conversations/<id>`, en mémoire :
+il disparaît au redémarrage, et son terminal ne garde pas d'historique.
+Les dossiers des conversations sont sur la même machine : le code d'une
+conversation peut lire ceux des autres. La suppression d'une conversation
+efface son dossier (au démarrage suivant si la VM est arrêtée).
 
-**Une seule VM est active à la fois** : celle de la conversation qui
-l'utilise. Le passage à une autre conversation conserve le `/work` de la
-première, puis démarre une nouvelle VM pour la seconde. Le panneau affiche
-uniquement la VM de sa conversation. Si le modèle d'une autre conversation
-utilise la VM (sa réponse continue en arrière-plan), le panneau le signale,
-masque le terminal et propose *La reprendre pour celle-ci*. Les commandes
-saisies pendant le démarrage sont conservées et envoyées lorsque la VM est
-prête.
+Une mise à jour du proxy peut apporter une nouvelle image. La machine
+garde ses écritures ; unkernel note le changement d'image (identifiant
+`llm-proxy-alpine-<empreinte>`). Une copie de la base des paquets faite par
+un `apk add` antérieur masque celle de la nouvelle image jusqu'au prochain
+`apk upgrade`.
+
+**Un seul onglet garde la machine** à la fois. Un deuxième onglet la
+démarre en mémoire, depuis une copie si elle fait au plus 64 Mo, sinon
+depuis une machine neuve, et le panneau l'indique : ce qu'il y écrit est
+perdu à sa fermeture. Cet onglet ne migre ni n'efface rien sur la machine
+gardée : une conversation supprimée attend le prochain démarrage de la
+machine gardée. La machine part aussi en mémoire quand le navigateur refuse
+IndexedDB (navigation privée, quota atteint).
+
+**La VM sert une conversation à la fois** : celle qui l'utilise. Passer à
+une autre conversation déplace `/work` et ouvre un terminal neuf, sans
+redémarrer. Le panneau affiche uniquement la VM de sa conversation. Si le
+modèle d'une autre conversation utilise la VM (sa réponse continue en
+arrière-plan), le panneau le signale, masque le terminal et propose *La
+reprendre pour celle-ci*. Les commandes saisies pendant le démarrage sont
+conservées et envoyées lorsque la VM est prête.
 
 ## Le modèle tape dans le terminal
 
@@ -113,30 +128,21 @@ par bash dans le terminal. xterm.js ne les affiche pas ; le mécanisme est
 analogue à l'intégration shell de VS Code (`guest/bashrc`). `PS0` émet `C`
 au démarrage d'une commande et `PROMPT_COMMAND` émet `D;<code>` au retour de
 l'invite. La sortie correspond au texte affiché entre ces marqueurs, après
-retrait des séquences d'échappement (`vm.mjs`, `Console` et `typeExec`).
+retrait des séquences d'échappement.
 
 ## Le réseau
 
-Le réseau est coupé par défaut. Le bouton **Réseau** du panneau l'active
-pour **cette conversation** (`conv.linuxNetwork`, conservé avec elle), après
-un avertissement comme pour un artifact. Le code exécuté dans la VM, qu'il
-ait été écrit par le modèle ou par l'utilisateur, peut alors transmettre à
-un site qui l'accepte le contenu de `/work`.
+Le réseau est coupé par défaut : la VM n'a pas de carte réseau. Le bouton
+**Réseau** du panneau l'active pour **cette conversation**
+(`conv.linuxNetwork`, conservé avec elle), après un avertissement comme
+pour un artifact. Le code exécuté dans la VM, qu'il ait été écrit par le
+modèle ou par l'utilisateur, peut alors transmettre à un site qui
+l'accepte tout ce que contient la machine, dossiers des autres
+conversations compris ; du code déposé plus tôt, sans réseau, peut
+s'exécuter à ce moment.
 
-Deux façons de relier la VM, selon le compte :
-
-- **Le relais du proxy** (`[ui].linux_relay`) fournit un accès à Internet.
-- **Le backend `fetch` de v86**, sans relais, est utilisé pour les autres
-  comptes et permet des requêtes HTTP vers les sites qui autorisent CORS.
-
-Dans les deux cas :
-
-- La carte réseau de la VM (virtio) est toujours là, mais n'est reliée à
-  rien tant que le réseau est coupé.
-- L'invité a des adresses fixes : `192.168.86.100`, passerelle et DNS
-  `192.168.86.1`. v86 répond au DNS lui-même, par DoH (`cloudflare-dns.com`,
-  depuis le navigateur).
-- Le cadre ouvre alors `connect-src` (https, et wss pour le relais).
+Le bouton n'existe que pour les comptes autorisés par `[ui].linux_relay`
+(ci-dessous) ; les autres comptes n'ont pas de réseau dans la VM.
 
 ### Le relais (Wisp)
 
@@ -145,41 +151,32 @@ comptes actifs, ou des adresses de compte ; valeur vide par défaut). La page
 lit cette configuration dans `/ui/session` (`chat.linux_relay`).
 
 Au démarrage d'une VM avec réseau, la page demande un jeton
-(`POST /ui/linux/relay`, avec sa session ; valable 24 h). v86 ouvre alors
+(`POST /ui/linux/relay`, avec sa session ; valable 24 h). La VM ouvre alors
 un WebSocket vers `/ui/linux/wisp/<jeton>` : le protocole
-[Wisp](https://github.com/MercuryWorkshop/wisp-protocol) v1, que v86 parle
-nativement (`relay_url: "wisps://…"`). Chaque connexion TCP de l'invité y
-devient un flux, que le proxy ouvre vers la cible (`ui/linux_relay.py`) :
-https, `apk add`, `pip install`, `git clone`, ssh marchent.
+[Wisp](https://github.com/MercuryWorkshop/wisp-protocol) v1, celui du
+réseau d'unkernel dans le navigateur. La pile TCP/IP est celle du noyau de
+l'invité ; chaque connexion TCP de l'invité devient un flux Wisp, que le
+proxy ouvre vers la cible (`ui/linux_relay.py`) : https, `apk add` et
+`git clone` marchent (ssh après `apk add openssh-client`).
 
 Le trafic **sort du serveur**. Le relais se connecte uniquement aux
 adresses publiques (`tools/net.py`, `is_public`) : il ne peut pas atteindre
 le réseau local, Tailscale, le loopback ou les conteneurs voisins, quelle
-que soit la valeur de `[tools.net].allow_private`. Les noms sont résolus
-dans la VM ; le relais vérifie l'adresse IP et non le domaine. Les listes de
-domaines de `[tools.net]` ne s'appliquent pas. Les ports configurés dans
-`[ui].linux_relay_blocked_ports` sont refusés (25 par défaut), ainsi que
-UDP. Limites : 64 flux par VM, 4 relais ouverts par compte et
-`[ui].linux_relay_max_bytes` octets par compte sur 24 h, dans les deux sens
-(2 Go par défaut). Une fois cette limite atteinte, les connexions du compte
-sont fermées jusqu'à la fenêtre suivante. Une connexion sans trafic pendant
-`[ui].linux_relay_idle_seconds` (900 s) est fermée. La valeur 0 désactive
-l'une ou l'autre limite. Chaque connexion est consignée (compte, cible).
+que soit la valeur de `[tools.net].allow_private`. Dans l'invité, chaque
+nom reçoit une adresse de remplacement (198.18.0.0/15) ; le relais reçoit
+le nom, le résout lui-même et juge l'adresse obtenue, pas le domaine. Les
+listes de domaines de `[tools.net]` ne s'appliquent pas. Les ports
+configurés dans `[ui].linux_relay_blocked_ports` sont refusés (25 par
+défaut), ainsi que UDP. Limites : 64 flux par VM, 4 relais ouverts par
+compte et `[ui].linux_relay_max_bytes` octets par compte sur 24 h, dans
+les deux sens (2 Go par défaut). Une fois cette limite atteinte, les
+connexions du compte sont fermées jusqu'à la fenêtre suivante. Une
+connexion sans trafic pendant `[ui].linux_relay_idle_seconds` (900 s) est
+fermée. La valeur 0 désactive l'une ou l'autre limite. Chaque connexion
+est consignée (compte, cible).
 
 Le droit est vérifié à chaque connexion WebSocket : un compte bloqué perd
 l'accès au relais à la reconnexion suivante.
-
-### Sans relais (`fetch`)
-
-Chaque requête HTTP de l'invité est exécutée par un `fetch()` du
-navigateur en **https**. Le tableau récapitule les adresses utilisées, les
-sites accessibles et les opérations non prises en charge.
-
-| | |
-|---|---|
-| Adresses | écrites en `http://…` dans la VM ; le navigateur les demande en https |
-| Sites | seulement ceux qui permettent CORS à une origine `null` (`Access-Control-Allow-Origin: *`) : API publiques, `pypi.org/pypi/<paquet>/json`, `raw.githubusercontent.com`, `api.github.com`, `registry.npmjs.org`… Les autres répondent `502 Fetch Error` |
-| Non pris en charge | `https://` direct depuis la VM (port 443), ssh, `git clone`, `apk add` (son miroir ne permet pas CORS), `pip install` (ses fichiers sont en https) |
 
 ## Éditer les fichiers de la VM
 
@@ -198,9 +195,10 @@ passage. La logique est partagée avec `grep_artifact`, `read_artifact` et
 
 Les chemins peuvent être absolus ou relatifs à `/work`. Un fichier binaire,
 un dossier passé à `shell_read` ou un fichier absent provoque une erreur
-explicite. Comme les scripts, les fichiers transitent par le dossier 9p.
-Dans l'historique, les lectures, recherches et écritures précédentes ne
-sont pas rejouées au modèle, car le fichier a pu changer depuis.
+explicite. Comme les scripts, les fichiers passent par l'entrée et la sortie
+d'un programme de l'invité. Dans l'historique, les lectures, recherches et
+écritures précédentes ne sont pas rejouées au modèle, car le fichier a pu
+changer depuis.
 
 ## Côté modèle : `run_shell`
 
@@ -209,7 +207,7 @@ sont pas rejouées au modèle, car le fichier a pu changer depuis.
 | `script` | le script bash, exécuté dans `/work`, sans entrée standard |
 | `files` | des fichiers du **dossier ouvert** ou des **pièces jointes**, copiés sous `/work` à leur chemin (`..` refusé) ; ils ne partent pas au modèle |
 | `timeout` | en secondes : 60 par défaut, 600 au plus ; le script est tué au-delà (code 137) |
-| `reset` | repartir d'une VM neuve et d'un `/work` vide |
+| `reset` | vider le `/work` de la conversation et redémarrer la VM |
 | `terminal` | `false` : ne pas taper la commande dans le terminal ouvert (défaut : la taper) |
 
 Le résultat contient le code de sortie, puis la sortie combinée (stdout et
@@ -226,82 +224,57 @@ la réponse.
 ## Comment elle tourne dans la page
 
 ```
-page (chat)                       cadre isolé (sandbox, sans origine)
-───────────                       ───────────────────────────────────
-run_shell ──► linuxvm.js ──postMessage──► xterm.js (le terminal)
-LinuxPanel ─┘   │                         │   ▲
-                │                         ▼   │ ttyS0 (octets)
-                │                    Worker : v86 + vm.js
-                │                         │  ttyS1 : l'agent (vm-agent)
-                │                         │  9p    : /mnt/host/.vm
-                └── IndexedDB (/work)     ▼
-                                     Alpine i386 (state.bin.zst)
+page (chat)                                 Worker (vendor/linux/worker.js)
+───────────                                 ───────────────────────────────
+run_shell ──► linuxvm.js ──postMessage──►  SDK unkernel + vm.js (le pilote)
+LinuxPanel ─┘   │                            │  exec() : les scripts du modèle
+                ▼                            │  pty    : le bash du terminal
+           xterm.js (le terminal)            ▼
+                                        noyau Linux (unkernel.wasm)
+                                          ├─ linux.erofs   lu par plages (HTTP)
+                                          └─ disque de données (IndexedDB)
 ```
 
-- **Le cadre** est un `<iframe sandbox="allow-scripts">` sans origine.
-  Sa politique de sécurité désactive tout accès réseau (`default-src 'none'`) ;
-  la page, sa session et ses cookies ne lui sont pas accessibles. La page
-  télécharge les fichiers de `vendor/linux/` et les transmet sous forme
-  d'`ArrayBuffer`. v86 ne reçoit aucune URL.
-- **v86 s'exécute dans un Worker** du cadre, ce qui évite de bloquer la page
-  pendant les calculs. Le terminal (xterm.js) est rendu dans le cadre.
-- Le cadre reste dans `<body>` et est **placé par-dessus** le panneau
-  lorsqu'il est ouvert. Son déplacement dans le DOM rechargerait l'`<iframe>`
-  et réinitialiserait la VM. Lorsqu'il est fermé, il est hors écran.
-- **Deux ports série** :
-  - `ttyS0` correspond au terminal de l'utilisateur, un bash de connexion
-    (`console-shell`, sans getty ni mot de passe) ;
-  - `ttyS1` correspond au canal du modèle, `vm-agent`, brut et sans écho,
-    invisible pour l'utilisateur.
-- **Le dossier 9p** (`/mnt/host` dans la VM, en mémoire dans v86) contient
-  les scripts, leurs sorties et les fichiers. Le débit du port série est
-  d'environ 8 Ko/s ; celui de 9p atteint plusieurs Mo/s.
+- **Le noyau s'exécute dans un Worker** de la page, qui charge le SDK
+  d'unkernel tel que publié (`vendor/linux/unkernel-<version>/`), le
+  pilote (`vm.js`), l'image par requêtes de plages et le disque de données.
+  La page reste fluide pendant les calculs.
+- **Le cloisonnement est celui de la VM** : le code de l'invité tourne dans
+  l'émulateur et n'exécute pas de JavaScript. Il ne parle à la page que par
+  les périphériques du SDK (terminal, vsock, réseau par le relais).
+- **Le terminal** (xterm.js) est un élément de la page, posé dans le corps
+  du panneau quand celui-ci est ouvert, rangé hors de l'écran sinon.
+- **Deux accès**, tous deux par vsock entre le SDK et l'invité :
+  - le terminal de l'utilisateur est un bash interactif sur un pty
+    (`spawn` du SDK), root, dans `/work` ; relancé s'il se termine ;
+  - le modèle passe par des programmes sur des tubes (`exec` du SDK) :
+    l'entrée, la sortie et le code de sortie, invisibles dans le terminal.
 
-### Le protocole de `vm-agent`
+Un appel `run_shell` suit les étapes suivantes (`vm.mjs`) :
 
-Le protocole utilise une requête par ligne sur `ttyS1` et délimite chaque
-réponse par des marqueurs :
-
-| Requête | Effet | Réponse |
-|---|---|---|
-| `<id> <délai>` | exécuter `/mnt/host/.vm/<id>.sh` dans `/work`, sortie dans `<id>.log`, tué après le délai | `__END_<id>_<code>__` |
-| `done <id>` | effacer `/mnt/host/.vm/<id>.*` | `__DONE_<id>__` |
-| `ping` | — | `__PONG__` |
-| `init <epoch> <hex>` | remettre l'horloge, réensemencer l'aléa du noyau | `__INIT_OK__` |
-
-Un appel `run_shell` suit les étapes suivantes (`vm.mjs`, `VM.exec`) :
-
-1. La page écrit sur 9p le script du modèle (`<id>.user`), les fichiers
-   fournis (`<id>.in<k>`) et un script d'enveloppe (`<id>.sh`). Cette
-   enveloppe :
-   - range les fichiers sous `/work` ;
-   - lance le script avec `timeout` ;
-   - archive `/out` dans `<id>.tar`, puis vide `/out`.
-2. Elle envoie `<id> <délai>` sur `ttyS1` et attend `__END_<id>_<code>__`.
-3. Elle lit `<id>.log` et `<id>.tar`, puis envoie `done <id>`.
-
-La persistance de `/work` utilise le même mécanisme : `tar -czf - .` écrit
-l'archive dans le journal ; `tar -xzf` la restaure au démarrage.
-
-**Après une reprise d'état**, toutes les VM utilisent la même mémoire
-sauvegardée, avec la même horloge (celle du build) et le même générateur
-aléatoire. `init` rétablit l'heure de la page et mélange au noyau 64 octets
-d'aléa fournis par la page (`vm-reseed`, ioctl `RNDADDENTROPY` puis
-`RNDRESEEDCRNG`). Écrire dans `/dev/urandom` ne suffirait pas.
+1. `/work` et `/out` sont reposés vers le dossier de la conversation, puis
+   les fichiers fournis écrits sous `/work` par l'entrée standard d'un
+   programme de l'invité, et le script du modèle sous `/tmp`.
+2. Une enveloppe bash relève `/out`, lance le script avec `timeout` (sortie
+   et erreurs mêlées), puis archive dans `/tmp` les fichiers de `/out`
+   nouveaux ou modifiés.
+3. La page lit la sortie, le code de sortie, puis l'archive de `/out`, et
+   pousse les écritures vers le disque.
 
 ## Construire la VM
 
-Avec Docker (BuildKit activé par défaut), exécuter :
+Avec Docker (BuildKit activé par défaut) et un accès au réseau (paquets
+Alpine), exécuter :
 
 ```bash
 proxy/linux/build.sh       # → proxy/llm_proxy/ui/web/static/vendor/linux/
 ```
 
-Le script exécute les étapes `linux-guest`, `linux-initrd` et `linux` de
+Le script exécute les étapes `linux-tree`, `linux-erofs` et `linux` de
 `proxy/Dockerfile`, puis exporte leur résultat. Le premier build prend
-environ 1 min ; les builds suivants prennent quelques secondes grâce au
-cache. L'image du proxy (`docker compose up -d --build`) construit la même
-VM avec les mêmes étapes ; aucune opération manuelle supplémentaire n'est
+environ 3 min ; les builds suivants sont plus rapides grâce au cache.
+L'image du proxy (`docker compose up -d --build`) construit la même VM avec
+les mêmes étapes ; aucune opération manuelle supplémentaire n'est
 nécessaire en production.
 
 Hors Docker, la page sert la VM lorsque `vendor/linux/` existe. Sinon,
@@ -312,21 +285,20 @@ Hors Docker, la page sert la VM lorsque `vendor/linux/` existe. Sinon,
 
 | Étape (`proxy/Dockerfile`) | Ce qu'elle fait |
 |---|---|
-| `linux-guest` (`alpine:3.24.2`, `linux/386`) | Installe `LINUX_PACKAGES` et `linux-virt` avec `apk add`. Conserve le noyau et uniquement les modules 9p et `virtio_net` (les autres occupent 20 Mo). Supprime les pages de manuel, la documentation, le cache apk et les tests Python. Applique la configuration de `proxy/linux/guest/`. |
-| `linux-initrd` | Regroupe le système dans une archive cpio (`initrd.cpio`, ≈ 50 Mo) et ajoute `/dev/console` et `/dev/null` (`devnodes-cpio.py`, car `mknod` n'est pas autorisé dans un build). |
-| `linux` (depuis l'étape `wasm`, où v86 est installé) | `node /linux/state.mjs` démarre une fois la VM sous Node (≈ 4 s), vide ses caches, enregistre son état (zstd niveau 19), puis **le vérifie**. La vérification exécute `python3`, lit un fichier fourni et écrit dans `/out` ; en cas d'échec, le build échoue. |
+| `linux-tree` (depuis l'étape `wasm`, où unkernel est installé) | `node /linux/image.mjs tree` démarre sous Node l'Alpine publiée avec unkernel, avec le réseau de l'hôte. Dans l'invité, elle copie sa racine, y installe `LINUX_PACKAGES` avec les dépôts de l'image (`apk --root` : les scripts des paquets s'exécutent, l'architecture est la même ; c'est ainsi que le build d'unkernel ajoute ses propres paquets), retire pages de manuel, documentation, cache apk et tests Python, ajoute la configuration de `proxy/linux/guest/` et l'identifiant de l'image, puis exporte l'arborescence (`tree.tar`) et la liste des paquets. |
+| `linux-erofs` (`alpine:3.24.2`) | Compile erofs-utils 1.9.4 (la version de l'outillage d'unkernel) avec zstd, dont celui d'Alpine est dépourvu, et crée `linux.erofs` (zstd niveau 19, jusqu'à 256 Ko compressés d'un tenant), étiquetée `kwroot` comme l'attend l'initramfs d'unkernel. |
+| `linux` (depuis l'étape `wasm`) | `node /linux/image.mjs vendor` démarre l'image avec le pilote, sur un disque de données neuf tiré du modèle du noyau, puis **la vérifie** : un script exécute `python3`, lit un fichier fourni et écrit dans `/out` ; une commande tapée dans le terminal rend son code de sortie ; après un redémarrage, le fichier de `/out` est toujours là. En cas d'échec, le build échoue. Il produit `vendor/linux/`. |
 | `linux-vendor` | Exporte uniquement les fichiers de la VM pour `build.sh` (`--output`). |
 
 ### Les fichiers produits (`vendor/linux/`)
 
 | Fichier | Rôle | Taille |
 |---|---|---|
-| `state.bin.zst` | la VM démarrée, mémoire comprise ; v86 la décompresse lui-même | ≈ 26 Mo |
-| `v86.wasm`, `v86.js` | l'émulateur | 2 Mo + 360 Ko |
-| `seabios.bin`, `vgabios.bin` | le BIOS (SeaBIOS 1.16.2, LGPL-3.0), de `proxy/linux/bios/` | 170 Ko |
-| `vm.js` | le pilote (`proxy/linux/vm.mjs`), chargé par le Worker | 8 Ko |
-| `manifest.json` | version de v86, mémoire, temps de démarrage et de reprise, paquets | — |
-| `packages.txt`, `LICENSE-*` | les paquets de l'invité, les licences | — |
+| `linux.erofs` | le système, en lecture seule | ≈ 25 Mo |
+| `unkernel-<version>/` | le SDK pour le navigateur tel que publié (`web.mjs`, `_chunks/`) et le noyau (`unkernel.wasm`, avec son initramfs et le modèle du disque de données) ; la version dans le nom, car ses modules s'importent entre eux sans empreinte | 13 Mo |
+| `vm.js`, `worker.js` | le pilote (`proxy/linux/vm.mjs`) et le Worker de la page (`proxy/linux/worker.mjs`) | 20 Ko |
+| `manifest.json` | version d'unkernel, chemin du SDK, temps de démarrage, tailles, paquets | — |
+| `packages.txt`, `LICENSE-*`, `THIRD-PARTY.md` | les paquets de l'invité, les licences | — |
 
 Le terminal, xterm.js, est servi avec les autres runtimes
 (`vendor/xterm.js`, `vendor/xterm.css`), par `npm run build` dans
@@ -337,21 +309,18 @@ Le terminal, xterm.js, est servi avec les autres runtimes
 | Fichier | Rôle |
 |---|---|
 | `build.sh` | le build local (ci-dessus) |
-| `state.mjs` | le démarrage, l'état, la vérification, `vendor/linux/` |
-| `vm.mjs` | le **pilote**, le même au build (Node) et dans la page (Worker) : options de v86, `ready`, `exec`, le terminal |
-| `guest/inittab` | init de busybox (pas d'OpenRC) : `rc.vm`, le bash de `ttyS0`, l'agent de `ttyS1` |
-| `guest/rc.vm` | `proc`, `sys`, `devpts`, des `tmpfs` (`/tmp`, `/work`), le montage 9p, l'horloge |
-| `guest/vm-agent` | le canal du modèle (protocole ci-dessus) |
-| `guest/console-shell`, `guest/bashrc` | le bash du terminal : root, `/work`, invite `\w# `, repères OSC 633 |
-| `guest/vm-reseed` | le réensemencement de l'aléa après une reprise |
-| `devnodes-cpio.py` | `/dev/console` et `/dev/null` dans l'initramfs |
-| `bios/` | SeaBIOS et VGABIOS de v86 (commit `6db8b15`), et leur licence |
+| `image.mjs` | l'arborescence (`tree`), la vérification et `vendor/linux/` (`vendor`) |
+| `vm.mjs` | le **pilote**, le même au build (Node) et dans la page (Worker) : démarrage, dossier de la conversation, `exec`, le terminal |
+| `worker.mjs` | le Worker de la page : le SDK, le disque de données (un onglet à la fois), le relais, les messages de la page |
+| `guest/bashrc` | le bash du terminal (`/etc/vm-bashrc`) : invite `\w# `, repères OSC 633 |
 
 ### Ajouter des paquets
 
-La VM ne dispose pas de réseau ; seuls les paquets inclus au build sont
-disponibles. Définir les paquets avec `LINUX_PACKAGES`, une liste de
-paquets Alpine **i386** (`x86`) :
+Les paquets inclus au build sont disponibles sans réseau. Avec le réseau
+ouvert, `apk add` installe un paquet sur la machine, qui le garde. Python
+n'a pas pip : ses bibliothèques s'installent en paquets Alpine (`py3-*`).
+Définir les paquets du build avec `LINUX_PACKAGES`, une liste de paquets
+Alpine **aarch64** :
 
 ```bash
 LINUX_PACKAGES="bash python3 jq sqlite git coreutils" proxy/linux/build.sh
@@ -368,87 +337,61 @@ services:
         LINUX_PACKAGES: "bash python3 jq sqlite git coreutils"
 ```
 
-Chaque Mo supplémentaire augmente l'usage mémoire de la VM, la taille de
-l'état téléchargé et la description de `run_shell`. Cette dernière doit
-rester cohérente avec les outils disponibles dans la VM (`sandbox/linux.js`).
-L'installation à la volée avec `apk add` n'est pas prise en charge : aucun
-miroir Alpine n'autorise CORS, et le navigateur refuserait ses réponses.
-Ajouter au build tout paquet nécessaire. Le tableau indique la taille
-compressée en zstd ajoutée à l'initramfs par chaque paquet :
+Chaque Mo supplémentaire augmente la taille de l'image et la description de
+`run_shell`. Cette dernière doit rester cohérente avec les outils
+disponibles dans la VM (`[run_shell]` de `prompts/page.toml`). La
+configuration par défaut (`LINUX_PACKAGES` dans `proxy/Dockerfile`) produit
+une image d'environ 25 Mo ; `build.sh` affiche la taille obtenue.
 
-| Paquets | Initramfs compressé |
-|---|---|
-| busybox seul | 3,3 Mo |
-| `bash python3` | 14,4 Mo |
-| `+ coreutils` | +0,6 Mo |
-| `+ sqlite` (le module `sqlite3` de Python est déjà là) | +1,0 Mo |
-| `+ jq` | +0,3 Mo |
-| `+ git` | +4,6 Mo |
-| `+ nodejs` | +18 Mo (déconseillé) |
-| `+ vim` | +32 Mo bruts, son runtime (déconseillé : `nano`, et le `vi` de busybox) |
-| `+ file` | +10 Mo bruts, sa base `magic` |
+### Mettre à jour unkernel
 
-La configuration par défaut (`LINUX_PACKAGES` dans `proxy/Dockerfile`)
-produit un état d'environ 33 Mo ; le minimum strict (`bash python3 jq sqlite
-htop`) produit un état d'environ 26 Mo. **L'initramfs est décompressé dans
-un tmpfs limité à la moitié de la mémoire** (128 Mo sur 256). Si cette
-limite est dépassée, les derniers fichiers copiés, dont l'agent, manquent
-et la VM ne démarre pas. `state.mjs` signale alors l'erreur avec la fin de
-la console. Le système occupe environ 72 Mo par défaut.
+La version d'unkernel est fixée dans `proxy/wasm/package.json` (`npm i
+--save-exact unkernel@<version>`). L'étape `linux-tree` part de l'Alpine
+publiée avec cette version (`fetchDistro`), et le pilote utilise son SDK :
+après une mise à jour, reconstruire la VM. Le build Docker le fait
+automatiquement ; `build.sh` effectue cette opération sur une machine de
+développement. Le projet évolue vite : la vérification du build attrape
+une API qui a changé.
 
-Une configuration comportant de nombreux paquets peut manquer de mémoire :
-avec `bash python3`, 192 Mo constituent le minimum ; la VM est configurée
-avec 256 Mo (`MEMORY_MB` dans `vm.mjs`).
-
-### Mettre à jour v86
-
-La version de v86 est fixée dans `proxy/wasm/package.json` (`npm i
---save-exact v86@<version>`). Un **état ne peut être repris qu'avec le
-même build de v86** et les mêmes périphériques (`uart1`, `filesystem` de
-`createVM`). Après une mise à jour ou une modification de ces options,
-reconstruire la VM. Le build Docker le fait automatiquement ; `build.sh`
-effectue cette opération sur une machine de développement. Le BIOS provient
-du dépôt v86 au commit correspondant à la version npm ; il change rarement.
-
-Le pilote (`vm.js`) et l'état (`state.bin.zst`) doivent **correspondre** :
-un ancien pilote ne peut pas reprendre un état récent (`Cannot read
-properties of null` dans `set_state`). Un proxy placé devant la page peut
-mettre les fichiers `.js` en cache indépendamment des demandes du navigateur.
-Par exemple, Nginx Proxy Manager avec *Cache Assets* les conserve 30 min.
-La page demande donc chaque fichier de `vendor/` **avec son empreinte**
-(`vm.js?v=db5a66eba01e`), lue dans le `versions.json` du dossier. Ce fichier
-est généré au build et n'est jamais mis en cache. Une modification change
-l'adresse du fichier ; une version inchangée conserve la même adresse et
-n'est pas retéléchargée (`chat/tools/sandbox/vendor.js`).
+Le pilote (`vm.js`), le Worker (`worker.js`) et le SDK doivent
+**correspondre**. Un proxy placé devant la page peut mettre les fichiers
+`.js` en cache indépendamment des demandes du navigateur. Par exemple, Nginx
+Proxy Manager avec *Cache Assets* les conserve 30 min. La page demande donc
+chaque fichier de `vendor/` **avec son empreinte** (`vm.js?v=db5a66eba01e`),
+lue dans le `versions.json` du dossier. Ce fichier est généré au build et
+n'est jamais mis en cache. Une modification change l'adresse du fichier ;
+une version inchangée conserve la même adresse et n'est pas retéléchargée
+(`chat/tools/sandbox/vendor.js`).
 
 ## Licences
 
-- **v86** : BSD-2-Clause.
-- **SeaBIOS** : LGPL-3.0.
+- **unkernel** : le noyau (`unkernel.wasm`) GPL-2.0, le SDK MIT ;
+  `THIRD-PARTY.md` liste le reste.
 - **xterm.js** : MIT.
-- **L'invité**, dans `state.bin.zst` : Linux (GPL-2.0), busybox
-  (GPL-2.0), bash (GPL-3.0+), Python (PSF), musl (MIT), et les licences des
-  autres paquets.
+- **L'invité**, dans `linux.erofs` : busybox (GPL-2.0), bash (GPL-3.0+),
+  Python (PSF), musl (MIT), et les licences des autres paquets.
 
-La distribution de l'état implique la distribution de ces binaires. Leurs
+La distribution de l'image implique la distribution de ces binaires. Leurs
 sources correspondent aux versions exactes des paquets Alpine Linux
-(aports) répertoriées dans `vendor/linux/packages.txt`.
+(aports) répertoriées dans `vendor/linux/packages.txt` ; celles du noyau,
+au dépôt d'unkernel à la version fixée.
 
 ## Limites
 
 - **Réseau coupé par défaut** ; lorsqu'il est activé, les comptes autorisés
   par `[ui].linux_relay` accèdent à Internet via le relais du proxy. Les
-  autres comptes disposent uniquement de requêtes web vers les sites qui
-  autorisent CORS (voir ci-dessus).
-- **x86 32 bits** : les binaires sont i686.
-- **Émulation lente** : environ 10 à 50 fois plus lente que la machine hôte.
-- **Mémoire** : la VM utilise environ 300 Mo dans l'onglet pendant son
-  exécution. Le bouton *Arrêter* libère cette mémoire.
+  autres comptes n'ont pas de réseau dans la VM. Ni UDP, ni IPv6.
+- **Navigateurs récents** : sans JSPI (WebAssembly), la VM ne démarre pas
+  et le panneau affiche la raison.
+- **aarch64** : les binaires sont ceux d'Alpine aarch64.
+- **Calcul émulé** : le code des programmes est émulé (avec un JIT), donc
+  plus lent que la machine hôte ; le noyau, lui, est compilé.
 - **Un seul utilisateur, root** : le modèle et l'utilisateur sont root sur
   la même machine et accèdent aux mêmes fichiers.
-- **`/work` seul est conservé.** Une archive `/work` de plus de 100 Mo
-  compressés n'est pas conservée.
+- **Une machine par navigateur**, gardée par un seul onglet à la fois ;
+  vider les données du site dans le navigateur l'efface. Le disque de
+  données fait 4 Go au plus.
 - **Le terminal** affiche les commandes exécutées par le modèle, sauf les
-  scripts très longs ou contenant des tabulations, qui passent par `ttyS1`
-  (la puce de l'appel dans le fil l'indique). Les outils `shell_*` ne sont
-  pas affichés dans le terminal.
+  scripts très longs ou contenant des tabulations, qui passent par le canal
+  invisible (la puce de l'appel dans le fil l'indique). Les outils
+  `shell_*` ne sont pas affichés dans le terminal.

@@ -422,11 +422,12 @@ Chaque appel utilise un environnement neuf.
 
 ![Panneau Terminal ouvert : le modèle tape dans le terminal le décompte par adresse des erreurs 404 d'un journal nginx joint (awk, sort, uniq) et en résume le résultat dans un tableau ; l'utilisateur lance ensuite, dans le même terminal, la commande qu'il suggère](navigateur-linux.png)
 
-`run_shell` exécute un script bash dans une **VM Linux** (Alpine i386
-émulée par v86) dans l'onglet. Le réseau est désactivé par défaut. La VM
-inclut bash, busybox, python3, jq et sqlite3. `/work` est conservé par
-conversation, `files` y copie les fichiers et les fichiers écrits sous
-`/out` sont joints à la réponse.
+`run_shell` exécute un script bash dans une **VM Linux** (le noyau Linux
+compilé en WebAssembly par unkernel, Alpine aarch64) dans l'onglet. Le
+réseau est désactivé par défaut. La VM inclut bash, busybox, python3, git,
+jq et sqlite3. Le navigateur garde la machine d'une session à l'autre ;
+`/work` est le dossier de la conversation, `files` y copie les fichiers et
+les fichiers écrits sous `/out` sont joints à la réponse.
 
 Le panneau **Terminal** donne accès à la **même machine** (bouton dans
 l'en-tête du chat, toujours disponible ; ouverture automatique lorsque le
@@ -434,8 +435,8 @@ modèle utilise la VM). Les outils `shell_grep`, `shell_read`, `shell_edit`
 et `shell_write` permettent de modifier les fichiers comme pour un artifact.
 Lorsque le panneau est ouvert, les commandes d'une ligne du modèle sont
 **saisies dans le terminal** et visibles par l'utilisateur pendant leur
-exécution. Le réseau peut être activé pour la conversation depuis le panneau ;
-les requêtes web passent alors par le navigateur.
+exécution. Le réseau peut être activé pour la conversation depuis le
+panneau, pour les comptes autorisés à utiliser le relais du proxy.
 
 Voir [La VM Linux du navigateur](linux.md) pour les détails de construction,
 de protocole, de paquets et de limites.

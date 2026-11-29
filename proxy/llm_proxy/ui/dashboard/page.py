@@ -31,7 +31,7 @@ UI_CHAT_MODEL = config.text("ui.chat_model", "").strip()
 # Les en-têtes de sécurité de la page. Pas de Content-Security-Policy :
 # - la page compile à la volée le gabarit d'un composant d'extension (il
 #   lui faudrait 'unsafe-eval') et a un script en ligne ;
-# - surtout, les cadres `srcdoc` (artifacts, bacs, VM Linux) HÉRITENT de
+# - surtout, les cadres `srcdoc` (artifacts, bacs) HÉRITENT de
 #   la politique de la page : une script-src stricte casserait leur code,
 #   qui est en ligne par construction. Chacun pose la sienne dans son
 #   document (chat/artifacts.js, tools/sandbox/bac.js).

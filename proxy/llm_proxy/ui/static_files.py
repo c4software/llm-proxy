@@ -63,7 +63,10 @@ async def static_file(path: str, request: Request) -> Response:
     cache = IMMUTABLE if full.startswith(assets) else "no-cache"
     response = FileResponse(full, headers={"Cache-Control": cache},
                             stat_result=os.stat(full))
-    if response.headers["etag"] in request.headers.get("if-none-match", ""):
+    # Une requête de plage (l'image de la VM Linux) a toujours sa plage :
+    # un 304 ferait rendre au navigateur la réponse entière.
+    if (response.headers["etag"] in request.headers.get("if-none-match", "")
+            and "range" not in request.headers):
         return Response(status_code=304, headers={
             "Cache-Control": cache, "ETag": response.headers["etag"]})
     return response

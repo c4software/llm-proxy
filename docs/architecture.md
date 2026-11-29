@@ -18,7 +18,7 @@ llm-proxy/
 ├── docs/       la documentation et ses captures
 ├── proxy/      le proxy : Dockerfile, requirements*.txt, main.py, llm_proxy/, tests/,
 │               wasm/ (l'outillage Node de la page : build Vite, tests, types, runtimes des bacs),
-│               linux/ (la VM Linux du navigateur : invité Alpine, pilote, état démarré)
+│               linux/ (la VM Linux du navigateur : image Alpine, pilote)
 ├── services/   les services tiers de la pile
 │   ├── executor/   l'exécuteur de code : Dockerfile, executor/, sandbox/, tests/
 │   └── searxng/    settings.yml, monté dans l'image officielle

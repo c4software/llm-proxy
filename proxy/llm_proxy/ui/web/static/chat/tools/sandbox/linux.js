@@ -1,12 +1,13 @@
 // @ts-check
 /*
   LINUX : un script bash exécuté dans la VM Linux de la page (linuxvm.js) —
-  une Alpine i386 émulée en WASM par v86, sans réseau, que l'utilisateur
-  voit aussi dans le panneau Terminal. Le dossier courant est /work, gardé
-  avec la conversation ; les fichiers de `files` y sont copiés à leur
-  chemin ; ce que le script écrit sous /out pendant l'appel est rendu sous
-  la réponse (files.js), et y reste : /out est /work/out, gardé avec /work
-  — le terminal montre ce que la réponse présente.
+  une Alpine aarch64 sur le noyau Linux compilé en WASM (unkernel), sans
+  réseau, que l'utilisateur voit aussi dans le panneau Terminal. Le
+  dossier courant est /work, celui de la conversation, gardé avec la
+  machine ; les fichiers de `files` y sont copiés à leur chemin ; ce que
+  le script écrit sous /out pendant l'appel est rendu sous la réponse
+  (files.js), et y reste : /out est /work/out — le terminal montre ce que
+  la réponse présente.
 
   Le panneau Terminal ouvert (il s'ouvre au premier appel), la commande
   est TAPÉE dans le terminal de l'utilisateur — un script de plusieurs
@@ -83,8 +84,6 @@ class RunShell extends PageTool {
     out.push(text ? "Sortie :\n" + cut(text) : "(aucune sortie)");
     const got = await deliver(ctx, r.outputs);
     out.push(...got.lines);
-    const saved = await linux.save().catch((e) => `/work non gardé : ${e.message}`);
-    if (saved) out.push(saved + ".");
     const result = out.join("\n");
     return got.image ? { result, image: got.image } : result;
   }
@@ -172,8 +171,7 @@ class ShellEdit extends PageTool {
         { grep: "shell_grep", read: "shell_read", at: `dans « ${f} »` });
       if ("error" in done) return done.error;
       await linux.writeFile(ctx.conv, f, done.content);
-      const saved = await linux.save().catch(() => "");
-      return `Fichier « ${f} » retouché ${text.editCount(edits.length, done.passages)}.` + (saved ? ` ${saved}.` : "");
+      return `Fichier « ${f} » retouché ${text.editCount(edits.length, done.passages)}.`;
     });
   }
 
@@ -193,8 +191,7 @@ class ShellWrite extends PageTool {
   run(args, ctx) {
     return wrap(async () => {
       const w = await linux.writeFile(ctx.conv, linux.absolute(args.path), String(args.content ?? ""));
-      const saved = await linux.save().catch(() => "");
-      return `Écrit : « ${w.path} » (${w.lines} ligne${w.lines > 1 ? "s" : ""}, ${w.bytes} octets).` + (saved ? ` ${saved}.` : "");
+      return `Écrit : « ${w.path} » (${w.lines} ligne${w.lines > 1 ? "s" : ""}, ${w.bytes} octets).`;
     });
   }
 
@@ -207,8 +204,8 @@ export const FAMILIES = [defineFamily({
   available: () => typeof WebAssembly === "object" && typeof Worker === "function",
   // Le réseau, que l'utilisateur ouvre ou ferme dans le panneau Terminal :
   // l'état, joint au tour (le prompt système reste figé).
-  state: (ctx) => (ctx && ctx.conv && ctx.conv.linuxNetwork
-    ? linux.vm.relay ? prompt("family.linux.state_network_relay") : prompt("family.linux.state_network_web")
+  state: (ctx) => (!linux.vm.relay ? prompt("family.linux.state_no_relay")
+    : ctx && ctx.conv && ctx.conv.linuxNetwork ? prompt("family.linux.state_network_relay")
     : prompt("family.linux.state_no_network"))
     + (ctx && ctx.conv && linux.visible(ctx.conv) ? " " + prompt("family.linux.state_terminal") : ""),
   tools: [new RunShell(), new ShellRead(), new ShellGrep(), new ShellEdit(), new ShellWrite()],

@@ -165,10 +165,15 @@ obtenir de privilèges supplémentaires.
   par un autre site), `X-Content-Type-Options: nosniff` et
   `Referrer-Policy: same-origin`. Il n'y a pas de
   `Content-Security-Policy` : la page compile à la volée le gabarit d'un
-  composant d'extension. De plus, les cadres `srcdoc` (artifacts, bacs,
-  VM Linux) héritent de la politique de la page. Une directive
+  composant d'extension. De plus, les cadres `srcdoc` (artifacts, bacs)
+  héritent de la politique de la page. Une directive
   `script-src` stricte bloquerait leur code en ligne. Chaque cadre définit
   sa propre politique au début de son document.
+- **VM Linux** : elle tourne dans un Worker de la page, sans cadre ; le
+  code de l'invité est émulé et n'exécute pas de JavaScript. Il ne joint
+  la page que par les périphériques du SDK d'unkernel (terminal, vsock) et
+  Internet que par le relais du proxy, s'il est ouvert ([La VM
+  Linux](linux.md#comment-elle-tourne-dans-la-page)).
 - **Markdown** : tout le texte est échappé avant l'analyse. Le caractère
   NUL, jeton interne du rendu, est retiré à l'entrée et refusé dans une
   URL. Les images d'un autre site ne sont chargées qu'au clic

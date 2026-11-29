@@ -22,56 +22,41 @@ COPY proxy/llm_proxy/ui/web/static/ /llm_proxy/ui/web/static/
 RUN npx vite build
 
 # La VM LINUX du navigateur (run_shell, panneau Terminal ; docs/linux.md) :
-# Alpine i386 — v86 émule un PC x86 32 bits — dont tout le système tient
-# dans l'initramfs, chargé en mémoire. Les paquets : LINUX_PACKAGES (pas de
-# réseau dans la VM : ce qui n'est pas installé ici n'y sera pas).
-# Sur un hôte arm64, cette étape demande l'émulation i386 (binfmt/QEMU).
-FROM --platform=linux/386 alpine:3.24.2 AS linux-guest
-# Chaque Mo pèse sur le téléchargement et la mémoire de la VM (docs/linux.md,
+# le noyau Linux compilé en WebAssembly (unkernel) et une Alpine aarch64
+# en lecture seule (linux.erofs). L'arborescence : l'Alpine d'unkernel,
+# démarrée sous Node avec le réseau du build, y installe LINUX_PACKAGES
+# (proxy/linux/image.mjs tree).
+FROM wasm AS linux-tree
+# Chaque Mo pèse sur le téléchargement de la page (docs/linux.md,
 # « Ajouter des paquets ») : ni éditeur (vim pèse 32 Mo), ni file (10 Mo).
 ARG LINUX_PACKAGES="bash python3 jq sqlite htop git coreutils findutils grep sed diffutils patch less tree make bc procps curl xz"
-# Le noyau linux-virt, et de ses modules, ceux du partage 9p et de la
-# carte réseau virtio (le Réseau du panneau) seuls ; sans pages de manuel,
-# documentation, cache apk ni tests de Python.
-RUN apk add --no-cache $LINUX_PACKAGES linux-virt \
- && KVER=$(ls /lib/modules) && mkdir -p /kernel /keep \
- && cp /boot/vmlinuz-virt /kernel/bzImage \
- && cd /lib/modules/$KVER && cp -a modules.order modules.builtin modules.builtin.modinfo /keep/ \
- && find kernel/fs/9p kernel/fs/netfs kernel/net/9p -name '*.ko*' ! -name '9pnet_xen*' ! -name '9pnet_fd*' > /tmp/keep \
- && find kernel -name 'virtio_net.ko*' -o -name 'net_failover.ko*' -o -name 'failover.ko*' >> /tmp/keep \
- && tar -cf - -T /tmp/keep | tar -xf - -C /keep && rm /tmp/keep \
- && apk del --no-cache linux-virt \
- && mkdir -p /lib/modules/$KVER && cp -a /keep/. /lib/modules/$KVER/ && rm -rf /keep && depmod $KVER \
- && rm -rf /boot /var/cache/apk/* /usr/share/man /usr/share/doc /usr/share/info \
- && for py in /usr/lib/python3.*; do [ -d "$py" ] && rm -rf "$py/test" "$py/idlelib" "$py/tkinter" \
-      "$py/turtledemo" "$py/ensurepip" "$py/lib2to3" "$py/pydoc_data" "$py"/config-*; done; true
-COPY proxy/linux/guest/inittab /etc/inittab
-COPY proxy/linux/guest/rc.vm /etc/rc.vm
-COPY proxy/linux/guest/vm-agent proxy/linux/guest/console-shell proxy/linux/guest/vm-reseed /usr/local/bin/
-COPY proxy/linux/guest/bashrc /root/.bashrc
-RUN chmod +x /etc/rc.vm /usr/local/bin/vm-agent /usr/local/bin/console-shell /usr/local/bin/vm-reseed \
- && echo '[ -f ~/.bashrc ] && . ~/.bashrc' > /root/.bash_profile \
- && sed -i 's#^root:.*#root:x:0:0:root:/root:/bin/bash#' /etc/passwd \
- && ln -sf /sbin/init /init && mkdir -p /work /out /mnt && echo vm > /etc/hostname \
- && apk info -vv 2>/dev/null | sort > /packages.txt
+# Seuls le script et la configuration de l'invité : retoucher le pilote ne
+# refait pas l'arborescence.
+COPY proxy/linux/image.mjs /linux/
+COPY proxy/linux/guest/ /linux/guest/
+RUN LINUX_PACKAGES="$LINUX_PACKAGES" node /linux/image.mjs tree /guest
 
-# L'initramfs : tout le système de l'étape précédente en une archive cpio,
-# plus /dev/console et /dev/null (devnodes-cpio.py).
-FROM --platform=linux/386 alpine:3.24.2 AS linux-initrd
-RUN apk add --no-cache cpio python3
-COPY proxy/linux/devnodes-cpio.py /devnodes-cpio.py
-COPY --from=linux-guest / /rootfs/
-RUN mkdir /guest && mv /rootfs/kernel/bzImage /rootfs/packages.txt /guest/ && rmdir /rootfs/kernel \
- && rm -f /rootfs/.dockerenv && cd /rootfs \
- && find . -mindepth 1 | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet > /guest/initrd.cpio \
- && python3 /devnodes-cpio.py >> /guest/initrd.cpio
+# L'image : mkfs.erofs avec zstd, la plus petite (celui d'Alpine est
+# construit sans), étiquetée kwroot comme l'attend l'initramfs d'unkernel ;
+# erofs-utils à la version de l'outillage d'unkernel.
+FROM alpine:3.24.2 AS linux-erofs
+ARG EROFS_UTILS_VERSION=1.9.4
+ARG EROFS_UTILS_SHA256=7d135aa2550326a5acf20f53c518aea5a8900015ce50700044e40f818c31dd80
+RUN apk add --no-cache build-base autoconf automake libtool pkgconf lz4-dev zstd-dev util-linux-dev zlib-dev curl \
+ && cd /tmp && curl -fsSLo e.tgz "https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/snapshot/erofs-utils-$EROFS_UTILS_VERSION.tar.gz" \
+ && echo "$EROFS_UTILS_SHA256  e.tgz" | sha256sum -c \
+ && tar xzf e.tgz && cd "erofs-utils-$EROFS_UTILS_VERSION" && ./autogen.sh && ./configure --with-libzstd --enable-lz4 \
+ && make -j"$(nproc)" && make install && cd / && rm -rf /tmp/*
+COPY --from=linux-tree /guest/ /guest/
+RUN mkfs.erofs --quiet -Lkwroot -zzstd,level=19 -C262144 -Eall-fragments,dedupe --tar=f /guest/linux.erofs /guest/tree.tar \
+ && rm /guest/tree.tar
 
-# L'état démarré : la VM lancée une fois sous Node, sauvée, reprise et
-# vérifiée (proxy/linux/state.mjs) → /vendor/linux.
+# Ce que la page charge, l'image démarrée et vérifiée par le pilote
+# (proxy/linux/image.mjs vendor) → /vendor/linux.
 FROM wasm AS linux
-COPY --from=linux-initrd /guest/ /guest/
+COPY --from=linux-erofs /guest/ /guest/
 COPY proxy/linux/ /linux/
-RUN node /linux/state.mjs /guest /vendor/linux
+RUN node /linux/image.mjs vendor /guest /vendor/linux
 
 # Les seuls fichiers de la VM, pour proxy/linux/build.sh (docker build
 # --target linux-vendor --output …).

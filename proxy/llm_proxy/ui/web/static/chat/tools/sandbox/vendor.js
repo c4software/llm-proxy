@@ -6,7 +6,7 @@
 
   Chacun est demandé avec ?v=<son empreinte>, lue dans le versions.json
   de son dossier (écrit au build : proxy/wasm/build.mjs, proxy/linux/
-  state.mjs) : un cache devant la page (un proxy qui garde les .js une
+  image.mjs) : un cache devant la page (un proxy qui garde les .js une
   demi-heure, quoi que demande le navigateur) ne peut pas servir un
   runtime périmé ; inchangé, il garde son adresse. Toujours revalidé
   auprès du serveur (304 s'il n'a pas changé).
@@ -37,7 +37,7 @@ export async function vendorUrl(path) {
   return new URL(path + (v ? `?v=${v}` : ""), VENDOR).href;
 }
 
-/** Un fichier de vendor/ (« php.wasm », « linux/state.bin.zst »).
+/** Un fichier de vendor/ (« php.wasm », « linux/manifest.json »).
  * @param {string} path @param {"text" | "arrayBuffer"} as @returns {Promise<any>} */
 export async function vendorFetch(path, as) {
   const r = await fetch(await vendorUrl(path), { cache: "no-cache" });
