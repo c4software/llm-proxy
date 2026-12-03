@@ -6,24 +6,29 @@ et les routes de la page. Sans réseau : le backend
 l'horloge du déclenchement (reminder_turn.now) est posée par le test."""
 
 import asyncio
+import contextvars
 import datetime as dt
 import json
 import time
+from pathlib import Path
 
 import pytest
+from starlette.requests import Request
 
 from fakes import FakeUpstream, everywhere, go, hosted_chat
 
 from llm_proxy.access import accounts, auth
 from llm_proxy.core import cron
-from llm_proxy.core.settings import INCOGNITO
+from llm_proxy.core.settings import CONVERSATION, INCOGNITO
 from llm_proxy.core.identity import owner as digest
 from llm_proxy.storage import conversations, reminders, webhooks
 from llm_proxy.tools import memory, net, reminder as tool
 from llm_proxy.tools import webhook as slack
 from llm_proxy.tools.contract import Call, ToolError
-from llm_proxy.ui import dashboard, reminder_turn, webhook_turn
 from llm_proxy.upstream import relaying
+from llm_proxy.upstream.backends import Backend
+from llm_proxy.ui import chat_history, dashboard, reminder_turn, webhook_turn
+from llm_proxy.ui.dashboard import chat as page_chat
 
 PARIS = cron.zone("Europe/Paris")
 T0 = dt.datetime(2026, 12, 3, 10, 0, tzinfo=PARIS).timestamp()
@@ -453,6 +458,194 @@ def test_droits_mcp_croises_par_serveur():
                            ({"mcp:srv1"}, {"mcp:srv2"}, set()),
                            ({"web_search", "memory"}, {"web_search"}, {"web_search"})]:
         assert reminder_turn.meet(frozenset(a), frozenset(b)) == expected, (a, b)
+
+
+# ── l'historique d'une conversation (chat_history) ──────────────────────
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+
+
+def test_historique_identique_a_celui_de_la_page():
+    """Les cas partagés avec api.js (tests/chat_history_cases.json) : les
+    mêmes messages, à l'octet près."""
+    cases = json.loads((Path(__file__).parent / "chat_history_cases.json").read_text())["cases"]
+    for c in cases:
+        assert chat_history.messages(A, c["conv"], c["upto"]) == c["expected"], c["name"]
+
+
+def test_historique_aplatit_les_outils_de_la_page_et_lit_les_images_du_compte():
+    mine = conversations.add_asset(A, "c" * 16, "a.png", PNG)["url"]
+    theirs = conversations.add_asset(B, "d" * 16, "b.png", PNG)["url"]
+    doc = {"messages": [
+        {"role": "user", "content": "regarde", "attachments": [
+            {"kind": "image", "data": mine}, {"kind": "image", "data": theirs},
+            {"kind": "image", "data": "https://ailleurs.example/x.png"}]},
+        {"role": "assistant", "content": "", "final": "Fini.", "steps": [
+            {"content": "Je lance.", "calls": [
+                {"id": "c1", "name": "run_shell", "arguments": '{"cmd": "ls"}',
+                 "result": "x" * 5000, "image": "data:image/png;base64,AA"}]}]}]}
+    user, answer = chat_history.messages(A, doc, 2)
+    urls = [p["image_url"]["url"] for p in user["content"] if p["type"] == "image_url"]
+    assert len(urls) == 1 and urls[0].startswith("data:image/png;base64,"), \
+        "ni l'image d'un autre compte, ni une adresse du document"
+    assert answer["role"] == "assistant" and "tool_calls" not in answer
+    assert answer["content"].startswith("Je lance.") and answer["content"].endswith("Fini.")
+    assert "run_shell" in answer["content"] and "x" * chat_history.MAX_CALL_CHARS in answer["content"]
+    assert "x" * (chat_history.MAX_CALL_CHARS + 1) not in answer["content"]
+    [user, _] = chat_history.messages(A, doc, 2, images=False)
+    assert user["content"] == "regarde", "un modèle sans vision ne reçoit pas les images"
+
+
+# ── la conversation d'origine ───────────────────────────────────────────
+
+ORIGIN = "o" * 16
+
+
+def save_conv(owner, cid, messages, **extra):
+    conversations.save(owner, cid, {"id": cid, "title": "Origine", "model": "essai/m",
+                                     "system": "Sois bref.", "tools": [], "messages": messages,
+                                     "updated": 1, **extra})
+
+
+def from_page(args, conversation=ORIGIN, client=None):
+    """L'outil appelé pendant un tour du chat de la page sur `conversation`."""
+    def call():
+        CONVERSATION.set(conversation)
+        return use(args, client=client)
+    return contextvars.copy_context().run(call)
+
+
+def test_l_en_tete_de_la_page_dit_la_conversation_sauf_en_incognito():
+    """…et il ne part jamais au backend."""
+    def request(headers):
+        return Request({"type": "http", "headers": [
+            (k.encode(), v.encode()) for k, v in headers.items()]})
+
+    def seen(headers):
+        def run():
+            page_chat.incognito(request(headers))
+            return CONVERSATION.get()
+        return contextvars.copy_context().run(run)
+    assert seen({"x-conversation": ORIGIN}) == ORIGIN
+    assert seen({"x-conversation": ORIGIN, "x-incognito": "1"}) == ""
+    assert seen({"x-conversation": "../pas un id"}) == ""
+    relayed = relaying.clean_headers(request({"x-conversation": ORIGIN, "x-equipe": "a"}),
+                                     Backend("essai", {"url": "http://backend.invalid"}))
+    assert "x-conversation" not in relayed and relayed.get("x-equipe") == "a"
+
+
+def test_passage_dans_la_conversation_d_origine_avec_son_historique(proxy, keys, monkeypatch, run_due):
+    hosted_chat(monkeypatch)
+    save_conv(A, ORIGIN, [{"role": "user", "content": "Parlons de X."},
+                          {"role": "assistant", "content": "X est…"}], tools=["web_search", "reminder"])
+    from_page({"command": "create", "name": "Suite", "prompt": "Continue sur X.", "cron": "0 8 * * *"})
+    [r] = reminders.list_for(A)
+    assert (r["origin"], r["tools"]) == (ORIGIN, None)
+    proxy.replies = [answer("Suite de X."), answer("Encore X.")]
+    run_due(r["next"])
+    sent = proxy.sent[-1]
+    assert [m["role"] for m in sent["messages"]] == ["system", "user", "assistant", "user"]
+    assert sent["messages"][1]["content"] == "Parlons de X."
+    assert "not typed by the user" in sent["messages"][3]["content"]
+    names = {t["function"]["name"] for t in sent["tools"]}
+    assert "web_search" in names and "reminder" not in names, "ceux de la conversation, sans reminder"
+    msgs = conversations.get(A, ORIGIN)["messages"]
+    assert [m["content"] for m in msgs[2:]] == ["Continue sur X.", "Suite de X."]
+    assert msgs[2]["reminder"]["name"] == "Suite" and msgs[2]["reminder"]["when"]
+    assert reminders.get(A, r["id"])["conversation"] == "", "pas de conversation dédiée"
+    # Le passage suivant rejoue le premier tel que le modèle l'a reçu.
+    run_due(r["next"] + 86400)
+    again = proxy.sent[-1]["messages"]
+    assert again[:4] == sent["messages"] and again[4] == {"role": "assistant", "content": "Suite de X."}
+
+
+def test_nouvelle_conversation_si_demandee_ou_si_l_origine_n_est_plus(proxy, keys, run_due):
+    save_conv(A, ORIGIN, [{"role": "user", "content": "x"}, {"role": "assistant", "content": "y"}])
+    save_conv(B, "b" * 16, [{"role": "user", "content": "secret de B"}])
+    from_page({"command": "create", "name": "Nouvelle", "prompt": "p", "delay_minutes": 5,
+               "conversation": "new"})
+    from_page({"command": "create", "name": "Supprimée", "prompt": "p", "delay_minutes": 6})
+    from_page({"command": "create", "name": "Chez B", "prompt": "p", "delay_minutes": 7},
+              conversation="b" * 16)
+    conversations.delete(A, ORIGIN)
+    proxy.replies = [answer("1"), answer("2"), answer("3")]
+    for r in reminders.list_for(A):
+        run_due(r["next"])
+    for sent in proxy.sent:
+        assert [m["role"] for m in sent["messages"]] == ["user"], "la consigne seule"
+    assert conversations.get(A, ORIGIN) is None, "l'origine supprimée n'est pas recréée"
+    assert [m["content"] for m in conversations.get(B, "b" * 16)["messages"]] == ["secret de B"]
+
+
+def test_outils_vides_donnes_ne_suivent_pas_ceux_de_la_conversation(proxy, keys, monkeypatch,
+                                                                   run_due):
+    hosted_chat(monkeypatch)
+    save_conv(A, ORIGIN, [{"role": "user", "content": "x"}], tools=["web_search"])
+    from_page({"command": "create", "name": "Sans", "prompt": "p", "delay_minutes": 5,
+               "tools": []})
+    [r] = reminders.list_for(A)
+    proxy.replies = [answer("ok")]
+    run_due(r["next"])
+    assert "tools" not in proxy.sent[-1] and len(proxy.sent[-1]["messages"]) == 3
+
+
+def test_deux_rappels_dans_la_meme_conversation_passent_l_un_apres_l_autre(proxy, keys,
+                                                                          run_due):
+    save_conv(A, ORIGIN, [{"role": "user", "content": "x"}, {"role": "assistant", "content": "y"}])
+    for name in ("Un", "Deux"):
+        from_page({"command": "create", "name": name, "prompt": name, "at": "2026-12-25T08:00"})
+    proxy.replies = [answer("r1"), answer("r2")]
+    run_due(reminders.list_for(A)[0]["next"])
+    first, second = proxy.sent
+    assert second["messages"][len(first["messages"])] == {"role": "assistant", "content": "r1"}, \
+        "le second voit la réponse du premier"
+    roles = [m["role"] for m in conversations.get(A, ORIGIN)["messages"]]
+    assert roles == ["user", "assistant"] * 3
+
+
+def test_origine_supprimee_au_dernier_moment_n_est_pas_recreee(proxy, keys, monkeypatch, run_due):
+    """Supprimée entre le choix et l'écriture (pendant l'attente) : le
+    passage a lieu dans la conversation dédiée, l'origine reste supprimée."""
+    monkeypatch.setattr(webhook_turn, "chat_tool_groups",
+                        lambda: [{"type": "web_search"}, {"type": "reminder"}])
+    hosted_chat(monkeypatch)
+    assert webhook_turn.declarable(["web_search", "reminder"]) == ["web_search"], \
+        "un tour du proxy ne déclare jamais reminder"
+    save_conv(A, ORIGIN, [{"role": "user", "content": "x"}])
+    from_page({"command": "create", "name": "Suite", "prompt": "p", "delay_minutes": 5})
+    [r] = reminders.list_for(A)
+    real = webhook_turn._quiet
+
+    async def deleted_meanwhile(owner, cid):
+        await asyncio.to_thread(conversations.delete, owner, cid)
+        await real(owner, cid)
+    monkeypatch.setattr(webhook_turn, "_quiet", deleted_meanwhile)
+    proxy.replies = [answer("ok")]
+    run_due(r["next"])
+    assert conversations.get(A, ORIGIN) is None
+    assert [m["role"] for m in proxy.sent[-1]["messages"]] == ["user"]
+    [dedicated] = conversations.list_all(A)
+    assert [m["content"] for m in dedicated["messages"]] == ["p", "ok"]
+
+
+def test_passage_attend_la_reponse_que_le_navigateur_ecrit(proxy, keys, monkeypatch, run_due):
+    streaming = {"role": "assistant", "content": "en cours…", "started": int(time.time() * 1000),
+                 "duration": 0}
+    save_conv(A, ORIGIN, [{"role": "user", "content": "q"}, streaming])
+    from_page({"command": "create", "name": "Suite", "prompt": "p", "delay_minutes": 5})
+    [r] = reminders.list_for(A)
+    waited = []
+
+    async def sleep(seconds):          # le navigateur finit sa réponse pendant l'attente
+        waited.append(seconds)
+        doc = conversations.get(A, ORIGIN)
+        doc["messages"][-1] = {**streaming, "content": "fini", "duration": 1.0}
+        conversations.save(A, ORIGIN, doc, doc.pop("rev"))
+    monkeypatch.setattr(webhook_turn.asyncio, "sleep", sleep)
+    proxy.replies = [answer("ok")]
+    run_due(r["next"])
+    assert waited and [m["content"] for m in conversations.get(A, ORIGIN)["messages"]] \
+        == ["q", "fini", "p", "ok"]
 
 
 # ── la page ─────────────────────────────────────────────────────────────

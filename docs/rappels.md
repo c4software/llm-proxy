@@ -2,12 +2,13 @@
 
 Un rappel est une tâche que le modèle programme à la demande de
 l'utilisateur et que le proxy mène lui-même plus tard, sans navigateur :
-une fois, ou de façon récurrente selon un cron. Chaque passage est un tour
-à part, dans une conversation dédiée de l'historique du compte ; la
+une fois, ou de façon récurrente selon un cron. Chaque passage est un
+nouveau tour dans la conversation du chat où le rappel a été demandé, avec
+tout son historique, ou, sur demande, dans une conversation à lui ; la
 réponse peut aussi partir vers un webhook sortant.
 
-Pour qu'un modèle reprenne une tâche dans la conversation ouverte, tant
-que la page reste ouverte, voir l'outil du navigateur
+Pour qu'un modèle reprenne une tâche avec les outils du navigateur, tant
+que la page reste ouverte, voir l'outil
 [`wakeup`](navigateur.md#réveil-du-modèle--wakeup).
 
 ## Activer
@@ -30,7 +31,7 @@ Activés, ils ajoutent :
 
 | Commande | Arguments | Effet |
 |---|---|---|
-| `create` | `name`, `prompt`, une échéance, `timezone`, `tools`, `webhook` | Programme un rappel |
+| `create` | `name`, `prompt`, une échéance, `timezone`, `conversation`, `tools`, `webhook` | Programme un rappel |
 | `list` | | Les rappels du compte, avec leur prochain passage et leur dernière erreur |
 | `delete` | `name` | Supprime le rappel de ce nom |
 
@@ -58,6 +59,15 @@ Bornes, toutes réglables dans `[tools.reminder]` :
 - `max_per_user` (20) rappels par compte ; les noms sont uniques par compte,
   sans tenir compte de la casse.
 
+`conversation` dit où chaque passage a lieu :
+
+- `current` (par défaut) : dans la conversation du chat de la page d'où
+  vient la demande. La page la désigne au proxy par l'en-tête
+  `X-Conversation`, jamais en incognito ; elle n'est lue qu'au nom du
+  compte de la requête ;
+- `new` : dans une conversation à lui, créée au premier passage. C'est
+  aussi le cas d'un rappel créé hors du chat de la page (l'API, MCP).
+
 L'outil refuse toute commande (créer, lister, supprimer) dans une
 conversation incognito et dans tout tour mené par le proxy sans
 navigateur : le passage d'un rappel (un rappel n'en programme pas d'autre)
@@ -70,10 +80,11 @@ un sans modèle désigné.
 À sa création, le rappel fige :
 
 - le modèle de la conversation qui l'a créé ;
-- les types d'outils hébergés de `tools`, parmi ceux que le chat de la
-  page peut déclarer et que la clé peut utiliser (ni `reminder`, ni les
-  outils du navigateur) ; aucun par défaut, et jamais ceux de la
-  conversation du rappel ;
+- les types d'outils hébergés de `tools` s'il est donné, parmi ceux que le
+  chat de la page peut déclarer et que la clé peut utiliser (ni
+  `reminder`, ni les outils du navigateur). Sans `tools` : dans la
+  conversation d'origine, ceux qui y sont cochés au moment du passage
+  (moins `reminder`) ; dans une conversation à lui, aucun ;
 - les droits d'outils de la clé qui l'a créé ;
 - le webhook sortant de `webhook`, parmi ceux du compte exposés à l'outil
   `webhook` ([Webhook sortant](webhooks.md#webhook-sortant)) ; il faut
@@ -99,16 +110,40 @@ un sans modèle désigné.
 Si une vérification échoue, le modèle n'est pas appelé et le passage est
 noté en échec.
 
-Le modèle reçoit la seule consigne du rappel, sans prompt système,
-précédée d'une ligne qui dit
-qu'elle vient du proxy et non de l'utilisateur (prompt `reminder.run`,
-modifiable : voir [Prompts](prompts.md)). Il ne reçoit ni l'historique de
-la conversation qui l'a créé, ni celui de la conversation du rappel : la
-consigne doit se suffire. La question et la réponse s'ajoutent à la
-conversation du rappel, créée au premier passage ; la réponse part aussi
-au webhook sortant choisi. Quatre rappels au plus sont menés en même temps,
-et un rappel n'a qu'un passage à la fois : une occurrence qui arrive
-pendant le précédent est notée en échec.
+La consigne du rappel part au modèle précédée d'une ligne qui dit qu'elle
+vient du proxy et non de l'utilisateur (prompt `messages.reminder`,
+modifiable : voir [Prompts](prompts.md)). La page la rejoue de même aux
+tours suivants.
+
+Dans la conversation d'origine, le modèle reçoit tout son historique, tel
+que la page l'enverrait (prompt système, résumé de compaction, pièces
+jointes, état joint), avec sa température et son effort de raisonnement.
+Il y a deux différences, faute de navigateur :
+
+- les consignes des outils de la page ne sont pas au prompt système ;
+- un tour qui a appelé des outils de la page part en texte : ses appels et
+  leurs résultats, coupés à 2 000 caractères (prompts
+  `reminder.page_step`, `reminder.page_call`).
+
+Les images de l'historique sont lues dans la base du compte ; elles ne
+partent pas à un modèle sans vision. Un historique plus long que le
+contexte du modèle est refusé par le backend : l'erreur est la réponse du
+passage.
+
+Si la page est en train d'écrire une réponse dans cette conversation, le
+passage attend qu'elle finisse, 10 minutes au plus. Un seul tour du proxy
+à la fois par conversation. Si la conversation d'origine a été supprimée,
+le passage a lieu dans une conversation à lui, avec la seule consigne et
+sans outils (sauf `tools`).
+
+Dans une conversation à lui, le modèle ne reçoit que la consigne, sans
+prompt système ni historique : elle doit se suffire.
+
+Dans les deux cas, la question et la réponse s'ajoutent à la conversation,
+et la réponse part aussi au webhook sortant choisi. Quatre rappels au plus
+sont menés en même temps (l'attente d'une réponse de la page n'en occupe
+pas la place), et un rappel n'a qu'un passage à la fois : une
+occurrence qui arrive pendant le précédent est notée en échec.
 
 Un rappel ponctuel réussi, ou un récurrent dont la dernière occurrence
 avant expiration réussit, est supprimé. En échec, il reste affiché avec son
@@ -132,8 +167,8 @@ et ne peut plus être repris ; ses heures s'affichent en UTC.
 Configuration → *Rappels* liste les rappels du compte connecté : consigne,
 cron et fuseau, prochain passage, modèle et outils, dernier passage et
 dernière erreur. Un rappel récurrent s'y suspend et s'y reprend ; tout
-rappel s'y supprime ; *Ouvrir* affiche sa conversation. Les rappels se
-créent par le modèle seulement. Un compte ne voit ni ne modifie les
+rappel s'y supprime ; *Ouvrir* affiche la conversation où il répond. Les
+rappels se créent par le modèle seulement. Un compte ne voit ni ne modifie les
 rappels d'un autre.
 
 ## Sécurité
@@ -143,7 +178,13 @@ garde-fous :
 
 - les bornes ci-dessus ;
 - les droits figés à la création, recoupés à chaque passage ;
-- le refus de l'outil dans un tour mené sans navigateur.
+- le refus de l'outil dans un tour mené sans navigateur ;
+- l'en-tête `X-Conversation` ne désigne qu'une conversation du compte de
+  la requête ; la conversation d'un autre compte n'est ni lue ni écrite.
+
+Sans `tools`, un rappel suit les outils cochés dans sa conversation
+d'origine : cocher plus tard un outil dans cette conversation le lui
+donne, dans la limite des droits de la clé.
 
 Une page lue par un outil web peut, comme pour la mémoire, pousser le
 modèle à programmer un rappel : la partie *Rappels* montre ceux qui

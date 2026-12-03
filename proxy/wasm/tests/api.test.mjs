@@ -2,6 +2,8 @@
 // d'outils (chat/turn.js) : la règle « ajout seul » — une requête commence
 // exactement comme la précédente.
 import "./setup.mjs";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "vitest";
 import assert from "node:assert/strict";
 
@@ -24,6 +26,17 @@ test("un réveil (wakeup) part au modèle marqué : envoyé par la page, pas par
   const text = apiContent(user("relance les tests", { wakeup: { reason: "CI longue", chain: 1 } }));
   assert.ok(text.includes("not by the user") && text.includes("CI longue") && text.endsWith("relance les tests"), text);
   assert.equal(apiContent(user("relance les tests")), "relance les tests");
+});
+
+test("un rappel mené par le proxy est rejoué marqué : il vient du proxy, pas de l'utilisateur", () => {
+  const text = apiContent(user("Résume.", { reminder: { name: "Veille", when: "2026-12-04 08:00 Europe/Paris" } }));
+  assert.ok(text.includes("not typed by the user") && text.includes("Veille")
+    && text.includes("2026-12-04 08:00") && text.endsWith("Résume."), text);
+});
+
+test("cas partagés avec le proxy (ui/chat_history.py) : les mêmes messages, à l'octet près", () => {
+  const { cases } = JSON.parse(readFileSync(join(import.meta.dirname, "../../tests/chat_history_cases.json"), "utf8"));
+  for (const c of cases) assert.deepEqual(apiMessages(c.conv, c.upto), c.expected, c.name);
 });
 
 test("ajout seul : un tour de plus ne change rien à ce qui précède", () => {

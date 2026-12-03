@@ -34,9 +34,13 @@ entre-temps ne perd rien, le tour relit et ajoute à la suite.
 
 import asyncio
 import json
+import contextlib
+from contextlib import asynccontextmanager
 import time
 import uuid
-from typing import Callable, NamedTuple
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import NamedTuple
 
 from fastapi import Request
 from fastapi.responses import StreamingResponse
@@ -49,6 +53,9 @@ from ..surfaces import chat_api
 from ..surfaces.endpoints import chat
 from ..tools import reminder, webhook as slack
 from ..tools.contract import ToolError
+from ..upstream.backends import route_backend
+from ..upstream.catalog import accepts_images
+from . import chat_history
 from .dashboard import UI_CHAT_MODEL, chat_tool_groups
 
 ROUTE = "/ui/chat/completions"
@@ -56,6 +63,10 @@ SAVE_TRIES = 5
 # Un verrou par webhook « toujours la même conversation » ; retiré quand le
 # webhook est supprimé (forget).
 _locks: dict[tuple[str, str], asyncio.Lock] = {}
+# Les conversations où un tour programmé est mené (scheduled) : (verrou, tours).
+_conv_locks: dict[tuple[str, str], list] = {}
+STREAM_WAIT = 600.0           # s : une réponse du navigateur attendue, au plus
+STREAM_POLL = 10.0            # s : entre deux regards
 
 
 class Origin(NamedTuple):
@@ -64,11 +75,17 @@ class Origin(NamedTuple):
     l'affiche) ; `keep(owner, id, cid)` : garde la conversation dédiée
     (BLOQUANT) ; `frame(text)` : le message tel que le modèle le reçoit ;
     `inherit` : faute des siens, le prompt système et les outils de la
-    conversation (un webhook), ou rien (un rappel, figé à sa création)."""
+    conversation (un webhook), ou rien (un rappel, figé à sa création) ;
+    `mark` : ce qui s'ajoute à la marque de la question (la page la rejoue
+    d'après elle) ; `history` : le tour a lieu dans une conversation qui
+    EXISTE (jamais recréée), et le modèle en reçoit tout l'historique
+    (chat_history), comme la page l'enverrait."""
     kind: str
     keep: Callable[[str, str, str], None]
     frame: Callable[[str], str] = lambda text: text
     inherit: bool = True
+    mark: Mapping = MappingProxyType({})
+    history: bool = False
 
 
 WEBHOOK = Origin("webhook", webhooks.set_conversation)
@@ -110,11 +127,12 @@ def models_of(owner: str, hook: dict) -> frozenset | None:
     return link["models"] if link else None
 
 
-def _identify(owner: str, hook: dict, request: Request,
-              models: frozenset | None) -> None:
-    """Ce que le middleware poserait (auth.identify) pour le créateur."""
-    request.state.owner = owner
+async def _act_as(owner: str, hook: dict) -> None:
+    """Ce que le middleware poserait (auth.identify) pour le créateur, dans
+    la tâche du tour : avant de fabriquer le corps (les backends du compte,
+    ses modèles permis)."""
     if auth_required():
+        models = await asyncio.to_thread(models_of, owner, hook)
         stats.CLIENT.set(hook.get("api_key_id") or owner)
         fairshare.CLIENT.set(owner)
         fairshare.ACCOUNT.set(hook.get("account"))
@@ -142,13 +160,13 @@ def _request(body: bytes) -> Request:
 
 
 async def complete(owner: str, hook: dict, body: dict) -> dict:
-    """Le corps chat/completions envoyé comme par la page → {content,
-    reasoning, usage, sources, error}."""
+    """Le corps chat/completions envoyé comme par la page, au nom du
+    créateur (_act_as, posé avant) → {content, reasoning, usage, sources,
+    error}."""
     # Le tour est mené sans navigateur : l'outil `reminder` n'y programme rien.
     reminder.HEADLESS.set(True)
     request = _request(json.dumps(body, ensure_ascii=False).encode())
-    _identify(owner, hook, request, await asyncio.to_thread(models_of, owner, hook)
-              if auth_required() else None)
+    request.state.owner = owner
     response = await chat(request, page=True)
     if isinstance(response, StreamingResponse):
         raw = b"".join([c if isinstance(c, bytes) else c.encode()
@@ -204,11 +222,13 @@ def new_doc(hook: dict, cid: str, text: str, model: str, kind: str = "webhook") 
 
 def _append(owner: str, cid: str, fresh, added: list[dict]) -> dict:
     """Ajoute `added` à la fin de la conversation (créée par `fresh()` si
-    elle n'existe pas), sur sa dernière révision. → le document enregistré.
-    BLOQUANT."""
+    elle n'existe pas ; `fresh` None : HistoryError 404), sur sa dernière
+    révision. → le document enregistré. BLOQUANT."""
     for _ in range(SAVE_TRIES):
         doc = conversations.get(owner, cid)
         base = 0
+        if doc is None and fresh is None:
+            raise conversations.HistoryError("conversation supprimée", 404)
         if doc is None:
             doc = fresh()
         else:
@@ -269,11 +289,18 @@ def declarable(wanted) -> list[str]:
     """Les types d'outils à déclarer, comme la page le ferait : ceux des
     outils hébergés ACTIFS du chat (dashboard.chat_tool_groups), rien si le
     chat n'en présente pas ([chat].hosted_tools) — un outil déclaré mais
-    inactif vaudrait un 400."""
+    inactif vaudrait un 400. Jamais `reminder` : un tour mené par le proxy
+    ne s'en sert pas (HEADLESS)."""
     if not chat_api.ENABLED:
         return []
-    active = {g["type"] for g in chat_tool_groups()}
+    active = {g["type"] for g in chat_tool_groups()} - {reminder.NAME}
     return [t for t in wanted if isinstance(t, str) and t in active]
+
+
+async def _sees_images(model: str) -> bool:
+    """Le modèle voit-il les images de l'historique (catalog.accepts_images) ?"""
+    backend = route_backend({"model": model})
+    return backend is not None and await accepts_images(backend, model[len(backend.name) + 1:])
 
 
 def _body(doc: dict, model: str, messages: list[dict], tool_types: list[str]) -> dict:
@@ -304,6 +331,7 @@ async def _ask(owner: str, hook: dict, model: str, body, kind: str = "webhook") 
     if not model:
         return {"error": NO_MODEL}
     try:
+        await _act_as(owner, hook)
         return await complete(owner, hook, await body())
     except Exception as exc:
         log.exception("%s %s : appel du modèle en échec", kind, hook["id"])
@@ -375,11 +403,14 @@ async def _in_conversation(owner: str, hook: dict, text: str, meta: dict,
                            errors: list[str], origin: Origin = WEBHOOK) -> str:
     """La question et une réponse « en cours » rangées, le modèle appelé, la
     réponse rangée à la place de celle « en cours » → le texte à envoyer."""
-    cid, doc, dedicated = await _conversation(owner, hook)
+    if origin.history:            # la conversation donnée : _append la veut existante
+        cid, doc, dedicated = hook["conversation"], None, False
+    else:
+        cid, doc, dedicated = await _conversation(owner, hook)
     model = _pick_model(hook, meta.get("model") or "", doc)
     question = {"id": _uid(), "role": "user", "content": text, "attachments": [],
                 origin.kind: {"id": hook["id"], "name": hook["name"],
-                              "from": meta.get("user") or "", "at": _now()}}
+                              "from": meta.get("user") or "", "at": _now(), **origin.mark}}
     started = _now()
     # La page affiche `serverTurn` comme une réponse en cours, menée par le
     # proxy ; _settle la remplace, quoi qu'il arrive ensuite.
@@ -388,14 +419,24 @@ async def _in_conversation(owner: str, hook: dict, text: str, meta: dict,
                "started": started, "duration": 0, "serverTurn": True,
                origin.kind: {"id": hook["id"], "name": hook["name"]}}
     doc = await asyncio.to_thread(_append, owner, cid,
+                                  None if origin.history else
                                   lambda: new_doc(hook, cid, text, model, origin.kind),
                                   [question, pending])
 
     inherited = doc if origin.inherit else {}
 
     async def body():
-        return _body(inherited, model, _messages(hook, inherited, origin.frame(text)),
-                     declarable(hook.get("tools") or inherited.get("tools") or []))
+        if origin.history:
+            # Tout jusqu'à la question comprise (la réponse « en cours » non).
+            msgs = await asyncio.to_thread(chat_history.messages, owner, doc,
+                                           len(doc["messages"]) - 1, await _sees_images(model))
+        else:
+            msgs = _messages(hook, inherited, origin.frame(text))
+        own = hook.get("tools")
+        # Dans une conversation donnée, `tools` None : les siens ; [] : aucun.
+        wanted = own if origin.history and own is not None else \
+            own or inherited.get("tools") or []
+        return _body(inherited, model, msgs, declarable(wanted))
 
     try:
         if dedicated:
@@ -435,16 +476,72 @@ async def _settle(owner: str, cid: str, question: str, answer: dict, errors: lis
         log.warning("tour du proxy : réponse en cours de %s non remplacée", cid)
 
 
-async def scheduled(owner: str, source: dict, text: str, origin: Origin) -> list[str]:
-    """Le tour d'une tâche programmée (un rappel) dans SA conversation
-    dédiée (`source["conversation"]`, recréée si supprimée), sans
-    l'historique, puis la réponse envoyée à son sortant (`reply`) →
-    les erreurs, [] si tout est passé. `source` a les champs d'un entrant
-    (model, tools, account, api_key_id…). Ne lève pas."""
+@asynccontextmanager
+async def _conversation_lock(owner: str, cid: str):
+    """Un tour du proxy à la fois dans une conversation donnée (deux rappels
+    à la même minute) ; le verrou part avec son dernier utilisateur."""
+    entry = _conv_locks.setdefault((owner, cid), [asyncio.Lock(), 0])
+    entry[1] += 1
+    try:
+        async with entry[0]:
+            yield
+    finally:
+        entry[1] -= 1
+        if not entry[1]:
+            _conv_locks.pop((owner, cid), None)
+
+
+def _streaming(doc: dict | None) -> bool:
+    """La conversation finit-elle une réponse que le NAVIGATEUR écrit (pas
+    finie, pas menée par le proxy, commencée il y a moins de STREAM_WAIT) ?
+    Écrire pendant ce flux mettrait la page en conflit à sa fin."""
+    tail = ((doc or {}).get("messages") or [{}])[-1]
+    if not isinstance(tail, dict) or not isinstance(tail.get("started"), (int, float)):
+        return False
+    return tail.get("role") == "assistant" and bool(tail.get("started")) \
+        and not tail.get("duration") and not tail.get("error") and not tail.get("serverTurn") \
+        and _now() - tail["started"] < STREAM_WAIT * 1000
+
+
+async def _quiet(owner: str, cid: str) -> None:
+    """Attend la fin d'une réponse que le navigateur écrit dans `cid`, au
+    plus STREAM_WAIT secondes."""
+    for _ in range(int(STREAM_WAIT / STREAM_POLL)):
+        if not _streaming(await asyncio.to_thread(conversations.get, owner, cid)):
+            return
+        await asyncio.sleep(STREAM_POLL)
+
+
+async def scheduled(owner: str, source: dict, text: str, origin: Origin, *,
+                    into: str = "", slot=None) -> list[str]:
+    """Le tour d'une tâche programmée (un rappel), puis la réponse envoyée
+    à son sortant (`reply`) → les erreurs, [] si tout est passé. `into` :
+    dans cette conversation du compte, avec son historique et ses réglages
+    (Origin.history), un tour du proxy à la fois, après la réponse que le
+    navigateur y écrit peut-être ; si elle n'existe pas (ou plus), comme
+    sans `into` : dans la conversation dédiée `source["conversation"]`
+    (recréée si supprimée), sans l'historique. `slot` (un sémaphore) n'est
+    tenu que pendant le tour, pas pendant l'attente. `source` a les champs
+    d'un entrant (model, tools, account, api_key_id…). Ne lève pas."""
     errors: list[str] = []
     source = {**source, "target": "conversation", "system": "", "model_override": False}
+    slot = slot or contextlib.nullcontext()
     try:
-        reply = await _in_conversation(owner, source, text, {}, errors, origin)
+        reply = None
+        if into:
+            async with _conversation_lock(owner, into):
+                await _quiet(owner, into)
+                try:
+                    async with slot:
+                        reply = await _in_conversation(
+                            owner, {**source, "conversation": into}, text, {}, errors,
+                            origin._replace(history=True, inherit=True))
+                except conversations.HistoryError as exc:
+                    if exc.status != 404:     # 404 : supprimée, la dédiée prend le relais
+                        raise
+        if reply is None:
+            async with slot:
+                reply = await _in_conversation(owner, source, text, {}, errors, origin)
     except Exception as exc:          # la question n'a pas pu être rangée
         log.exception("%s %s : tour en échec", origin.kind, source["id"])
         errors.append(f"panne : {exc}")

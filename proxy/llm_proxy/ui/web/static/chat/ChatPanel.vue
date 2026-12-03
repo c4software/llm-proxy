@@ -632,8 +632,10 @@ const ChatPanel = {
             const calls = [];
             const r = await fetch(API, {
               method: "POST", signal: controller.signal,
+              // Sa conversation : là où un rappel programmé pendant ce tour
+              // répondra (l'outil reminder) ; jamais en incognito.
               headers: { "content-type": "application/json", accept: "text/event-stream",
-                         ...(conv.incognito ? { "x-incognito": "1" } : {}) },
+                         ...(conv.incognito ? { "x-incognito": "1" } : { "x-conversation": conv.id }) },
               body: JSON.stringify(body),
             });
             if (r.status === 401) { live.error = "Session expirée : reconnectez-vous."; emit("unauthorized"); return; }

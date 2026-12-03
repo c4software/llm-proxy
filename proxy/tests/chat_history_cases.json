@@ -1,0 +1,268 @@
+{
+ "note": "Cas partagés : api.js (proxy/wasm/tests/api.test.mjs) et ui/chat_history.py (tests/test_reminders.py) rendent ces messages, à l'octet près.",
+ "cases": [
+  {
+   "name": "prompt système, état joint quand il change, réponse en erreur non rejouée, pièces jointes",
+   "conv": {
+    "system": "  Sois bref.  ",
+    "messages": [
+     {
+      "role": "user",
+      "content": "un",
+      "state": "artifact A",
+      "attachments": [
+       {
+        "kind": "text",
+        "name": "notes \"v1\".txt",
+        "data": "x = 1"
+       }
+      ]
+     },
+     {
+      "role": "assistant",
+      "content": "r1"
+     },
+     {
+      "role": "user",
+      "content": "deux",
+      "state": "artifact A"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "error": "boom"
+     },
+     {
+      "role": "user",
+      "content": "trois",
+      "state": "",
+      "attachments": [
+       {
+        "kind": "image",
+        "name": "a.png",
+        "data": "data:image/png;base64,iVBORw0KGgo="
+       }
+      ]
+     },
+     {
+      "role": "assistant",
+      "content": "r3"
+     },
+     {
+      "role": "user",
+      "content": "quatre"
+     }
+    ]
+   },
+   "upto": 7,
+   "expected": [
+    {
+     "role": "system",
+     "content": "Sois bref."
+    },
+    {
+     "role": "user",
+     "content": "un\n\n<file name=\"notes 'v1'.txt\">\nx = 1\n</file>\n\n[Current state, added by the page]\nartifact A"
+    },
+    {
+     "role": "assistant",
+     "content": "r1"
+    },
+    {
+     "role": "user",
+     "content": "deux"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "trois\n\n[Current state, added by the page]\nNothing in particular (no more artifact, open folder…)."
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "data:image/png;base64,iVBORw0KGgo="
+       }
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": "r3"
+    },
+    {
+     "role": "user",
+     "content": "quatre"
+    }
+   ]
+  },
+  {
+   "name": "après un résumé réussi : lui au prompt système, rien de ce qui le précède",
+   "conv": {
+    "system": "",
+    "messages": [
+     {
+      "role": "user",
+      "content": "vieux"
+     },
+     {
+      "role": "assistant",
+      "content": "vieille réponse"
+     },
+     {
+      "role": "summary",
+      "content": "  On a parlé de X.  "
+     },
+     {
+      "role": "user",
+      "content": "après"
+     },
+     {
+      "role": "assistant",
+      "content": "ok"
+     },
+     {
+      "role": "summary",
+      "content": "",
+      "error": "raté"
+     },
+     {
+      "role": "user",
+      "content": "encore"
+     }
+    ]
+   },
+   "upto": 7,
+   "expected": [
+    {
+     "role": "system",
+     "content": "SUMMARY OF THE CONVERSATION SO FAR (the earlier messages are no longer sent to you; this summary replaces them, you can rely on it):\n\nOn a parlé de X."
+    },
+    {
+     "role": "user",
+     "content": "après"
+    },
+    {
+     "role": "assistant",
+     "content": "ok"
+    },
+    {
+     "role": "user",
+     "content": "encore"
+    }
+   ]
+  },
+  {
+   "name": "réveil, rappel et image générée",
+   "conv": {
+    "system": "S",
+    "messages": [
+     {
+      "role": "user",
+      "content": "relance",
+      "wakeup": {
+       "reason": "CI longue",
+       "chain": 1
+      }
+     },
+     {
+      "role": "assistant",
+      "content": "fait"
+     },
+     {
+      "role": "user",
+      "content": "Résume.",
+      "reminder": {
+       "id": "r1",
+       "name": "Veille",
+       "when": "2026-12-04 08:00 Europe/Paris",
+       "at": 1
+      }
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "attachments": [
+       {
+        "kind": "image",
+        "name": "chat.png",
+        "data": "data:image/png;base64,iVBORw0KGgo="
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": "et ensuite ?"
+     }
+    ]
+   },
+   "upto": 5,
+   "expected": [
+    {
+     "role": "system",
+     "content": "S"
+    },
+    {
+     "role": "user",
+     "content": "[Scheduled wake-up (wakeup), sent by the page, not by the user. Reason: CI longue]\n\nrelance"
+    },
+    {
+     "role": "assistant",
+     "content": "fait"
+    },
+    {
+     "role": "user",
+     "content": "[Scheduled task \"Veille\" (2026-12-04 08:00 Europe/Paris), run by the proxy, not typed by the user: nobody is there to answer a question; do the task and give the answer the user will read later.]\n\nRésume."
+    },
+    {
+     "role": "assistant",
+     "content": "(image generated: chat.png)"
+    },
+    {
+     "role": "user",
+     "content": "et ensuite ?"
+    }
+   ]
+  },
+  {
+   "name": "upto coupe avant la fin",
+   "conv": {
+    "system": "",
+    "messages": [
+     {
+      "role": "user",
+      "content": "a"
+     },
+     {
+      "role": "assistant",
+      "content": "b"
+     },
+     {
+      "role": "user",
+      "content": "c"
+     },
+     {
+      "role": "assistant",
+      "content": "d"
+     }
+    ]
+   },
+   "upto": 3,
+   "expected": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": "c"
+    }
+   ]
+  }
+ ]
+}

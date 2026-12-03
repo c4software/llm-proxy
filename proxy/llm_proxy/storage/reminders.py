@@ -6,8 +6,11 @@ compte les voit, les suspend et les supprime dans Configuration → Rappels.
 
 Un rappel garde QUI l'a créé (le compte, l'api_key_id) et ce qu'il pourra
 faire à son heure, figé à la création : son modèle, ses types d'outils
-hébergés et les droits d'outils de la clé (`rights`, None = tous). Son
-`next` est le prochain déclenchement (s, UTC), NULL quand il est suspendu.
+hébergés (`tools`, None = ceux de la conversation où il répond) et les
+droits d'outils de la clé (`rights`, None = tous). Il répond dans la
+conversation où il a été créé (`origin`), ou dans la sienne
+(`conversation`, créée au premier passage) si `origin` est «». Son `next`
+est le prochain déclenchement (s, UTC), NULL quand il est suspendu.
 
   create(owner, fields)        → le rappel ; OwnedError si refusé
   list_for(owner), get(owner, id), delete(owner, id)
@@ -54,7 +57,8 @@ MAX_TOOLS = 40
 DAY = 86_400.0
 
 _COLS = ("id, name, prompt, model, tools, rights, account, api_key_id, cron, tz, "
-         "next, expires, conversation, reply, created, last_run, runs, failures, last_error")
+         "next, expires, conversation, reply, created, last_run, runs, failures, last_error, "
+         "origin")
 
 ReminderError = owned.OwnedError
 
@@ -69,6 +73,7 @@ def _tables(c) -> None:
         created REAL NOT NULL, last_run REAL, runs INTEGER NOT NULL DEFAULT 0,
         failures INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (owner, id))""")
+    owned.add_columns(c, "reminders", {"origin": "TEXT NOT NULL DEFAULT ''"})
     c.execute("CREATE INDEX IF NOT EXISTS reminders_next ON reminders (next)")
     c.execute("""CREATE TABLE IF NOT EXISTS reminder_runs (
         owner TEXT NOT NULL, at REAL NOT NULL)""")
@@ -80,7 +85,7 @@ _run = owned.runner(_tables)
 
 def _meta(row) -> dict:
     (rid, name, prompt, model, tools, rights, account, api_key_id, expr, tz,
-     nxt, expires, conv, reply, created, last_run, runs, failures, last_error) = row
+     nxt, expires, conv, reply, created, last_run, runs, failures, last_error, origin) = row
     return {"id": rid, "name": name, "prompt": prompt, "model": model,
             "tools": json.loads(tools),
             "rights": None if rights is None else json.loads(rights),
@@ -88,7 +93,7 @@ def _meta(row) -> dict:
             "next": nxt, "expires": expires, "paused": nxt is None,
             "conversation": conv, "reply": reply, "created": created,
             "last_run": last_run, "runs": runs, "failures": failures,
-            "last_error": last_error}
+            "last_error": last_error, "origin": origin}
 
 
 def public(r: dict) -> dict:
@@ -152,10 +157,13 @@ def create(owner: str, fields: dict, now: float | None = None) -> dict:
     model = str(fields.get("model") or "").strip()
     if not model:
         raise ReminderError("no model")
-    tools = fields.get("tools") or []
-    if not isinstance(tools, list) or len(tools) > MAX_TOOLS \
-            or not all(isinstance(t, str) and 0 < len(t) <= 100 for t in tools):
+    tools = fields.get("tools")
+    if tools is not None and (not isinstance(tools, list) or len(tools) > MAX_TOOLS
+                              or not all(isinstance(t, str) and 0 < len(t) <= 100 for t in tools)):
         raise ReminderError("`tools` must be a list of hosted tool types")
+    origin = str(fields.get("origin") or "")
+    if origin:
+        conversations.check_id(origin)
     rights = fields.get("rights")
     expr, tz, first, expires = schedule(fields, now)
     rid = uuid.uuid4().hex[:16]
@@ -165,11 +173,12 @@ def create(owner: str, fields: dict, now: float | None = None) -> dict:
         if owned.taken(c, "reminders", owner, name):
             raise ReminderError(f"a reminder is already named {name!r}", 409)
         c.execute(f"INSERT INTO reminders (owner, {_COLS}) VALUES "
-                  "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, NULL, 0, 0, '')",
-                  (owner, rid, name, prompt, model, json.dumps(sorted(set(tools))),
+                  "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, NULL, 0, 0, '', ?)",
+                  (owner, rid, name, prompt, model,
+                   json.dumps(None if tools is None else sorted(set(tools))),
                    None if rights is None else json.dumps(sorted(rights)),
                    fields.get("account"), str(fields.get("api_key_id") or owner),
-                   expr, tz, first, expires, str(fields.get("reply") or ""), now))
+                   expr, tz, first, expires, str(fields.get("reply") or ""), now, origin))
         return _one(c, owner, rid)
     return _run(q)
 

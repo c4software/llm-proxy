@@ -43,7 +43,7 @@ def clean_headers(request: Request, b: Backend) -> dict:
     # compte (son adresse est celle qu'a choisie un compte, peut-être un
     # autre que le client).
     foreign = b.owner is not None
-    skip = HOP_BY_HOP | ANTHROPIC_HEADERS | {"x-incognito"} | (
+    skip = HOP_BY_HOP | ANTHROPIC_HEADERS | {"x-incognito", "x-conversation"} | (
         {"authorization"} if b.api_key or foreign or auth_required() else set()
     )
     # Auth proxy active : le cookie posé par /ui porte la clé DU PROXY, ou

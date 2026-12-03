@@ -18,6 +18,12 @@ from . import config
 # (files.INCOGNITO_TTL). Posé par la route, hérité de tout ce qu'elle
 # lance, comme stats.CLIENT.
 INCOGNITO = contextvars.ContextVar("incognito", default=False)
+# La conversation de la page d'où vient la requête (en-tête `X-Conversation`
+# sur /ui/chat/completions et /ui/tools/*, jamais en incognito) : là où un
+# rappel répondra (tools/reminder.py). «» = inconnue (l'API, MCP). Une
+# conversation n'est jamais lue d'après elle seule : toujours sous le
+# compte de la requête.
+CONVERSATION = contextvars.ContextVar("conversation", default="")
 
 TOOL_CHOICE = config.text("proxy.tool_choice", "auto")
 TIMEOUT = config.num("proxy.upstream_timeout", 600)

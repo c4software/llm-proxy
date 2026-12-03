@@ -10,8 +10,8 @@ from fastapi import Request
 from ... import prompts, tools
 from ...access import accounts, fairshare
 from ...core import config
-from ...core.settings import INCOGNITO
-from ...storage import backends as user_backends, files, stats
+from ...core.settings import CONVERSATION, INCOGNITO
+from ...storage import backends as user_backends, conversations, files, stats
 from ...surfaces import chat_api, relay_routes
 from ...upstream import catalog, quotas, relaying
 from ...upstream.backends import no_route, route_backend, visible
@@ -243,9 +243,12 @@ async def ui_tool(name: str, request: Request):
 
 def incognito(request: Request) -> None:
     """Une requête du chat de la page marquée `X-Incognito: 1` : rien
-    d'elle n'est gardé au-delà de la réponse (settings.INCOGNITO)."""
+    d'elle n'est gardé au-delà de la réponse (settings.INCOGNITO). Sinon,
+    sa conversation (`X-Conversation`, settings.CONVERSATION)."""
     if request.headers.get("x-incognito") == "1":
         INCOGNITO.set(True)
+    elif conversations.valid_id(cid := request.headers.get("x-conversation") or ""):
+        CONVERSATION.set(cid)
 
 
 @router.post("/ui/images/generations")

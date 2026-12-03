@@ -2,9 +2,11 @@
 Le DÉCLENCHEMENT des rappels (storage/reminders.py, l'outil `reminder`) :
 une boucle lancée au démarrage (startup.py) relit les rappels arrivés à
 échéance, au plus tard toutes les PERIOD secondes, et mène le tour de
-chacun comme celui d'un webhook entrant (webhook_turn.scheduled) : dans sa
-conversation dédiée, sans historique, ses outils hébergés seulement ; sa
-réponse va aussi à son sortant.
+chacun comme celui d'un webhook entrant (webhook_turn.scheduled) : dans la
+conversation de la page où il a été créé, avec tout son historique
+(chat_history) — ou, faute d'elle (`conversation: "new"`, créé par l'API,
+supprimée depuis), dans sa conversation dédiée, avec sa seule consigne ;
+sa réponse va aussi à son sortant.
 
 À chaque déclenchement, au nom de qui l'a créé, sont revérifiés : le
 compte actif ou la clé du TOML encore là, la clé du compte non révoquée,
@@ -12,7 +14,7 @@ et le plafond de déclenchements par jour du compte. Les droits d'outils
 sont ceux figés à la création, croisés avec ceux d'une clé gérée
 aujourd'hui ; ses outils et son sortant aussi (le sortant, s'il est encore
 exposé à l'outil `webhook`). Pendant le tour, comme pour tout tour mené
-sans navigateur, l'outil `reminder` refuse de programmer
+sans navigateur, l'outil `reminder` refuse toute commande
 (tools/reminder.py, HEADLESS).
 
 Le proxy est d'un seul processus (startup.single_process) : un rappel ne
@@ -47,11 +49,16 @@ def now() -> float:
 
 
 def _origin(r: dict) -> webhook_turn.Origin:
+    """Le passage : la consigne seule, sans rien de la conversation (une
+    conversation dédiée) ; webhook_turn.scheduled en fait le passage avec
+    l'historique dans la conversation d'origine. La marque de la question
+    garde l'heure : la page rejoue le message tel que le modèle l'a reçu
+    (messages.reminder, api.js comme chat_history)."""
     when = tool.local_time(now(), r["tz"])
     return webhook_turn.Origin(
         "reminder", reminders.set_conversation,
-        lambda text: prompts.text("reminder.run", name=r["name"], when=when, prompt=text),
-        inherit=False)
+        lambda text: prompts.text("messages.reminder", name=r["name"], when=when, prompt=text),
+        inherit=False, mark={"when": when})
 
 
 def rights(r: dict) -> tuple[str, frozenset | None]:
@@ -104,7 +111,9 @@ async def fire(r: dict, on_time: bool) -> None:
             r = {**r, "reply": ""}
         # Dans CETTE tâche seulement (son contexte est le sien).
         accounts.GRANTED.set(granted)
-        errors += await webhook_turn.scheduled(owner, r, r["prompt"], _origin(r))
+        # Sa conversation d'origine si elle existe SOUS CE COMPTE, sinon la sienne.
+        errors += await webhook_turn.scheduled(owner, r, r["prompt"], _origin(r),
+                                               into=r["origin"], slot=_slots)
         await asyncio.to_thread(reminders.done, owner, r, " ; ".join(errors), now())
     except Exception:                 # dernier filet : la boucle continue
         log.exception("rappel %s : panne", r["id"])
@@ -127,8 +136,7 @@ async def _guarded(r: dict, on_time: bool) -> None:
         return
     _running.add(key)
     try:
-        async with _slots:
-            await fire(r, on_time)
+        await fire(r, on_time)
     finally:
         _running.discard(key)
 

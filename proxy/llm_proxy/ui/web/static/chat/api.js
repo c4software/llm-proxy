@@ -23,12 +23,16 @@ import * as tools from "./tools/index.js";
  * fichiers texte, images) quand il y a des pièces jointes. `state` : l'état
  * du moment des outils (artifacts, dossier, réseau de la VM), joint quand
  * il a changé depuis le tour précédent. Un RÉVEIL (`m.wakeup`, l'outil
- * wakeup) dit au modèle que la page l'envoie, pas l'utilisateur.
+ * wakeup) dit au modèle que la page l'envoie, pas l'utilisateur ; un
+ * RAPPEL (`m.reminder`, mené par le proxy : ui/chat_history.py, son
+ * double côté serveur) qu'il vient du proxy.
  * @param {any} m @param {string} [state] */
 export function apiContent(m, state = "") {
   const files = (m.attachments || []).filter((/** @type {any} */ a) => a.kind === "text");
   const images = (m.attachments || []).filter((/** @type {any} */ a) => a.kind === "image" && a.data);
   let text = m.wakeup ? prompt("messages.wakeup", { reason: m.wakeup.reason || "", prompt: m.content || "" })
+    : m.reminder ? prompt("messages.reminder", { name: m.reminder.name || "", when: m.reminder.when || "",
+                                                 prompt: m.content || "" })
     : m.content || "";
   for (const f of files) {
     text += `\n\n<file name="${f.name.replace(/"/g, "'")}">\n${f.data}\n</file>`;

@@ -56,11 +56,15 @@ Sur une conversation vide, le bouton active ou désactive ce mode ; sur
 une conversation commencée, il ouvre une nouvelle conversation.
 
 Les requêtes de cette conversation portent `X-Incognito: 1` (jamais relayé
-au backend). En mode incognito, le proxy applique les règles suivantes :
+au backend) ; celles d'une conversation enregistrée portent son identifiant,
+`X-Conversation` (jamais relayé non plus), pour qu'un
+[rappel](rappels.md#loutil-reminder) y réponde. En mode incognito, le proxy
+applique les règles suivantes :
 
 - La [mémoire des résultats](outils-heberges.md#mémoire-des-résultats) et le
   cache web (recherches, pages, OCR, transcriptions) sont désactivés ;
 - l'outil `memory` est retiré, même s'il est déclaré ;
+- l'outil `reminder` refuse toute commande ;
 - un fichier produit par un outil est conservé uniquement le temps de son
   affichage : `[files].incognito_ttl`, 900 s par défaut (au plus `[files].ttl`) ;
 - les journaux d'un appel d'outil hébergé ne contiennent ni ses arguments

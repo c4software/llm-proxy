@@ -1,24 +1,26 @@
 """
 `reminder` : le modèle programme une TÂCHE que le proxy mènera plus tard,
 sans navigateur — une fois (dans N minutes, à une date) ou selon un cron
-(storage/reminders.py ; le déclenchement : ui/reminder_turn.py). Comme les
-tâches planifiées de Claude : chaque déclenchement est un tour à part, dans
-la conversation dédiée du rappel (l'historique du compte), SANS
-l'historique de la conversation qui l'a créé ; la consigne doit donc se
-suffire. Sa réponse part aussi au webhook sortant nommé, s'il y en a un.
+(storage/reminders.py ; le déclenchement : ui/reminder_turn.py). Comme
+Claude : chaque déclenchement est un nouveau tour DANS la conversation de
+la page où il a été créé (settings.CONVERSATION, l'en-tête de la page),
+qui voit tout son historique (ui/chat_history.py) ; ou, `conversation:
+"new"` ou hors du chat de la page, dans une conversation à lui, avec la
+seule consigne. Sa réponse part aussi au webhook sortant nommé.
 
-  create  {name, prompt, delay_minutes | at | cron, timezone?, tools?, webhook?}
+  create  {name, prompt, delay_minutes | at | cron, timezone?, conversation?,
+           tools?, webhook?}
   list    {}
   delete  {name}
 
 Ce qu'un rappel pourra faire est FIGÉ à sa création : le modèle de la
-conversation, les types d'outils hébergés de `tools` (parmi ceux que la
-clé a le droit d'utiliser) et les droits d'outils de la clé ; ils sont
-revérifiés à chaque déclenchement. Refusé : sur un proxy ouvert (sans
-compte, tous les clients partageraient leurs rappels), en incognito, et
-dans un tour mené par le proxy sans navigateur (HEADLESS : un webhook
-entrant, un rappel) — un tiers qui écrit à un entrant, ou une page lue
-pendant un rappel, ne programme pas de tâches.
+conversation, les droits d'outils de la clé, et `tools` s'il est donné
+(sinon : ceux de sa conversation d'origine au passage, aucun dans la
+sienne) ; tout est revérifié à chaque déclenchement. Refusé : sur un proxy
+ouvert (sans compte, tous les clients partageraient leurs rappels), en
+incognito, et dans un tour mené par le proxy sans navigateur (HEADLESS : un
+webhook entrant, un rappel) — un tiers qui écrit à un entrant, ou une page
+lue pendant un rappel, ne touche pas aux rappels.
 
 Le client est `call.client`, jamais un argument : un compte ne voit que
 ses rappels. Offert aux clients de l'API comme à la page.
@@ -33,7 +35,7 @@ from .. import prompts
 from ..access import accounts, fairshare
 from ..access.auth import auth_required
 from ..core import config, cron
-from ..core.settings import INCOGNITO
+from ..core.settings import CONVERSATION, INCOGNITO
 from ..storage import reminders, stats
 from . import webhook
 from .contract import Call, Result, Tool, ToolError, ToolName
@@ -94,15 +96,25 @@ def _create(owner: str, args: dict, call: Call) -> str:
               "api_key_id": stats.CLIENT.get() or owner}
     rights = accounts.GRANTED.get()
     fields["rights"] = None if rights is None else sorted(rights)
-    tools = args.get("tools") or []
-    if not isinstance(tools, list):
-        raise ToolError("invalid_input", "`tools` must be a list of tool types.")
-    allowed = _types()
-    if refused := [t for t in tools if t not in allowed]:
-        raise ToolError("invalid_input", (
-            f"tools not available to a reminder: {', '.join(map(str, refused))}; "
-            f"available: {', '.join(sorted(allowed)) or 'none'}."))
-    fields["tools"] = tools
+    where = args.get("conversation") or "current"
+    if where not in ("current", "new"):
+        raise ToolError("invalid_input", "`conversation` must be \"current\" or \"new\".")
+    # La conversation de la page d'où vient l'appel (l'en-tête de la page) ;
+    # pas encore enregistrée au premier tour : vérifiée au passage, sous ce
+    # compte (ui/reminder_turn.py).
+    fields["origin"] = CONVERSATION.get() if where == "current" else ""
+    tools = args.get("tools")
+    if tools is not None:
+        if not isinstance(tools, list):
+            raise ToolError("invalid_input", "`tools` must be a list of tool types.")
+        allowed = _types()
+        if refused := [t for t in tools if t not in allowed]:
+            raise ToolError("invalid_input", (
+                f"tools not available to a reminder: {', '.join(map(str, refused))}; "
+                f"available: {', '.join(sorted(allowed)) or 'none'}."))
+    # Sans `tools` : ceux de sa conversation d'origine au passage, aucun
+    # dans une conversation à lui.
+    fields["tools"] = tools if tools is not None or fields["origin"] else []
     wanted = str(args.get("webhook") or "").strip()
     if wanted and not replies(rights):
         raise ToolError("invalid_input", "`webhook`: the webhook tool is not available here.")
@@ -126,10 +138,12 @@ def _create(owner: str, args: dict, call: Call) -> str:
     except reminders.ReminderError as exc:
         raise ToolError("invalid_input", f"{exc}.")
     then = f" then {r['cron']!r} until {local_time(r['expires'], r['tz'])}" if r["cron"] else ""
+    where = ("in this conversation, with its history" if r["origin"] else
+             "in a conversation of its own, without this conversation's history")
     return (f"Reminder {json.dumps(r['name'], ensure_ascii=False)} scheduled: first run "
-            f"{local_time(r['next'], r['tz'])}{then}. It runs without this "
-            "conversation: its answer goes to its own conversation in the user's chat history"
-            + (f" and to the webhook {args['webhook']!r}" if fields["reply"] else "") + ".")
+            f"{local_time(r['next'], r['tz'])}{then}. Each run happens {where}"
+            + (f"; its answer also goes to the webhook {args['webhook']!r}" if fields["reply"]
+               else "") + ".")
 
 
 def _list(owner: str, args: dict, call: Call) -> str:
@@ -195,6 +209,8 @@ class ReminderTool(Tool):
                 "at": {"type": "string", "description": prompts.ref("reminder.param.at")},
                 "cron": {"type": "string", "description": prompts.ref("reminder.param.cron")},
                 "timezone": {"type": "string", "description": prompts.ref("reminder.param.timezone")},
+                "conversation": {"type": "string", "enum": ["current", "new"],
+                                 "description": prompts.ref("reminder.param.conversation")},
                 "tools": {"type": "array", "items": {"type": "string"},
                           "description": prompts.ref("reminder.param.tools")},
                 "webhook": {"type": "string", "description": prompts.ref("reminder.param.webhook")},

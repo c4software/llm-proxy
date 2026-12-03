@@ -118,7 +118,8 @@ export async function send(name, args, known, ctx, signal) {
     return { text: failure("les arguments doivent être un objet JSON."), error: "invalid_input" };
   }
   const headers = { "content-type": "application/json",
-                    ...(ctx.conv && ctx.conv.incognito ? { "x-incognito": "1" } : {}) };
+                    ...(ctx.conv && ctx.conv.incognito ? { "x-incognito": "1" }
+                      : ctx.conv ? { "x-conversation": ctx.conv.id } : {}) };
   const r = await fetch("/ui/tools/" + encodeURIComponent(name), { method: "POST", headers, signal,
     body: JSON.stringify({ arguments: parsed, hosts: [...known] }) });
   const d = await r.json().catch(() => ({}));
