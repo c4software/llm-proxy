@@ -84,6 +84,7 @@ import { useChatImages } from "./useChatImages.js";
 import { useChatCards } from "./useChatCards.js";
 import { useChatCompact } from "./useChatCompact.js";
 import { setOpener as setLinuxOpener, vm as linuxVm } from "./tools/sandbox/linuxvm.js";
+import { setWaker } from "./tools/device/notifications.js";
 import { download } from "../lib/files.js";
 import { Markdown } from "../lib/markdown.js";
 import { num, size } from "../lib/format.js";
@@ -238,6 +239,28 @@ const ChatPanel = {
     setLinuxOpener((conv) => {
       if (!current.value || current.value.id !== conv.id) return false;
       toggleLinux(true);
+      return true;
+    });
+    // Un RÉVEIL du modèle (l'outil wakeup) : sa consigne revient dans sa
+    // conversation, message marqué `wakeup`. Affichée et libre, elle part
+    // aussitôt ; sinon elle attend dans la file (une réponse ou une carte
+    // en cours, un tour du proxy, une autre conversation affichée), et une
+    // notification le dit.
+    setWaker(async (k) => {
+      const c = await S.full(k.conv).catch(() => null);
+      if (!c) return false;
+      for (const m of c.messages) for (const kept of m.kept || []) if (kept.ref === k.ref) kept.fired = true;
+      const item = { id: uid(), content: k.prompt, attachments: [],
+                     wakeup: { ref: k.ref, reason: k.reason, chain: k.chain, at: Date.now() } };
+      const last = c.messages[c.messages.length - 1];
+      const free = current.value && current.value.id === c.id && c.model && !streaming.value
+        && !(c.queue && c.queue.length) && !(last && last.waiting) && !c.messages.some((m) => m.serverTurn);
+      if (free) ask(c, item);
+      else {
+        (c.queue || (c.queue = [])).push(item);
+        status.value = `Réveil du modèle en attente dans « ${c.title} ».`;
+        notify.notify("Réveil du modèle en attente", c.title);
+      }
       return true;
     });
     // Prévenir de la fin d'une réponse (notify.js), réglage du navigateur.
@@ -508,7 +531,7 @@ const ChatPanel = {
       // message (affiché tout de suite), puis l'envoyer.
       const near = autoCompact.value && contextNear(c);
       c.messages.push({ id: item.id, role: "user", content: item.content,
-                        attachments: item.attachments });
+                        attachments: item.attachments, ...(item.wakeup ? { wakeup: item.wakeup } : {}) });
       if (c.messages.length === 1) {
         const first = item.content || item.attachments.map((a) => a.name).join(", ");
         c.title = first.replace(/\s+/g, " ").slice(0, 60) + (first.length > 60 ? "…" : "");

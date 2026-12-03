@@ -4,10 +4,11 @@
 // (installAll). Les déclarations sont écrites ici à la main, à la forme de
 // ui/page_tools.py.
 import "./setup.mjs";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import assert from "node:assert/strict";
 
 const tools = await import("../../llm_proxy/ui/web/static/chat/tools/index.js");
+const { setWaker } = await import("../../llm_proxy/ui/web/static/chat/tools/device/notifications.js");
 
 const fn = (name, description) => ({ type: "function", function: { name, description,
   parameters: { type: "object", properties: {} } } });
@@ -91,4 +92,60 @@ test("installAll : une famille non déclarée, ou une installation dépassée, n
   release();
   assert.ok((await slow).includes("installation dépassée par une plus récente"));
   assert.ok(!tools.isTool("vibrer2"));
+});
+
+// ── wakeup ──────────────────────────────────────────────────────────
+
+const woken = [];
+const conv = (id, chain = 0) => ({ id, messages: [{ role: "user", content: "x", ...(chain ? { wakeup: { chain } } : {}) }] });
+const wake = (args, c, live = {}) => tools.run("wakeup", JSON.stringify({ reason: "r", prompt: "vérifie le build", ...args }),
+                                               { conv: c, live });
+
+/** Le test, l'outil wakeup installé (max_delay 60, max_chain 2), l'horloge simulée. */
+function withWakeup(name, body) {
+  test(name, async () => {
+    tools.install({ families: [{ key: "wakeup", label: "Réveil", tools: ["wakeup"] }],
+                    tools: [{ name: "wakeup", spec: fn("wakeup", "x"), settings: { max_delay: 60, max_chain: 2 } }] });
+    woken.length = 0;
+    setWaker(async (k) => { woken.push([k.conv, k.prompt]); return true; });
+    vi.useFakeTimers();
+    try { await body(); } finally { vi.useRealTimers(); }
+  });
+}
+
+withWakeup("wakeup : la consigne revient à sa conversation à l'heure dite, en comptant les réveils d'affilée", async () => {
+  const live = {};
+  assert.doesNotMatch((await wake({ delay_minutes: 5 }, conv("c1", 1), live)).result, /^Error/);
+  assert.equal(live.kept[0].chain, 2);
+  vi.advanceTimersByTime(5 * 60_000 - 1);
+  assert.deepEqual(woken, []);
+  vi.advanceTimersByTime(1);
+  assert.deepEqual(woken, [["c1", "vérifie le build"]]);
+});
+
+withWakeup("wakeup : délai, consigne et réveils d'affilée bornés", async () => {
+  for (const [args, c, cas] of [[{ delay_minutes: 0 }, conv("c2"), "délai nul"],
+                                [{ delay_minutes: 61 }, conv("c2"), "au-delà de max_delay"],
+                                [{ delay_minutes: 5, prompt: " " }, conv("c2"), "consigne vide"],
+                                [{ delay_minutes: 5 }, conv("c2", 2), "max_chain réveils d'affilée"]]) {
+    assert.match((await wake(args, c)).result, /^Error: /, cas);
+  }
+  vi.advanceTimersByTime(61 * 60_000);
+  assert.deepEqual(woken, []);
+});
+
+withWakeup("wakeup : un seul réveil armé par conversation, le dernier", async () => {
+  const c = conv("c4"), live = {};
+  await wake({ delay_minutes: 5, prompt: "premier" }, c, live);
+  assert.match((await wake({ delay_minutes: 10, prompt: "second" }, c, live)).result, /replaces/);
+  assert.equal(live.kept[0].cancelled, true, "la carte du premier dit qu'il est annulé");
+  vi.advanceTimersByTime(10 * 60_000);
+  assert.deepEqual(woken, [["c4", "second"]]);
+});
+
+withWakeup("wakeup : supprimer la conversation annule son réveil", async () => {
+  await wake({ delay_minutes: 1 }, conv("c3"));
+  tools.forget("c3");
+  vi.advanceTimersByTime(60_000);
+  assert.deepEqual(woken, []);
 });

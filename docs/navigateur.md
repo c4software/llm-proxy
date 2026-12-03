@@ -27,8 +27,8 @@ nouvelle conversation reprend le dernier choix effectué dans ce navigateur.
   et *QR et codes-barres* hors de macOS, Android et ChromeOS.
 - Seules les familles activées sont déclarées au modèle ; chaque outil
   consomme des tokens à chaque requête.
-- Activées par défaut : Date et heure, Notifications, Presse-papiers,
-  Agenda et Liens.
+- Activées par défaut : Date et heure, Notifications, Réveil du modèle,
+  Presse-papiers, Agenda et Liens.
 - Les modèles exécutés dans le navigateur (Gemini Nano) ne reçoivent pas
   ces outils.
 
@@ -90,6 +90,7 @@ de requête au modèle, dont la réponse est terminée.
 |---|---|---|
 | `get_location` | oui | — |
 | `notify` | si la permission manque | le rappel : *Annuler*, *Le reprogrammer*, *Renvoyer* |
+| `wakeup` | — | le réveil : *Annuler le réveil*, *Le reprogrammer*, *Réveiller maintenant* |
 | `clipboard_write` | — | le texte : *Copier* |
 | `clipboard_read` | oui | — |
 | `open_link` | — | l'adresse : *Ouvrir dans un onglet*, *Copier* |
@@ -138,6 +139,35 @@ ouverte. Pour un rendez-vous, utiliser l'agenda.
 - Chaque notification crée une carte durable. Un rappel programmé peut être
   **annulé** ; s'il est perdu après un rechargement, il peut être
   **reprogrammé** ; une fois son heure passée, il peut être **renvoyé**.
+
+### Réveil du modèle — `wakeup`
+
+`wakeup` permet au modèle de se mettre en attente et de reprendre une tâche
+plus tard : après `delay_minutes` (de 1 à 1 440), la page renvoie la
+consigne `prompt` dans la même conversation, comme un nouveau tour. Le
+modèle reprend alors avec tout l'historique et tous les outils de la page
+(VM Linux, bacs, artifacts, dossier). Il sert à attendre une tâche longue
+(un build, un déploiement) ou à revenir quand l'utilisateur le demande.
+
+- Le réveil n'a lieu que si la page reste ouverte. Pour une tâche qui doit
+  tourner sans navigateur, voir les [rappels du proxy](rappels.md).
+- Le message de réveil est affiché avec la mention *réveil programmé par
+  le modèle* et sa raison. Le modèle le reçoit marqué comme envoyé par la
+  page, pas par l'utilisateur.
+- Un seul réveil par conversation : un nouvel appel remplace celui qui
+  était programmé.
+- Si la conversation n'est pas affichée, si une réponse ou une carte est
+  en cours, ou si le proxy y mène un tour, la consigne entre dans la file
+  d'attente de la conversation ; la ligne d'état le signale, et une
+  notification si l'onglet est en arrière-plan. Dans une conversation non
+  affichée, la file part avec *Envoyer la suite*.
+- Au plus 20 réveils d'affilée sans message de l'utilisateur ; au-delà,
+  l'outil refuse et le modèle doit conclure.
+- La carte durable permet d'**annuler** le réveil. Perdu après un
+  rechargement, il peut être **reprogrammé** ; manqué parce que la page
+  était fermée, il peut être lancé avec **Réveiller maintenant**.
+- Supprimer la conversation, ou quitter une conversation incognito,
+  annule son réveil.
 
 ### Presse-papiers — `clipboard_write`, `clipboard_read`
 

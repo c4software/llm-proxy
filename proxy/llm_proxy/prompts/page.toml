@@ -157,6 +157,17 @@ description = '''Sends the user a browser notification, right away or after a de
 "param.body" = '''The text (optional).'''
 "param.delay_minutes" = '''In how many minutes (0 to {max_delay}); 0 or absent: right away.'''
 
+# ── Réveil du modèle ──────────────────────────────────────────────────
+
+[wakeup]
+description = '''Schedules your own wake-up: after `delay_minutes`, the page sends `prompt` back to you in this conversation, as a new turn with the whole history and every tool, then you continue the task. Use it to wait for something that takes time (a build, a deployment, a page that will change, "check again in 10 minutes") or when the user asks you to come back later. End your turn after calling it; do not wait otherwise. It only fires while the page stays open; to remind the user without coming back yourself, use notify. To repeat (polling), schedule the next wake-up from the woken turn, and stop once the task is done; at most {max_chain} wake-ups in a row without a message from the user.'''
+"param.delay_minutes" = '''In how many minutes (1 to {max_delay}).'''
+"param.prompt" = '''What to do when you wake up, self-contained: the task, what to check, what counts as done.'''
+"param.reason" = '''Why, in one short sentence shown to the user.'''
+
+["family.wakeup"]
+guidance = '''A message that starts with "[Scheduled wake-up" was sent by the page on your behalf (the wakeup tool), not by the user: carry on with the task it describes; schedule another wake-up only if there is still something to wait for.'''
+
 # ── Presse-papiers ────────────────────────────────────────────────────
 
 [clipboard_write]

@@ -20,6 +20,12 @@ test("pièces jointes : fichiers dans le texte, images en parties", () => {
     [{ type: "image_url", image_url: { url: "data:image/png;base64,AA" } }]);
 });
 
+test("un réveil (wakeup) part au modèle marqué : envoyé par la page, pas par l'utilisateur", () => {
+  const text = apiContent(user("relance les tests", { wakeup: { reason: "CI longue", chain: 1 } }));
+  assert.ok(text.includes("not by the user") && text.includes("CI longue") && text.endsWith("relance les tests"), text);
+  assert.equal(apiContent(user("relance les tests")), "relance les tests");
+});
+
 test("ajout seul : un tour de plus ne change rien à ce qui précède", () => {
   const conv = { system: "Sois bref.", messages: [
     user("un", { state: "artifact A" }), answer("r1"),

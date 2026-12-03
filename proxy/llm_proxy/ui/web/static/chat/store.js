@@ -330,11 +330,13 @@ export const ChatStore = (() => {
     state.currentId = conv.id;
   }
 
-  // Une conversation incognito qu'on quitte disparaît.
+  // Une conversation incognito qu'on quitte disparaît, et ce que ses
+  // outils gardaient pour elle (un réveil programmé…).
   watch(() => state.currentId, (now, was) => {
     const left = state.convs.find((c) => c.id === was);
     if (left && left.incognito && now !== was) {
       state.convs = state.convs.filter((c) => c.id !== was);
+      forgetTools(was);
     }
   });
 
@@ -417,7 +419,7 @@ export const ChatStore = (() => {
   }
 
 
-  return { state, sorted, filtered, current, pending, count, open, loadMore, fetchCurrent,
+  return { state, sorted, filtered, current, pending, count, open, loadMore, fetchCurrent, full,
            newConv, persist, resolveConflict, sync, select, want, remove, startRename, endRename, exportMd, when, uid,
            setDefaults(fn) { defaults = fn; }, setPrepare(fn) { prepare = fn; } };
 })();

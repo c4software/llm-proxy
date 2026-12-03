@@ -25,6 +25,9 @@ state = '''[Current state, added by the page]
 {state}'''
 nothing = "Nothing in particular (no more artifact, open folder…)."
 generated_image = "(image generated: {names})"
+wakeup = '''[Scheduled wake-up (wakeup), sent by the page, not by the user. Reason: {reason}]
+
+{prompt}'''
 
 [gemini_nano]
 protocol = '''You always answer with a JSON object. action "answer": your complete answer, in Markdown, in text. action "ask": when a decision belongs to the user or an indispensable detail is missing, text introduces it in one sentence and questions contains 1 to {max_questions} multiple-choice questions — header of 1 to 3 words, {min_options} to {max_options} short options, each with a one-sentence description. Do not ask unnecessary questions; once the user's answers are received, answer (action "answer").'''

@@ -104,6 +104,8 @@ export default {
       <template v-else-if="m.role === 'user'">
         <div class="msg-origin" v-if="m.webhook" :title="m.webhook.at ? 'Reçu le ' + new Date(m.webhook.at).toLocaleString('fr-FR') : ''">
           reçu par le webhook « {{ m.webhook.name }} »<template v-if="m.webhook.from"> · {{ m.webhook.from }}</template></div>
+        <div class="msg-origin" v-if="m.wakeup" :title="m.wakeup.at ? 'Envoyé le ' + new Date(m.wakeup.at).toLocaleString('fr-FR') : ''">
+          réveil programmé par le modèle<template v-if="m.wakeup.reason"> · {{ m.wakeup.reason }}</template></div>
         <div class="bubble">
           <div class="attachments" v-if="m.attachments && m.attachments.length">
             <template v-for="a in m.attachments" :key="a.name">

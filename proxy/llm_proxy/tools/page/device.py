@@ -1,7 +1,7 @@
 """
 Les outils du NAVIGATEUR — l'appareil : date, position, notifications,
-presse-papiers, agenda, liens, partage, écran, caméra, codes, couleur,
-écran allumé, voix.
+réveil du modèle, presse-papiers, agenda, liens, partage, écran, caméra,
+codes, couleur, écran allumé, voix.
 Leur DÉCLARATION (Runs.BROWSER) : le prompt, le schéma, la famille du
 menu Outils. Leur exécution est dans la page, chat/tools/device/
 (docs/navigateur.md, « Écrire un outil de la page »).
@@ -11,7 +11,8 @@ from ... import prompts
 from ..contract import BrowserTool, Family, FamilyKey, ToolName
 from .common import REASON
 
-MAX_DELAY = 24 * 60          # minutes d'un rappel (notify), au plus
+MAX_DELAY = 24 * 60          # minutes d'un rappel (notify) ou d'un réveil (wakeup), au plus
+MAX_CHAIN = 20               # réveils d'affilée sans message de l'utilisateur (wakeup), au plus
 MAX_TEXT = 4000              # caractères lus à voix haute (speak), au plus
 
 
@@ -72,6 +73,31 @@ NOTIFY_FAMILY = Family(
     label='Notifications',
     tools=(ToolName.NOTIFY,),
     hint='tout de suite, ou un rappel dans N minutes',
+    on=True,
+)
+
+
+# ── Réveil du modèle ──────────────────────────────────────────────────
+
+WAKEUP = BrowserTool(
+    ToolName.WAKEUP,
+    params={
+        'delay_minutes': {
+            'type': 'number',
+            'description': prompts.ref("wakeup.param.delay_minutes"),
+        },
+        'prompt': {'type': 'string', 'description': prompts.ref("wakeup.param.prompt")},
+        'reason': {'type': 'string', 'description': prompts.ref("wakeup.param.reason")},
+    },
+    required=('delay_minutes', 'prompt', 'reason'),
+    settings={'max_delay': MAX_DELAY, 'max_chain': MAX_CHAIN},
+)
+
+WAKEUP_FAMILY = Family(
+    FamilyKey.WAKEUP,
+    label='Réveil du modèle',
+    tools=(ToolName.WAKEUP,),
+    hint='relancer la conversation dans N minutes, page ouverte',
     on=True,
 )
 
@@ -277,5 +303,5 @@ SPEAK_FAMILY = Family(
 )
 
 
-TOOLS = (DEVICE_CONTEXT, GET_LOCATION, NOTIFY, CLIPBOARD_WRITE, CLIPBOARD_READ, ADD_TO_CALENDAR, OPEN_LINK, SHARE, CAPTURE_SCREEN, TAKE_PHOTO, SCAN_CODE, PICK_COLOR, KEEP_SCREEN_ON, SPEAK,)
-FAMILIES = (CONTEXT_FAMILY, LOCATION_FAMILY, NOTIFY_FAMILY, CLIPBOARD_FAMILY, CALENDAR_FAMILY, LINKS_FAMILY, SHARE_FAMILY, SCREEN_FAMILY, CAMERA_FAMILY, CODES_FAMILY, COLOR_FAMILY, WAKE_FAMILY, SPEAK_FAMILY,)
+TOOLS = (DEVICE_CONTEXT, GET_LOCATION, NOTIFY, WAKEUP, CLIPBOARD_WRITE, CLIPBOARD_READ, ADD_TO_CALENDAR, OPEN_LINK, SHARE, CAPTURE_SCREEN, TAKE_PHOTO, SCAN_CODE, PICK_COLOR, KEEP_SCREEN_ON, SPEAK,)
+FAMILIES = (CONTEXT_FAMILY, LOCATION_FAMILY, NOTIFY_FAMILY, WAKEUP_FAMILY, CLIPBOARD_FAMILY, CALENDAR_FAMILY, LINKS_FAMILY, SHARE_FAMILY, SCREEN_FAMILY, CAMERA_FAMILY, CODES_FAMILY, COLOR_FAMILY, WAKE_FAMILY, SPEAK_FAMILY,)

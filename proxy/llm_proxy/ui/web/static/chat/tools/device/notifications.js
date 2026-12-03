@@ -5,6 +5,9 @@
 // Chaque notification laisse une CARTE DURABLE : un rappel programmé
 // s'annule ; perdu par un rechargement, il se reprogramme ; passé, il se
 // renvoie.
+// Et le RÉVEIL du modèle (wakeup) : dans N minutes, sa consigne revient
+// dans la conversation comme un nouveau tour ; un seul armé par
+// conversation, le dernier programmé.
 import * as Vue from "vue";
 import { TOOL, FAMILY, PageTool, defineFamily, refused, failure } from "../contract.js";
 import { show } from "../../notify.js";
@@ -116,8 +119,132 @@ class Notify extends PageTool {
   }
 }
 
+// ── Réveil du modèle ──────────────────────────────────────────────────
+// Le chat (ChatPanel) dit comment rendre la consigne à sa conversation :
+// waker(kept) → false si la conversation n'existe plus.
+/** @type {(k: any) => Promise<boolean>} */
+let waker = async () => false;
+/** @param {(k: any) => Promise<boolean>} fn */
+export function setWaker(fn) { waker = fn; }
+
+// Les réveils programmés dans CETTE page : référence → {timer, conv}.
+const wakeups = Vue.reactive(new Map());
+
+/** @param {any} k  l'état gardé : ref, conv, prompt, reason, at, chain */
+function arm(k) {
+  disarm(k.ref);
+  const timer = setTimeout(() => {
+    wakeups.delete(k.ref);
+    waker(k).catch(() => {});
+  }, Math.max(0, k.at - Date.now()));
+  wakeups.set(k.ref, { timer, conv: k.conv });
+}
+
+/** @param {string} ref */
+function disarm(ref) {
+  const w = wakeups.get(ref);
+  if (w) clearTimeout(w.timer);
+  wakeups.delete(ref);
+}
+
+// Les réveils encore armés de la conversation, annulés (leur carte le
+// dit) → vrai s'il y en avait un.
+/** @param {import("../contract.js").Ctx} ctx */
+function supersede(ctx) {
+  let found = false;
+  const kept = [...(ctx.conv.messages || []), ...(ctx.live ? [ctx.live] : [])].flatMap((m) => m.kept || []);
+  for (const k of kept) {
+    if (k.name === TOOL.WAKEUP && wakeups.has(k.ref)) {
+      disarm(k.ref);
+      k.cancelled = true;
+      found = true;
+    }
+  }
+  for (const [ref, w] of wakeups) if (w.conv === ctx.conv.id) { disarm(ref); found = true; }
+  return found;
+}
+
+// Les réveils d'affilée qui ont mené à ce tour : ceux du dernier message
+// « utilisateur », s'il vient lui-même d'un réveil.
+/** @param {any} conv */
+function chainOf(conv) {
+  const last = [...((conv && conv.messages) || [])].reverse().find((m) => m.role === "user");
+  return (last && last.wakeup && Number(last.wakeup.chain)) || 0;
+}
+
+class Wakeup extends PageTool {
+  constructor() {
+    super({ name: TOOL.WAKEUP });
+  }
+
+  /** @override @param {any} args @param {import("../contract.js").Ctx} ctx */
+  run(args, ctx) {
+    const { max_delay: maxDelay, max_chain: maxChain } = this.settings;
+    const prompt = String(args.prompt || "").trim().slice(0, 4000);
+    if (!prompt) return failure("`prompt` is required.");
+    if (!ctx.conv || !ctx.conv.id) return failure("no conversation to wake up.");
+    const delay = Number(args.delay_minutes);
+    if (!(delay >= 1 && delay <= maxDelay)) return failure(`\`delay_minutes\`: from 1 to ${maxDelay}.`);
+    const chain = chainOf(ctx.conv);
+    if (chain >= maxChain) {
+      return failure(`${maxChain} wake-ups in a row without a message from the user: no more `
+        + "until they write. End by summing up where the task stands.");
+    }
+    // Un seul réveil armé par conversation : celui-ci remplace le précédent.
+    const replaced = supersede(ctx);
+    const at = Date.now() + Math.round(delay * 60_000);
+    const keep = { ref: crypto.randomUUID(), conv: ctx.conv.id, prompt,
+                   reason: String(args.reason || "").trim().slice(0, 200), at, chain: chain + 1 };
+    arm(keep);
+    return { result: `Wake-up scheduled for ${hour(at)} (in ${delay} min), if the page stays open`
+               + (replaced ? "; it replaces the one scheduled before" : "") + ". End your turn now.", keep };
+  }
+
+  /** @override @param {any} a */
+  summary(a) {
+    return [a.reason, a.delay_minutes ? "dans " + a.delay_minutes + " min" : ""].filter(Boolean).join(" · ");
+  }
+
+  /** @override @param {Kept} k */
+  keptView(k) {
+    const quote = k.reason ? `${k.reason}\n${k.prompt}` : k.prompt;
+    if (wakeups.has(k.ref)) {
+      return { title: `Réveil du modèle programmé à ${hour(k.at)}`, quote,
+               actions: [{ id: "cancel", label: "Annuler le réveil" }] };
+    }
+    if (k.fired) return { title: `Réveil du modèle de ${hour(k.at)}`, quote, actions: [] };
+    if (k.cancelled) return { title: `Réveil de ${hour(k.at)} annulé`, quote, actions: [] };
+    if (k.at > Date.now()) {
+      return { title: `Réveil du modèle prévu à ${hour(k.at)}`, quote, note: "perdu au rechargement de la page, ou programmé dans un autre onglet",
+               actions: [{ id: "arm", label: "Le reprogrammer", primary: true },
+                         { id: "cancel", label: "Annuler" }] };
+    }
+    return { title: `Réveil de ${hour(k.at)} manqué (page fermée)`, quote,
+             actions: [{ id: "now", label: "Réveiller maintenant", primary: true }] };
+  }
+
+  /** @override @param {Kept} k @param {string} action */
+  async keptAct(k, action) {
+    if (action === "cancel") {
+      disarm(k.ref);
+      k.cancelled = true;
+      return "Réveil annulé.";
+    }
+    if (action === "arm") { arm(k); return null; }
+    return (await waker(k)) ? null : "La conversation n'existe plus.";
+  }
+
+  /** @override @param {string} convId */
+  forget(convId) {
+    for (const [ref, w] of wakeups) if (w.conv === convId) disarm(ref);
+  }
+}
+
 export const FAMILIES = [defineFamily({
   key: FAMILY.NOTIFY,
   available: supported,
   tools: [new Notify()],
+}), defineFamily({
+  key: FAMILY.WAKEUP,
+  tools: [new Wakeup()],
 })];
