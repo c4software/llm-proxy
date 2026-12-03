@@ -473,6 +473,30 @@ max_files = 500
 max_file_chars = 100000
 max_total_chars = 2000000
 
+# RAPPELS : l'outil hébergé `reminder` programme une tâche que le proxy
+# mène plus tard sans navigateur, une fois ou selon un cron (dans une
+# conversation dédiée du compte, sans historique), et la partie Rappels de
+# la configuration de /ui. Exige [ui].chat, et des comptes ou des clés
+# (refusé sur un proxy ouvert). Voir docs/rappels.md.
+[tools.reminder]
+enabled = false
+# Rappels au plus par compte.
+max_per_user = 20
+# Déclenchements au plus par compte sur 24 h glissantes ; au-delà, notés
+# en échec sans appeler le modèle.
+max_runs_per_day = 48
+# Écart minimal (min) entre deux déclenchements d'un cron.
+min_interval_minutes = 15
+# Durée de vie (jours) d'un rappel récurrent ; un ponctuel pas plus loin.
+expire_days = 30
+# Échecs d'affilée avant qu'un rappel récurrent soit suspendu.
+max_failures = 3
+# Retard toléré (min) d'une occurrence passée pendant un arrêt du proxy ;
+# au-delà, elle est notée manquée et non rattrapée. 1 au moins.
+grace_minutes = 60
+# Fuseau IANA des dates et des crons quand le modèle n'en donne pas.
+timezone = "UTC"
+
 
 # ── Serveur MCP : POST /mcp ─────────────────────────────────────────────
 # Offre les outils hébergés actifs (ceux de GET /v1/tools) à tout client

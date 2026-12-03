@@ -24,6 +24,8 @@ Fonctions disponibles autour du relais :
 - Webhooks par compte : réception de messages au format Slack, réponse par
   un modèle et envoi via Apprise vers Slack, Mattermost, Discord, Teams ou
   e-mail ([Webhooks](docs/webhooks.md)).
+- Rappels : le modèle programme une tâche que le proxy mène plus tard sans
+  navigateur, une fois ou selon un cron ([Rappels](docs/rappels.md)).
 - Comptes OIDC et clés associées aux comptes ; chaque clé peut être limitée
   aux outils autorisés, chaque compte aux modèles autorisés. Chaque compte
   peut déclarer ses propres backends, pour lui ou pour tous
@@ -135,6 +137,7 @@ configuration d'OpenCode comme client.
 | Synthèse vocale, création et clonage de voix (Qwen3-TTS) | [Voix](docs/voix.md) |
 | Bac à sable de `code_execution` et lecture des dépôts | [Exécution de code](docs/execution-de-code.md) |
 | Webhooks entrants et sortants par compte | [Webhooks](docs/webhooks.md) |
+| Tâches programmées par le modèle, menées par le proxy | [Rappels](docs/rappels.md) |
 | Sources GitLab, GitHub, Gitea ou Git et outils de lecture | [Dépôts](docs/depots.md) |
 | Backends déclarés par chaque compte, pour lui ou pour tous | [Backends des comptes](docs/backends.md) |
 | Contrat pour écrire un outil hébergé | [Outils hébergés : le contrat](docs/outils.md) |

@@ -49,6 +49,7 @@ from .ui import (
     prompt_routes,
     voice_routes,
     webhook_routes,
+    reminder_routes,
 )
 
 app = FastAPI(title="albert-proxy", lifespan=lifespan)
@@ -81,7 +82,7 @@ async def setup_gate(request: Request, call_next):
 # les prendrait toutes.
 for module in (endpoints, omarchy, usage_api, agent_usage, static_files, dashboard,
                conversation_routes, voice_routes, config_view, health, tool_routes,
-               linux_relay, webhook_routes, repo_routes, backend_routes,
+               linux_relay, webhook_routes, reminder_routes, repo_routes, backend_routes,
                runtime_routes, extension_routes, prompt_routes):
     app.include_router(module.router)
 

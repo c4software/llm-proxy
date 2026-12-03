@@ -22,6 +22,7 @@ from .core import config, config_file, reload
 from .core.settings import EXEMPT_SUFFIXES, is_exempt, log
 from .storage import files, stats, webhooks
 from .surfaces import anthropic_api, chat_api, responses_api
+from .ui import reminder_turn
 from .upstream import quotas
 from .upstream.backends import (BACKENDS, close_clients, open_clients, refresh, served,
                                 watch_quotas)
@@ -304,6 +305,8 @@ async def lifespan(app: FastAPI):
     # La purge des caches en mémoire (pages, transcriptions, dépôts) :
     # une entrée expirée en sort même si personne ne la redemande.
     sweep = asyncio.create_task(tools.webcache.sweep())
+    # Les rappels (tools/reminder.py) : leur déclenchement, sans navigateur.
+    due = asyncio.create_task(reminder_turn.loop()) if tools.reminder.TOOL.enabled else None
 
     hup = watch_sighup()
     # La lecture du source des modules (core/reload.py), une fois, hors de
@@ -314,6 +317,9 @@ async def lifespan(app: FastAPI):
     if hup:
         asyncio.get_running_loop().remove_signal_handler(signal.SIGHUP)
     sweep.cancel()
+    if due:
+        due.cancel()
+        reminder_turn.stop()
     await tools.mcp.stop()
     await close_clients()
     stats.close()

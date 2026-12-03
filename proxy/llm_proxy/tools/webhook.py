@@ -239,29 +239,34 @@ class WebhookTool(Tool):
         text = args.get("text")
         if not isinstance(text, str) or not text.strip():
             raise ToolError("invalid_input", "`text` is required.")
-        # Seuls ceux que le compte a exposés à l'outil.
-        hooks = [h for h in await asyncio.to_thread(webhooks.list_out, call.client)
-                 if h["tool"]]
-        if not hooks:
-            raise ToolError("unavailable", (
-                "the user has no outgoing webhook available to this tool; they can "
-                "add or expose one in the dashboard, Configuration → Webhooks."))
-        wanted = str(args.get("webhook") or "").strip()
-        if wanted:
-            hook = next((h for h in hooks if h["name"].casefold() == wanted.casefold()),
-                        None)
-        else:
-            hook = hooks[0] if len(hooks) == 1 else None
-        if hook is None:
-            names = ", ".join(json.dumps(h["name"], ensure_ascii=False) for h in hooks)
-            raise ToolError("invalid_input", (
-                f"unknown webhook {wanted!r}; " if wanted else
-                "several webhooks exist, name one; ") + f"available: {names}.")
+        hook = await asyncio.to_thread(exposed, call.client,
+                                       str(args.get("webhook") or "").strip())
         error = await post(call.client, hook, text)
         if error:
             raise ToolError("not_accessible", error)
         return Result(f"Message posted to the webhook {hook['name']!r}.",
                       meta={"webhook": hook["name"]})
+
+
+def exposed(owner: str, wanted: str) -> dict:
+    """Le sortant du compte EXPOSÉ à l'outil nommé `wanted` (casse
+    ignorée), ou le seul s'il n'y en a qu'un et que `wanted` est vide.
+    Lève ToolError (pour le modèle). BLOQUANT."""
+    hooks = [h for h in webhooks.list_out(owner) if h["tool"]]
+    if not hooks:
+        raise ToolError("unavailable", (
+            "the user has no outgoing webhook available to this tool; they can "
+            "add or expose one in the dashboard, Configuration → Webhooks."))
+    if wanted:
+        hook = next((h for h in hooks if h["name"].casefold() == wanted.casefold()), None)
+    else:
+        hook = hooks[0] if len(hooks) == 1 else None
+    if hook is None:
+        names = ", ".join(json.dumps(h["name"], ensure_ascii=False) for h in hooks)
+        raise ToolError("invalid_input", (
+            f"unknown webhook {wanted!r}; " if wanted else
+            "several webhooks exist, name one; ") + f"available: {names}.")
+    return hook
 
 
 TOOL = WebhookTool()

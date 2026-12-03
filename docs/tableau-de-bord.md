@@ -400,6 +400,10 @@ chaque utilisateur peut définir des webhooks entrants (message reçu au
 format Slack, auquel le modèle répond dans une conversation du chat) et
 sortants (URL compatible avec Slack). Voir [Webhooks](webhooks.md).
 
+**Rappels** : lorsque `[tools.reminder].enabled` et `[ui].chat` sont
+actifs, chaque utilisateur voit les tâches que le modèle a programmées pour
+lui, les suspend, les reprend ou les supprime. Voir [Rappels](rappels.md).
+
 **Exécution** : avec l'exécuteur de code configuré (`[tools.code_execution]`
 `url` et `token`), chaque utilisateur voit ses bacs associés à une
 conversation ou à ses dépôts : âge, inactivité et échéance. Il peut

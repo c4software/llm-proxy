@@ -1241,7 +1241,7 @@ const ChatPanel = {
       for (const m of c.messages || []) {
         if (m.serverTurn && Date.now() - (m.started || 0) > SERVER_STALE) {
           delete m.serverTurn;
-          m.error = "Réponse du webhook interrompue (proxy redémarré pendant le tour ?).";
+          m.error = "Réponse du proxy interrompue (redémarré pendant le tour ?).";
           m.duration = 0.001;
         }
       }
@@ -1282,12 +1282,13 @@ const ChatPanel = {
     }
     S.setPrepare(prepareConv);
 
-    // Les webhooks du compte écrivent dans l'historique sans cette page
-    // (un message reçu, sa réponse) : la liste et la conversation ouverte
-    // suivent, de temps en temps et au retour sur l'onglet (store.sync).
+    // Les webhooks et les rappels du compte écrivent dans l'historique sans
+    // cette page (un message reçu, un passage, sa réponse) : la liste et la
+    // conversation ouverte suivent, de temps en temps et au retour sur
+    // l'onglet (store.sync).
     // Une réponse du proxy en cours dans la conversation affichée : relue
     // toutes les 3 s, jusqu'à ce qu'elle arrive — ou qu'elle soit périmée.
-    if (props.session.webhooks) {
+    if (props.session.webhooks || props.session.reminders) {
       const sync = () => { if (document.visibilityState === "visible") S.sync(); };
       VueUse.useIntervalFn(sync, 20000);
       VueUse.useIntervalFn(() => {

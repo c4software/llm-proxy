@@ -53,6 +53,7 @@ from . import (  # noqa: F401
     web_search,
     webcache,
     repository,
+    reminder,
     webhook,
     extensions,
     page,
@@ -152,6 +153,7 @@ register(code_execution.TOOL)
 register(image_generation.TOOL)
 register(memory.TOOL)
 register(webhook.TOOL)
+register(reminder.TOOL)
 register(repository.TOOL)
 for _tool in page.TOOLS:
     register(_tool)

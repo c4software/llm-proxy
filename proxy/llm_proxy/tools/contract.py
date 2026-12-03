@@ -47,6 +47,7 @@ class ToolName(StrEnum):
     IMAGE_GENERATION = "image_generation"
     MEMORY = "memory"
     WEBHOOK = "webhook"
+    REMINDER = "reminder"
     REPOSITORY = "repository"
     # Ceux que le NAVIGATEUR exécute (Runs.BROWSER, déclarés dans tools/page/,
     # exécutés par chat/tools/ de la page).

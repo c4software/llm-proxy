@@ -22,6 +22,10 @@ précédents de la conversation, même « toujours la même ». Chaque message
 est une demande à part ; la conversation sert à les ranger et à les
 relire dans la page (qui, elle, reprend tout l'historique si l'on y écrit).
 
+Le même tour sert aux RAPPELS (ui/reminder_turn.py) : `scheduled`, avec
+leur Origin (le marqueur des messages, où garder la conversation dédiée,
+le texte présenté au modèle).
+
 Deux messages d'un même webhook « toujours la même conversation » sont
 rangés l'un après l'autre. Les enregistrements suivent la révision de la
 conversation (conversations.py) : un autre onglet qui l'a changée
@@ -32,6 +36,7 @@ import asyncio
 import json
 import time
 import uuid
+from typing import Callable, NamedTuple
 
 from fastapi import Request
 from fastapi.responses import StreamingResponse
@@ -42,7 +47,7 @@ from ..core.settings import INCOGNITO, log
 from ..storage import conversations, stats, webhooks
 from ..surfaces import chat_api
 from ..surfaces.endpoints import chat
-from ..tools import webhook as slack
+from ..tools import reminder, webhook as slack
 from ..tools.contract import ToolError
 from .dashboard import UI_CHAT_MODEL, chat_tool_groups
 
@@ -51,6 +56,22 @@ SAVE_TRIES = 5
 # Un verrou par webhook « toujours la même conversation » ; retiré quand le
 # webhook est supprimé (forget).
 _locks: dict[tuple[str, str], asyncio.Lock] = {}
+
+
+class Origin(NamedTuple):
+    """D'où vient un tour mené par le proxy. `kind` : la clé qui marque la
+    question, la réponse « en cours » et la conversation créée (la page
+    l'affiche) ; `keep(owner, id, cid)` : garde la conversation dédiée
+    (BLOQUANT) ; `frame(text)` : le message tel que le modèle le reçoit ;
+    `inherit` : faute des siens, le prompt système et les outils de la
+    conversation (un webhook), ou rien (un rappel, figé à sa création)."""
+    kind: str
+    keep: Callable[[str, str, str], None]
+    frame: Callable[[str], str] = lambda text: text
+    inherit: bool = True
+
+
+WEBHOOK = Origin("webhook", webhooks.set_conversation)
 
 
 def _uid() -> str:
@@ -123,6 +144,8 @@ def _request(body: bytes) -> Request:
 async def complete(owner: str, hook: dict, body: dict) -> dict:
     """Le corps chat/completions envoyé comme par la page → {content,
     reasoning, usage, sources, error}."""
+    # Le tour est mené sans navigateur : l'outil `reminder` n'y programme rien.
+    reminder.HEADLESS.set(True)
     request = _request(json.dumps(body, ensure_ascii=False).encode())
     _identify(owner, hook, request, await asyncio.to_thread(models_of, owner, hook)
               if auth_required() else None)
@@ -162,7 +185,7 @@ async def complete(owner: str, hook: dict, body: dict) -> dict:
 
 # ── la conversation ─────────────────────────────────────────────────────
 
-def new_doc(hook: dict, cid: str, text: str, model: str) -> dict:
+def new_doc(hook: dict, cid: str, text: str, model: str, kind: str = "webhook") -> dict:
     """Une conversation neuve, comme ChatStore.newConv la ferait."""
     first = " ".join(text.split())
     now = _now()
@@ -176,7 +199,7 @@ def new_doc(hook: dict, cid: str, text: str, model: str) -> dict:
             "showReasoning": True, "tools": list(hook.get("tools") or []),
             "reasoning": "auto", "imageCount": 1, "imageSteps": 0,
             "imageLora": "", "imageAlone": False, "incognito": False,
-            "webhook": hook["id"], "messages": []}
+            kind: hook["id"], "messages": []}
 
 
 def _append(owner: str, cid: str, fresh, added: list[dict]) -> dict:
@@ -274,7 +297,7 @@ def _body(doc: dict, model: str, messages: list[dict], tool_types: list[str]) ->
 NO_MODEL = "aucun modèle : le webhook n'en nomme pas, ni [ui].chat_model"
 
 
-async def _ask(owner: str, hook: dict, model: str, body) -> dict:
+async def _ask(owner: str, hook: dict, model: str, body, kind: str = "webhook") -> dict:
     """La réponse du modèle (complete), ou {"error"} : pas de modèle, panne.
     `body` : une fonction qui fabrique le corps (elle peut lever, la panne
     est dite pareil)."""
@@ -283,7 +306,7 @@ async def _ask(owner: str, hook: dict, model: str, body) -> dict:
     try:
         return await complete(owner, hook, await body())
     except Exception as exc:
-        log.exception("webhook %s : appel du modèle en échec", hook["id"])
+        log.exception("%s %s : appel du modèle en échec", kind, hook["id"])
         return {"error": f"panne : {exc}"}
 
 
@@ -349,34 +372,37 @@ async def _conversation(owner: str, hook: dict) -> tuple[str, dict | None, bool]
 
 
 async def _in_conversation(owner: str, hook: dict, text: str, meta: dict,
-                           errors: list[str]) -> str:
+                           errors: list[str], origin: Origin = WEBHOOK) -> str:
     """La question et une réponse « en cours » rangées, le modèle appelé, la
     réponse rangée à la place de celle « en cours » → le texte à envoyer."""
     cid, doc, dedicated = await _conversation(owner, hook)
     model = _pick_model(hook, meta.get("model") or "", doc)
     question = {"id": _uid(), "role": "user", "content": text, "attachments": [],
-                "webhook": {"id": hook["id"], "name": hook["name"],
-                            "from": meta.get("user") or "", "at": _now()}}
+                origin.kind: {"id": hook["id"], "name": hook["name"],
+                              "from": meta.get("user") or "", "at": _now()}}
     started = _now()
     # La page affiche `serverTurn` comme une réponse en cours, menée par le
     # proxy ; _settle la remplace, quoi qu'il arrive ensuite.
     pending = {"id": _uid(), "role": "assistant", "content": "", "reasoning": "",
                "tools": [], "sources": [], "model": model, "usage": None, "error": "",
                "started": started, "duration": 0, "serverTurn": True,
-               "webhook": {"id": hook["id"], "name": hook["name"]}}
-    doc = await asyncio.to_thread(_append, owner, cid, lambda: new_doc(hook, cid, text, model),
+               origin.kind: {"id": hook["id"], "name": hook["name"]}}
+    doc = await asyncio.to_thread(_append, owner, cid,
+                                  lambda: new_doc(hook, cid, text, model, origin.kind),
                                   [question, pending])
 
+    inherited = doc if origin.inherit else {}
+
     async def body():
-        return _body(doc, model, _messages(hook, doc, text),
-                     declarable(hook.get("tools") or doc.get("tools") or []))
+        return _body(inherited, model, _messages(hook, inherited, origin.frame(text)),
+                     declarable(hook.get("tools") or inherited.get("tools") or []))
 
     try:
         if dedicated:
-            await asyncio.to_thread(webhooks.set_conversation, owner, hook["id"], cid)
-        got = await _ask(owner, hook, model, body)
+            await asyncio.to_thread(origin.keep, owner, hook["id"], cid)
+        got = await _ask(owner, hook, model, body, origin.kind)
     except Exception as exc:                  # la base : la réponse en cours sera l'erreur
-        log.exception("webhook %s : conversation dédiée non retenue", hook["id"])
+        log.exception("%s %s : conversation dédiée non retenue", origin.kind, hook["id"])
         got = {"error": f"panne : {exc}"}
     answer = {**pending, "content": got.get("content") or "",
               "reasoning": got.get("reasoning") or "", "sources": got.get("sources") or [],
@@ -406,7 +432,28 @@ async def _settle(owner: str, cid: str, question: str, answer: dict, errors: lis
     try:
         await asyncio.to_thread(_replace, owner, cid, question, short)
     except conversations.HistoryError:
-        log.warning("webhook : réponse en cours de %s non remplacée", cid)
+        log.warning("tour du proxy : réponse en cours de %s non remplacée", cid)
+
+
+async def scheduled(owner: str, source: dict, text: str, origin: Origin) -> list[str]:
+    """Le tour d'une tâche programmée (un rappel) dans SA conversation
+    dédiée (`source["conversation"]`, recréée si supprimée), sans
+    l'historique, puis la réponse envoyée à son sortant (`reply`) →
+    les erreurs, [] si tout est passé. `source` a les champs d'un entrant
+    (model, tools, account, api_key_id…). Ne lève pas."""
+    errors: list[str] = []
+    source = {**source, "target": "conversation", "system": "", "model_override": False}
+    try:
+        reply = await _in_conversation(owner, source, text, {}, errors, origin)
+    except Exception as exc:          # la question n'a pas pu être rangée
+        log.exception("%s %s : tour en échec", origin.kind, source["id"])
+        errors.append(f"panne : {exc}")
+        reply = f"Erreur : {exc}"
+    try:
+        errors += await _deliver(owner, source, {}, reply)
+    except Exception as exc:
+        errors.append(f"envoi : {exc}")
+    return errors
 
 
 async def _passthrough(owner: str, hook: dict, text: str, meta: dict,

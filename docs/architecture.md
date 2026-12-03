@@ -161,6 +161,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 
 | Fichier | Rôle |
 |---|---|
+| `core/cron.py` | Cron à cinq champs et fuseau IANA : prochaine occurrence, changements d'heure |
 | `core/config.py` | Lecture de `data/config.toml` : `${VAR}`, accès typés ; absent, le mode installation (`SETUP`) |
 | `core/settings.py` | La table `[proxy]` en constantes typées |
 | `core/httputil.py` | Forme des erreurs (OpenAI ou Anthropic), lecture des corps JSON, en-têtes propres d'un backend (`backend_headers`, `merge_headers`) |
@@ -230,6 +231,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `tools/memory.py` | `memory` : `view`, `create`, `str_replace`, `insert`, `delete`, `rename` |
 | `tools/repository.py` | `repository` : lire un projet d'une forge (`tree`, `read`, `grep`). Le proxy télécharge l'archive (par `net.download`, ou `git fetch` + `git archive`) et la garde compressée ; un bac de l'exécuteur la décompresse et la lit |
 | `tools/repository_bac.py` | Le script que `repository` fait tourner dans le bac : décompression sûre, `tree`, `read`, `grep` (un texte envoyé à l'exécuteur, pas un module importé) |
+| `tools/reminder.py` | `reminder` : `create`, `list`, `delete` ; fige modèle, types d'outils et droits de la clé ; `HEADLESS` refuse de programmer dans un tour mené sans navigateur |
 | `tools/webhook.py` | `webhook` : poste sur un webhook sortant du compte ; l'envoi (`post` : Apprise, sinon `send` en JSON par `net.post`) ; le format Slack dans les deux sens (`to_mrkdwn`, `from_slack`) |
 | `tools/provenance.py` | Les sites connus d'une conversation : ceux qu'un outil qui lit une URL peut ouvrir |
 | `tools/extensions.py` | Le chargement des extensions de `[extensions].path` (un sous-dossier chacune : `<nom>.py`, `<nom>.js`), appelé par `startup.lifespan` avant les serveurs MCP : dossiers et fichiers hors d'atteinte du proxy exigés, outils et familles tous vérifiés puis enregistrés (`register`, `register_family`), une extension en faute écartée entière au journal ; `active`, `listing`, `switch` : l'interrupteur de la page ; `module_url`, `script` : le `.js` servi |
@@ -256,6 +258,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `storage/backends.py` | Les backends de chaque compte, à soi ou partagés avec sa clé (clé gardée, jamais rendue ; table à part de `conversations.db`) |
 | `storage/repos.py` | Les sources de dépôts de chaque compte (jeton gardé, jamais rendu ; table à part de `conversations.db`) et celles de `[repos.sources]` |
 | `storage/webhooks.py` | Les webhooks entrants (jeton gardé, retrouvé par son condensé) et sortants (URL Apprise et son service, exposition à l'outil) de chaque compte (tables à part de `conversations.db`) |
+| `storage/reminders.py` | Les rappels de chaque compte (table à part de `conversations.db`) : échéances (`schedule`), réclamation des échus (`due`), issue d'un passage (`done`), plafond par jour (`reserve`) |
 | `storage/files.py` | Fichiers rendus par les outils : en mémoire, bornés, servis par `GET /v1/files/<jeton>/<nom>` sans clé |
 | `storage/backup.py` | Sauvegarde et restauration de `data/` |
 
@@ -279,7 +282,9 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `ui/extension_routes.py` | `/ui/extensions` : les extensions chargées et écartées, l'interrupteur à chaud (admin) ; `/ui/extensions/<nom>/<nom>.js`, le module de la page d'une extension dont un outil du navigateur est actif |
 | `ui/prompt_routes.py` | `/ui/prompts` : le catalogue des prompts et les textes modifiés ; `PUT`/`DELETE /ui/prompts/{clé}` (admin) |
 | `ui/webhook_routes.py` | `POST /hooks/<jeton>` (un message au format Slack, « ok » tout de suite) et `/ui/webhooks` (la gestion par la page) |
-| `ui/webhook_turn.py` | Le tour d'un message reçu, sans navigateur : la conversation, le seul message reçu et le prompt système envoyés au modèle, `/ui/chat/completions` appelé en interne au nom du créateur, les envois sortants |
+| `ui/webhook_turn.py` | Le tour d'un message reçu, sans navigateur : la conversation, le seul message reçu et le prompt système envoyés au modèle, `/ui/chat/completions` appelé en interne au nom du créateur, les envois sortants ; `scheduled` mène de même le passage d'un rappel (`Origin`, sans repli sur les outils et le prompt de la conversation) ; pose `HEADLESS` |
+| `ui/reminder_turn.py` | La boucle des rappels lancée au démarrage : revérifie les droits du créateur, mène le passage par `webhook_turn.scheduled`, note l'issue |
+| `ui/reminder_routes.py` | `/ui/reminders` : les rappels du compte (liste, suspension, suppression) |
 | `ui/dataurl.py` | Lecture des URL `data:` envoyées par la page (images, audio) |
 | `ui/web/static/` | Les sources de la page, racine de Vite (`proxy/wasm/vite.config.mjs`) : `index.html` (l'entrée), `main.js` (monte l'application, enregistre le chat et la mémoire), `App.vue` (session, vues, menu), composants `.vue` et modules ES par domaine — `stats/` (Statistiques, Usage), `chat/`, `config/` (une partie par fichier), `memory/`, `lib/` (appels, formats, fichiers, Markdown, prompts, thème) —, `dashboard.css` (qui assemble `styles/*.css` par domaine), `public/` (manifeste, icônes, copiés tels quels). Vue 3 (avec son compilateur de gabarits, pour les cartes des extensions) et VueUse 15 sont des imports (`vue`, `@vueuse/core`) |
 | `ui/web/dist/` | Le build de la page (`npm run build`), non versionné |

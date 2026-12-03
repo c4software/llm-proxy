@@ -465,6 +465,22 @@ les réglages communs. Détails et mises en garde :
 | `max_file_chars` | `100000` | Caractères d'un fichier |
 | `max_total_chars` | `2000000` | Caractères par clé, tous fichiers confondus |
 
+## `[tools.reminder]`
+
+Les rappels : des tâches que le modèle programme et que le proxy mène sans
+navigateur. Voir [Rappels](rappels.md).
+
+| Clé | Défaut | Rôle |
+|---|---|---|
+| `enabled` | `false` | Offre l'outil hébergé `reminder`, la partie *Rappels* de la configuration de `/ui` et leur déclenchement. Exige `[ui].chat` |
+| `max_per_user` | `20` | Rappels au plus par compte |
+| `max_runs_per_day` | `48` | Déclenchements au plus par compte sur 24 h glissantes ; au-delà, l'occurrence est notée en échec sans appeler le modèle |
+| `min_interval_minutes` | `15` | Écart minimal entre deux déclenchements d'un cron |
+| `expire_days` | `30` | Durée de vie d'un rappel récurrent ; échéance la plus lointaine d'un ponctuel |
+| `max_failures` | `3` | Échecs d'affilée avant la suspension d'un rappel récurrent |
+| `grace_minutes` | `60` | Retard toléré d'une occurrence passée pendant un arrêt du proxy ; au-delà, elle est notée manquée. 1 au moins |
+| `timezone` | `"UTC"` | Fuseau IANA des dates et des crons quand le modèle n'en donne pas. Inconnu : le proxy ne démarre pas |
+
 ## `[tools.net]`
 
 Garde-fou **commun** à tout ce que le proxy télécharge à la demande du

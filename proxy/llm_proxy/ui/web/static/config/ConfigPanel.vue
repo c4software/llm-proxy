@@ -8,6 +8,7 @@
     KeysPart.vue      ses clés (comptes OIDC) ; ToolRights.vue, le choix
                       des droits d'une clé, et rights.js, leur libellé
     WebhooksPart.vue  ses webhooks entrants et sortants (si actifs)
+    RemindersPart.vue ses rappels (si actifs)
     ReposPart.vue     ses sources de dépôts (si [repos] est actif)
     BackendsPart.vue  ses backends (si [user_backends] est actif)
     RuntimePart.vue   les bacs de l'exécuteur (les siens ; tous pour un
@@ -35,6 +36,7 @@ import * as VueUse from "@vueuse/core";
 import ClientsPart from "./ClientsPart.vue";
 import KeysPart from "./KeysPart.vue";
 import WebhooksPart from "./WebhooksPart.vue";
+import RemindersPart from "./RemindersPart.vue";
 import ReposPart from "./ReposPart.vue";
 import BackendsPart from "./BackendsPart.vue";
 import RuntimePart from "./RuntimePart.vue";
@@ -49,7 +51,7 @@ const { computed, onMounted, ref } = Vue;
 const STORE_PART = "llm-proxy-config-part";
 
 const ConfigPanel = {
-  components: { ClientsPart, KeysPart, WebhooksPart, ReposPart, BackendsPart, RuntimePart, ExtensionsPart, PromptsPart, QuotasPart, AccountsPart, ProxyPart },
+  components: { ClientsPart, KeysPart, WebhooksPart, RemindersPart, ReposPart, BackendsPart, RuntimePart, ExtensionsPart, PromptsPart, QuotasPart, AccountsPart, ProxyPart },
   props: {
     session: { type: Object, required: true },
     health: { type: Object, default: null },
@@ -62,6 +64,7 @@ const ConfigPanel = {
       ...(account.value ? [{ id: "keys", label: "Clés" }] : []),
       ...(props.session.memory ? [{ id: "memory", label: "Mémoire" }] : []),
       ...(props.session.webhooks ? [{ id: "webhooks", label: "Webhooks" }] : []),
+      ...(props.session.reminders ? [{ id: "reminders", label: "Rappels" }] : []),
       ...(props.session.repos ? [{ id: "repos", label: "Dépôts" }] : []),
       ...(props.session.backends ? [{ id: "backends", label: "Backends" }] : []),
       ...(props.session.executor ? [{ id: "runtime", label: "Exécution" }] : []),
@@ -113,6 +116,7 @@ export default ConfigPanel;
                   @goto="setPart"></clients-part>
     <keys-part v-else-if="part === 'keys'" :session="session" @goto="setPart"></keys-part>
     <webhooks-part v-else-if="part === 'webhooks'" :session="session"></webhooks-part>
+    <reminders-part v-else-if="part === 'reminders'" :session="session"></reminders-part>
     <repos-part v-else-if="part === 'repos'"></repos-part>
     <backends-part v-else-if="part === 'backends'" :session="session"></backends-part>
     <runtime-part v-else-if="part === 'runtime'"></runtime-part>
