@@ -210,7 +210,10 @@ def pause(owner: str, rid, paused: bool, now: float | None = None) -> dict | Non
             raise ReminderError("un rappel ponctuel ne se suspend pas : le supprimer", 409)
         nxt = None
         if not paused:
-            nxt = _upcoming(r["cron"], r["tz"], now)
+            try:
+                nxt = _upcoming(r["cron"], r["tz"], now)
+            except cron.CronError as exc:     # un fuseau disparu du système
+                raise ReminderError(str(exc), 409)
             if nxt is None or nxt > r["expires"]:
                 raise ReminderError("ce rappel a expiré", 409)
         c.execute("UPDATE reminders SET next = ?, failures = 0 WHERE owner = ? AND id = ?",

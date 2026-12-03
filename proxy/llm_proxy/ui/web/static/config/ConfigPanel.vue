@@ -116,7 +116,7 @@ export default ConfigPanel;
                   @goto="setPart"></clients-part>
     <keys-part v-else-if="part === 'keys'" :session="session" @goto="setPart"></keys-part>
     <webhooks-part v-else-if="part === 'webhooks'" :session="session"></webhooks-part>
-    <reminders-part v-else-if="part === 'reminders'" :session="session"></reminders-part>
+    <reminders-part v-else-if="part === 'reminders'"></reminders-part>
     <repos-part v-else-if="part === 'repos'"></repos-part>
     <backends-part v-else-if="part === 'backends'" :session="session"></backends-part>
     <runtime-part v-else-if="part === 'runtime'"></runtime-part>

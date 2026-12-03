@@ -14,7 +14,6 @@ import { stamp as when } from "../lib/format.js";
 const { ref, onMounted } = Vue;
 
 const RemindersPart = {
-  props: { session: { type: Object, required: true } },
   setup() {
     const list = ref([]);
     const max = ref(0);

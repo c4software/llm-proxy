@@ -51,16 +51,16 @@ def zone(name: str) -> ZoneInfo:
 def _field(text: str, name: str, low: int, high: int) -> frozenset[int]:
     out: set[int] = set()
     for part in text.split(","):
-        rng, _, step = part.partition("/")
+        rng, slash, step = part.partition("/")
         try:
-            every = int(step) if step else 1
+            every = int(step) if slash else 1
             if rng == "*":
                 a, b = low, high
             elif "-" in rng:
                 a, b = (int(x) for x in rng.split("-", 1))
             else:                   # `5/15` : de 5 à la fin, par 15
                 a = int(rng)
-                b = high if step else a
+                b = high if slash else a
         except ValueError:
             raise CronError(f"{name}: cannot read {part!r}")
         if every < 1 or not low <= a <= b <= high:

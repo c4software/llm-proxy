@@ -58,25 +58,29 @@ Bornes, toutes réglables dans `[tools.reminder]` :
 - `max_per_user` (20) rappels par compte ; les noms sont uniques par compte,
   sans tenir compte de la casse.
 
-L'outil refuse de créer un rappel dans une conversation incognito, sans
-modèle désigné, et dans tout tour mené par le proxy sans navigateur : le
-passage d'un rappel (un rappel n'en programme pas d'autre) ou un message
-reçu par un [webhook entrant](webhooks.md#webhook-entrant) (un tiers ne
-programme pas de tâches au nom du compte).
+L'outil refuse toute commande (créer, lister, supprimer) dans une
+conversation incognito et dans tout tour mené par le proxy sans
+navigateur : le passage d'un rappel (un rappel n'en programme pas d'autre)
+ou un message reçu par un [webhook entrant](webhooks.md#webhook-entrant)
+(un tiers ne touche pas aux rappels du compte). Il refuse aussi d'en créer
+un sans modèle désigné.
 
 ## Ce qu'un rappel emporte
 
 À sa création, le rappel fige :
 
 - le modèle de la conversation qui l'a créé ;
-- les types d'outils hébergés de `tools`, parmi ceux que la clé peut
-  utiliser (ni `reminder`, ni les outils du navigateur) ; aucun par
-  défaut, et jamais ceux de la conversation du rappel ;
+- les types d'outils hébergés de `tools`, parmi ceux que le chat de la
+  page peut déclarer et que la clé peut utiliser (ni `reminder`, ni les
+  outils du navigateur) ; aucun par défaut, et jamais ceux de la
+  conversation du rappel ;
 - les droits d'outils de la clé qui l'a créé ;
 - le webhook sortant de `webhook`, parmi ceux du compte exposés à l'outil
-  `webhook` ([Webhook sortant](webhooks.md#webhook-sortant)). S'il est
-  supprimé ou retiré de l'outil, la réponse ne lui est plus envoyée et le
-  passage est noté en échec.
+  `webhook` ([Webhook sortant](webhooks.md#webhook-sortant)) ; il faut
+  que l'outil `webhook` soit actif et permis à la clé. Si, au passage, le
+  sortant est supprimé ou retiré de l'outil, ou l'outil `webhook` n'est
+  plus actif ou permis, la réponse ne lui est pas envoyée et le passage est
+  noté en échec.
 
 ## Le passage
 
@@ -88,7 +92,7 @@ programme pas de tâches au nom du compte).
   compte ;
 - pour une clé gérée d'un compte, qu'elle n'est pas révoquée ; les droits
   d'outils du passage sont ceux figés à la création, croisés avec ceux de
-  la clé ;
+  la clé (`mcp` couvre `mcp:<serveur>`) ;
 - que le compte n'a pas dépassé `max_runs_per_day` (48) passages sur
   24 h glissantes.
 
@@ -102,7 +106,9 @@ modifiable : voir [Prompts](prompts.md)). Il ne reçoit ni l'historique de
 la conversation qui l'a créé, ni celui de la conversation du rappel : la
 consigne doit se suffire. La question et la réponse s'ajoutent à la
 conversation du rappel, créée au premier passage ; la réponse part aussi
-au webhook sortant choisi. Quatre rappels au plus sont menés en même temps.
+au webhook sortant choisi. Quatre rappels au plus sont menés en même temps,
+et un rappel n'a qu'un passage à la fois : une occurrence qui arrive
+pendant le précédent est notée en échec.
 
 Un rappel ponctuel réussi, ou un récurrent dont la dernière occurrence
 avant expiration réussit, est supprimé. En échec, il reste affiché avec son
@@ -117,8 +123,9 @@ manquée, une erreur du modèle ou de l'envoi.
 Un passage interrompu par un arrêt du proxy n'est pas relancé. Au
 redémarrage, une occurrence passée pendant l'arrêt part si son retard est
 inférieur à `grace_minutes` (60 min, 1 au moins), sinon elle est notée
-manquée ; les occurrences manquées d'un cron n'en font qu'une. Un rappel au
-fuseau devenu inconnu est suspendu avec son erreur.
+manquée ; les occurrences manquées d'un cron n'en font qu'une. Un rappel
+récurrent dont le fuseau a disparu du système est suspendu avec son erreur
+et ne peut plus être repris ; ses heures s'affichent en UTC.
 
 ## La partie *Rappels* de `/ui`
 
@@ -136,7 +143,7 @@ garde-fous :
 
 - les bornes ci-dessus ;
 - les droits figés à la création, recoupés à chaque passage ;
-- le refus de créer un rappel dans un tour mené sans navigateur.
+- le refus de l'outil dans un tour mené sans navigateur.
 
 Une page lue par un outil web peut, comme pour la mémoire, pousser le
 modèle à programmer un rappel : la partie *Rappels* montre ceux qui

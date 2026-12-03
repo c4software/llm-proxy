@@ -5,8 +5,10 @@ et les routes de la page. Sans réseau : le backend
 (relaying.send_upstream) et l'envoi sortant (net.post) sont remplacés ;
 l'horloge du déclenchement (reminder_turn.now) est posée par le test."""
 
+import asyncio
 import datetime as dt
 import json
+import time
 
 import pytest
 
@@ -17,7 +19,7 @@ from llm_proxy.core import cron
 from llm_proxy.core.settings import INCOGNITO
 from llm_proxy.core.identity import owner as digest
 from llm_proxy.storage import conversations, reminders, webhooks
-from llm_proxy.tools import net, reminder as tool
+from llm_proxy.tools import memory, net, reminder as tool
 from llm_proxy.tools import webhook as slack
 from llm_proxy.tools.contract import Call, ToolError
 from llm_proxy.ui import dashboard, reminder_turn, webhook_turn
@@ -96,7 +98,8 @@ def test_cron_dans_son_fuseau_et_au_changement_d_heure():
 
 
 def test_cron_illisible_refuse():
-    for expr in ("* * * *", "60 * * * *", "* 24 * * *", "a * * * *", "*/0 * * * *", "5-1 * * * *"):
+    for expr in ("* * * *", "60 * * * *", "* 24 * * *", "a * * * *", "*/0 * * * *", "5-1 * * * *",
+                 "*/ * * * *"):
         with pytest.raises(cron.CronError):
             cron.parse(expr)
     with pytest.raises(cron.CronError):
@@ -167,7 +170,7 @@ def test_ponctuel_disparait_apres_succes_recurrent_suspendu_apres_echecs(monkeyp
         t += 3600
     got = reminders.get(A, rec["id"])
     assert got["next"] is None and got["failures"] == reminders.MAX_FAILURES
-    assert reminders.pause(A, rec["id"], False)["next"] is not None, "repris, il repart"
+    assert reminders.pause(A, rec["id"], False, now=t)["next"] is not None, "repris, il repart"
     with pytest.raises(reminders.ReminderError) as exc:
         reminders.pause(A, new(name="Ponctuel", delay=900)["id"], True)
     assert exc.value.status == 409
@@ -221,17 +224,20 @@ def test_outil_refuse_hors_de_ses_conditions(proxy, keys, monkeypatch):
         use({**create, "cron": "0 8 * * *"})
     with pytest.raises(ToolError, match="`at`"):
         use({**create, "delay_minutes": None, "at": "demain matin"})
+    use({**create, "name": "Gardé"})
     for var in (INCOGNITO, tool.HEADLESS):
         token = var.set(True)
         try:
-            with pytest.raises(ToolError, match="incognito|own conversation"):
-                use(create)
+            for args in (create, {"command": "list"}, {"command": "delete", "name": "Gardé"}):
+                with pytest.raises(ToolError, match="incognito|own conversation"):
+                    use(args)
+                    pytest.fail(f"{var.name} {args['command']}")
         finally:
             var.reset(token)
     monkeypatch.setattr(auth, "PROXY_API_KEYS", [])
     with pytest.raises(ToolError, match="accounts or API keys"):
         use(create)
-    assert reminders.list_for(A) == []
+    assert [r["name"] for r in reminders.list_for(A)] == ["Gardé"]
 
 
 def test_outil_date_locale_dans_son_fuseau(proxy, keys):
@@ -247,13 +253,19 @@ def test_outil_date_locale_dans_son_fuseau(proxy, keys):
 
 
 def test_outil_fige_les_droits_de_la_cle_et_n_en_donne_pas_plus(monkeypatch):
-    from llm_proxy.tools import memory
     everywhere(monkeypatch, memory, "ENABLED", True)
     create = {"command": "create", "name": "X", "prompt": "p", "delay_minutes": 5}
     token = accounts.GRANTED.set(frozenset({"reminder"}))
     try:
         with pytest.raises(ToolError, match="not available"):
             tool.execute(A, {**create, "tools": ["memory"]}, Call(client=A, model="essai/m"))
+        # Ni par son sortant : sans le droit `webhook`, pas d'envoi (ni la
+        # liste des sortants du compte).
+        monkeypatch.setattr(slack, "ENABLED", True)
+        webhooks.create_out(A, {"name": "Équipe", "url": "https://chat.example/h", "tool": True})
+        with pytest.raises(ToolError, match="webhook tool is not available") as exc:
+            tool.execute(A, {**create, "webhook": "Équipe"}, Call(client=A, model="essai/m"))
+        assert "Équipe" not in str(exc.value.message)
         tool.execute(A, create, Call(client=A, model="essai/m"))
     finally:
         accounts.GRANTED.reset(token)
@@ -273,7 +285,8 @@ def test_passage_dans_sa_conversation_sans_historique_et_vers_son_sortant(proxy,
     monkeypatch.setattr(slack, "ENABLED", True)
     out = webhooks.create_out(A, {"name": "Équipe", "url": "https://chat.example/h", "tool": True})
     r = new(name="Veille", cron="0 8 * * *", reply=out["id"])
-    proxy.replies = [answer("Rien de neuf."), answer("Toujours rien.")]
+    proxy.replies = [answer("Rien de neuf."), answer("Toujours rien."), answer("Encore."),
+                     answer("Toujours.")]
     run_due(r["next"])
     sent = proxy.sent[-1]["messages"]
     assert len(sent) == 1 and sent[0]["role"] == "user"
@@ -288,6 +301,14 @@ def test_passage_dans_sa_conversation_sans_historique_et_vers_son_sortant(proxy,
     assert len(conversations.get(A, cid)["messages"]) == 4
     got = reminders.get(A, r["id"])
     assert (got["runs"], got["last_error"]) == (2, "")
+    webhooks.update_out(A, out["id"], {"name": "Équipe", "tool": False})
+    run_due(r["next"] + 2 * 86400)
+    assert len(posted) == 2, "un sortant retiré de l'outil ne reçoit plus rien"
+    assert "réponse non envoyée" in reminders.get(A, r["id"])["last_error"]
+    webhooks.update_out(A, out["id"], {"name": "Équipe", "tool": True})
+    monkeypatch.setattr(slack, "ENABLED", False)          # l'outil `webhook` éteint depuis
+    run_due(r["next"] + 3 * 86400)
+    assert len(posted) == 2 and "réponse non envoyée" in reminders.get(A, r["id"])["last_error"]
 
 
 def test_passage_reverifie_le_compte_et_ne_depense_rien_sinon(proxy, keys, monkeypatch, run_due):
@@ -296,6 +317,55 @@ def test_passage_reverifie_le_compte_et_ne_depense_rien_sinon(proxy, keys, monke
     run_due(r["next"])
     assert proxy.sent == []
     assert reminders.get(A, r["id"])["last_error"] == "compte bloqué ou clé retirée"
+
+
+def test_occurrence_manquee_ou_ponctuel_en_echec_restent_notes(proxy, keys, run_due):
+    hourly = new(name="Chaque heure", cron="0 * * * *")
+    run_due(hourly["next"] + 3 * 3600)                     # au-delà de grace_minutes
+    got = reminders.get(A, hourly["id"])
+    assert proxy.sent == [] and (got["runs"], got["failures"]) == (0, 1)
+    assert "manquée" in got["last_error"]
+    once = new(name="Une fois", delay=600)
+    proxy.replies = [(502, "upstream_error", "backend en panne")]
+    run_due(once["next"])
+    got = reminders.get(A, once["id"])
+    assert got is not None and got["next"] is None and "panne" in got["last_error"]
+
+
+def test_un_seul_passage_a_la_fois_par_rappel(proxy, keys, monkeypatch, run_due):
+    r = new(name="Veille", cron="0 * * * *")
+    send = relaying.send_upstream
+    overlapped = []
+
+    async def slow(call, request, path, body):
+        if not overlapped:              # l'occurrence suivante arrive pendant ce tour
+            monkeypatch.setattr(reminder_turn, "now", lambda: r["next"] + 3600)
+            overlapped.extend(await asyncio.gather(*await reminder_turn.tick()))
+        return await send(call, request, path, body)
+    monkeypatch.setattr(relaying, "send_upstream", slow)
+    proxy.replies = [answer("un"), answer("deux")]
+    run_due(r["next"])
+    assert len(proxy.sent) == 1
+    assert reminders.get(A, r["id"])["failures"] == 0, "la réponse du premier passage l'emporte"
+    assert reminders.get(A, r["id"])["runs"] == 1
+
+
+def test_fuseau_disparu_ne_casse_ni_la_liste_ni_la_page(proxy, keys, monkeypatch, run_due):
+    r = new(name="Veille", cron="0 8 * * *")
+    real = cron.zone
+
+    def gone(name):
+        if name == "Europe/Paris":
+            raise cron.CronError("unknown time zone")
+        return real(name)
+    monkeypatch.setattr(cron, "zone", gone)
+    assert "UTC" in use({"command": "list"}).text
+    with pytest.raises(reminders.ReminderError) as exc:
+        reminders.pause(A, r["id"], False, now=T0)
+    assert exc.value.status == 409
+    run_due(r["next"])
+    got = reminders.get(A, r["id"])
+    assert proxy.sent == [] and got["next"] is None and "time zone" in got["last_error"]
 
 
 def test_plafond_de_passages_par_jour(proxy, keys, monkeypatch, run_due):
@@ -377,11 +447,19 @@ def test_passage_refuse_si_le_proxy_est_devenu_ouvert(proxy, keys, monkeypatch, 
     assert proxy.sent == [] and "proxy ouvert" in reminders.get(A, r["id"])["last_error"]
 
 
+def test_droits_mcp_croises_par_serveur():
+    for a, b, expected in [({"mcp"}, {"mcp:srv1", "reminder"}, {"mcp:srv1"}),
+                           ({"mcp:srv1", "web_search"}, {"mcp"}, {"mcp:srv1"}),
+                           ({"mcp:srv1"}, {"mcp:srv2"}, set()),
+                           ({"web_search", "memory"}, {"web_search"}, {"web_search"})]:
+        assert reminder_turn.meet(frozenset(a), frozenset(b)) == expected, (a, b)
+
+
 # ── la page ─────────────────────────────────────────────────────────────
 
 def test_routes_de_la_page_par_compte(proxy, keys):
     c = proxy.client
-    r = new(name="Veille", cron="0 8 * * *")
+    r = new(name="Veille", cron="0 8 * * *", now=time.time())       # repris maintenant
     assert c.post("/ui/login", json={"key": "sk-a"}).status_code == 200
     assert c.get("/ui/session").json()["reminders"] is True
     got = c.get("/ui/reminders")

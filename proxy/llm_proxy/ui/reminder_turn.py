@@ -23,21 +23,22 @@ l'arrêt part au redémarrage si elle a moins de [tools.reminder]
 """
 
 import asyncio
-import datetime as dt
 import time
 
 from .. import prompts
 from ..access import accounts
 from ..access.auth import auth_required, toml_digests
-from ..core import config, cron
+from ..core import config
 from ..core.settings import log
 from ..storage import reminders, webhooks
+from ..tools import mcp, reminder as tool
 from . import webhook_turn
 
 MAX_PER_DAY = config.integer("tools.reminder.max_runs_per_day", 48, 1)
 PERIOD = 60.0                 # s : relecture au plus tard
 PARALLEL = 4                  # tours de rappels menés en même temps, au plus
 _tasks: set[asyncio.Task] = set()
+_running: set[tuple[str, str]] = set()       # (owner, id) des passages en cours
 _slots = asyncio.Semaphore(PARALLEL)
 
 
@@ -46,11 +47,10 @@ def now() -> float:
 
 
 def _origin(r: dict) -> webhook_turn.Origin:
-    when = dt.datetime.fromtimestamp(now(), cron.zone(r["tz"])).strftime("%Y-%m-%d %H:%M")
+    when = tool.local_time(now(), r["tz"])
     return webhook_turn.Origin(
         "reminder", reminders.set_conversation,
-        lambda text: prompts.text("reminder.run", name=r["name"], when=f"{when} {r['tz']}",
-                                  prompt=text),
+        lambda text: prompts.text("reminder.run", name=r["name"], when=when, prompt=text),
         inherit=False)
 
 
@@ -74,7 +74,15 @@ def rights(r: dict) -> tuple[str, frozenset | None]:
     frozen = None if r["rights"] is None else frozenset(r["rights"])
     if frozen is None or current is None:
         return "", frozen if current is None else current
-    return "", frozen & current
+    return "", meet(frozen, current)
+
+
+def meet(a: frozenset, b: frozenset) -> frozenset:
+    """Ce que permettent À LA FOIS deux droits d'outils. `mcp` (tous les
+    serveurs) couvre `mcp:<serveur>` (tools.granted)."""
+    def within(k: str, other: frozenset) -> bool:
+        return k in other or (k.startswith(mcp.KIND + ":") and mcp.KIND in other)
+    return frozenset(k for k in a if within(k, b)) | frozenset(k for k in b if within(k, a))
 
 
 async def fire(r: dict, on_time: bool) -> None:
@@ -90,8 +98,9 @@ async def fire(r: dict, on_time: bool) -> None:
             await asyncio.to_thread(reminders.done, owner, r, error, now(), False)
             return
         errors = []
-        if r["reply"] and not await asyncio.to_thread(_exposed, owner, r["reply"]):
-            errors.append("webhook sortant supprimé ou retiré de l'outil : réponse non envoyée")
+        if r["reply"] and not await asyncio.to_thread(_exposed, owner, r["reply"], granted):
+            errors.append("webhook sortant supprimé, retiré de l'outil, ou outil `webhook` "
+                          "plus permis : réponse non envoyée")
             r = {**r, "reply": ""}
         # Dans CETTE tâche seulement (son contexte est le sien).
         accounts.GRANTED.set(granted)
@@ -101,14 +110,27 @@ async def fire(r: dict, on_time: bool) -> None:
         log.exception("rappel %s : panne", r["id"])
 
 
-def _exposed(owner: str, hid: str) -> bool:
+def _exposed(owner: str, hid: str, granted: frozenset | None) -> bool:
+    if not tool.replies(granted):
+        return False
     out = webhooks.get_out(owner, hid)
     return out is not None and out["tool"]
 
 
 async def _guarded(r: dict, on_time: bool) -> None:
-    async with _slots:
-        await fire(r, on_time)
+    """Un passage à la fois par rappel : une occurrence qui arrive pendant
+    la précédente (un tour long) est notée en échec, sans appel."""
+    key = (r["owner"], r["id"])
+    if key in _running:
+        await asyncio.to_thread(reminders.done, r["owner"], r,
+                                "passage précédent encore en cours", now(), False)
+        return
+    _running.add(key)
+    try:
+        async with _slots:
+            await fire(r, on_time)
+    finally:
+        _running.discard(key)
 
 
 async def tick() -> list[asyncio.Task]:

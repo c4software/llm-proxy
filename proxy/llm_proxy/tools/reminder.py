@@ -43,20 +43,25 @@ UI_CHAT = config.flag("ui.chat", False)
 NAME = ToolName.REMINDER
 COMMANDS = ("create", "list", "delete")
 # Vrai pendant un tour mené par le proxy sans navigateur (webhook_turn.complete :
-# un webhook entrant, un rappel) : l'outil y refuse de programmer.
+# un webhook entrant, un rappel) : l'outil y refuse toute commande.
 HEADLESS: contextvars.ContextVar[bool] = contextvars.ContextVar("headless_turn", default=False)
 
 
-def _when(ts: float | None, tz: str) -> str:
+def local_time(ts: float | None, tz: str) -> str:
+    """« 2026-12-05 09:00 Europe/Paris » (l'heure UTC si le fuseau a disparu)."""
     if not ts:
         return "never"
-    return dt.datetime.fromtimestamp(ts, cron.zone(tz)).strftime("%Y-%m-%d %H:%M")
+    try:
+        zone = cron.zone(tz)
+    except cron.CronError:            # un fuseau disparu du système : l'heure UTC
+        zone, tz = dt.UTC, "UTC"
+    return dt.datetime.fromtimestamp(ts, zone).strftime("%Y-%m-%d %H:%M") + f" {tz}"
 
 
 def describe(r: dict) -> str:
     """Une ligne pour le modèle."""
     rule = f"cron {r['cron']!r}" if r["cron"] else "once"
-    state = f"next {_when(r['next'], r['tz'])} ({r['tz']})" if r["next"] else "paused"
+    state = f"next {local_time(r['next'], r['tz'])}" if r["next"] else "paused"
     if not r["next"] and not r["cron"]:
         state = "done"
     out = f"{json.dumps(r['name'], ensure_ascii=False)}: {rule}, {state}"
@@ -66,10 +71,20 @@ def describe(r: dict) -> str:
 
 
 def _types() -> set[str]:
-    """Les types d'outils hébergés qu'un rappel peut recevoir : ceux du chat
-    de la page permis à la clé de la requête (GRANTED), sauf lui-même."""
-    from . import Hosted, Offer
-    return {k for t in Hosted(offer=Offer.WEB).tools for k in t.kinds} - {NAME}
+    """Les types d'outils qu'un passage pourra déclarer : ceux que
+    déclarerait le chat de la page (les groupes actifs, permis à la clé de
+    la requête, webhook_turn.declarable), sauf lui-même."""
+    # ui importe tools : ici, à l'appel.
+    from ..ui.dashboard import chat_tool_groups
+    from ..ui.webhook_turn import declarable
+    return set(declarable([g["type"] for g in chat_tool_groups()])) - {NAME}
+
+
+def replies(rights: frozenset | None) -> bool:
+    """Un rappel peut-il envoyer sa réponse à un sortant ? L'outil `webhook`
+    actif et permis par ces droits — à la création comme à chaque passage."""
+    from . import granted             # le paquet importe ce module
+    return webhook.TOOL.enabled and granted(webhook.TOOL, rights)
 
 
 def _create(owner: str, args: dict, call: Call) -> str:
@@ -89,6 +104,8 @@ def _create(owner: str, args: dict, call: Call) -> str:
             f"available: {', '.join(sorted(allowed)) or 'none'}."))
     fields["tools"] = tools
     wanted = str(args.get("webhook") or "").strip()
+    if wanted and not replies(rights):
+        raise ToolError("invalid_input", "`webhook`: the webhook tool is not available here.")
     fields["reply"] = webhook.exposed(owner, wanted)["id"] if wanted else ""
     # Toutes les échéances données : reminders.schedule en refuse plus d'une.
     fields["cron"] = args.get("cron")
@@ -108,9 +125,9 @@ def _create(owner: str, args: dict, call: Call) -> str:
         r = reminders.create(owner, fields)
     except reminders.ReminderError as exc:
         raise ToolError("invalid_input", f"{exc}.")
-    then = f" then {r['cron']!r} until {_when(r['expires'], r['tz'])}" if r["cron"] else ""
+    then = f" then {r['cron']!r} until {local_time(r['expires'], r['tz'])}" if r["cron"] else ""
     return (f"Reminder {json.dumps(r['name'], ensure_ascii=False)} scheduled: first run "
-            f"{_when(r['next'], r['tz'])} ({r['tz']}){then}. It runs without this "
+            f"{local_time(r['next'], r['tz'])}{then}. It runs without this "
             "conversation: its answer goes to its own conversation in the user's chat history"
             + (f" and to the webhook {args['webhook']!r}" if fields["reply"] else "") + ".")
 
@@ -140,17 +157,18 @@ def execute(owner: str, args: dict, call: Call) -> str:
     if command is None:
         raise ToolError("invalid_input", (
             f"unknown command {args.get('command')!r}; one of {', '.join(COMMANDS)}."))
-    if command is _create:
-        if not auth_required():
-            raise ToolError("unavailable", "reminders need accounts or API keys on this proxy.")
-        if INCOGNITO.get():
-            raise ToolError("unavailable", "no reminder in an incognito conversation.")
-        if HEADLESS.get():
-            raise ToolError("unavailable", (
-                "reminders can only be scheduled from the user's own conversation, "
-                "not from a webhook or a reminder run."))
-        if not call.model:
-            raise ToolError("unavailable", "no model to run the reminder with.")
+    # Toutes les commandes : lister ou supprimer les rappels du compte n'est
+    # pas plus permis qu'en créer à un tiers qui écrit à un webhook entrant.
+    if not auth_required():
+        raise ToolError("unavailable", "reminders need accounts or API keys on this proxy.")
+    if INCOGNITO.get():
+        raise ToolError("unavailable", "no reminder in an incognito conversation.")
+    if HEADLESS.get():
+        raise ToolError("unavailable", (
+            "reminders can only be used from the user's own conversation, "
+            "not from a webhook or a reminder run."))
+    if command is _create and not call.model:
+        raise ToolError("unavailable", "no model to run the reminder with.")
     return command(owner, args, call)
 
 
