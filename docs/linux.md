@@ -21,13 +21,13 @@ est plus lente qu'un conteneur.
 
 | | |
 |---|---|
-| Noyau | [unkernel](https://github.com/pithings/unkernel) 0.2.0 : Linux 7.3 compilé en WebAssembly ; les programmes de l'invité (aarch64) sont émulés, avec un JIT (noyau GPL-2.0, SDK MIT) |
+| Noyau | [unkernel](https://github.com/pithings/unkernel) 0.3.0 : Linux 7.3 compilé en WebAssembly ; les programmes de l'invité (aarch64) sont émulés, avec un JIT (noyau GPL-2.0, SDK MIT) |
 | Système | Alpine Linux 3.24 aarch64, en lecture seule, sous la racine overlay d'unkernel |
 | Paquets | bash, python3, les outils GNU (coreutils, findutils, grep, sed, diffutils, patch), git, jq, sqlite, make, bc, curl, htop, less, tree, procps, xz, et busybox ; pas d'éditeur (le `vi` de busybox) |
 | Persistance | une machine par navigateur : ses écritures vont au disque de données d'unkernel, dans IndexedDB (4 Go au plus) |
 | Réseau | coupé ; l'utilisateur peut l'ouvrir pour une conversation, si son compte a le relais du proxy |
-| Téléchargé | le noyau (12 Mo) et le SDK (1,3 Mo) au premier usage, puis revalidés par le navigateur (`304`) ; l'image (≈ 25 Mo) est lue à la demande, par plages |
-| Démarrage | ≈ 0,3 s à froid (mesuré sous Node, au build) |
+| Téléchargé | le noyau (13 Mo) et le SDK (2 Mo) au premier usage, puis revalidés par le navigateur (`304`) ; l'image (≈ 25 Mo) est lue à la demande, par plages |
+| Démarrage | ≈ 0,4 s à froid (mesuré sous Node, au build) |
 | Navigateurs | Chrome et Edge 137+, Firefox 153+, Safari 27+ : ceux qui ont JSPI (WebAssembly) |
 
 Les programmes sont émulés, le noyau non : appels système, `fork` et accès
@@ -295,7 +295,7 @@ Hors Docker, la page sert la VM lorsque `vendor/linux/` existe. Sinon,
 | Fichier | Rôle | Taille |
 |---|---|---|
 | `linux.erofs` | le système, en lecture seule | ≈ 25 Mo |
-| `unkernel-<version>/` | le SDK pour le navigateur tel que publié (`web.mjs`, `_chunks/`) et le noyau (`unkernel.wasm`, avec son initramfs et le modèle du disque de données) ; la version dans le nom, car ses modules s'importent entre eux sans empreinte | 13 Mo |
+| `unkernel-<version>/` | le SDK pour le navigateur tel que publié (`web.mjs`, `_chunks/`) et le noyau (`unkernel.wasm`, avec son initramfs et le modèle du disque de données) ; la version dans le nom, car ses modules s'importent entre eux sans empreinte | 15 Mo |
 | `vm.js`, `worker.js` | le pilote (`proxy/linux/vm.mjs`) et le Worker de la page (`proxy/linux/worker.mjs`) | 20 Ko |
 | `manifest.json` | version d'unkernel, chemin du SDK, temps de démarrage, tailles, paquets | — |
 | `packages.txt`, `LICENSE-*`, `THIRD-PARTY.md` | les paquets de l'invité, les licences | — |

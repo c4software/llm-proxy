@@ -50,6 +50,19 @@ function fail(message) {
   process.exit(1);
 }
 
+// Les modules du SDK pour le navigateur : web.mjs et ce qu'il importe, de
+// proche en proche (chemins relatifs à dist/).
+async function webModules(dist) {
+  const seen = new Set(["web.mjs"]);
+  for (const f of seen) {
+    const code = await readFile(join(dist, f), "utf8");
+    for (const [, spec] of code.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.\.?\/[^"']+)["']/g)) {
+      seen.add(join(dirname(f), spec));
+    }
+  }
+  return [...seen];
+}
+
 async function tree(outArg) {
   if (!PACKAGES.length) fail("LINUX_PACKAGES est vide");
   const out = resolve(outArg);
@@ -86,8 +99,10 @@ async function vendor(guestArg, outArg) {
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   const sdk = `unkernel-${ukVersion}`;
-  await mkdir(join(out, sdk, "_chunks"), { recursive: true });
-  for (const f of ["web.mjs", "_chunks/core.mjs", "_chunks/vk-host.mjs", "_chunks/vk-shader.mjs", "unkernel.wasm"]) await copyFile(join(ukDir, "dist", f), join(out, sdk, f));
+  for (const f of [...await webModules(join(ukDir, "dist")), "unkernel.wasm"]) {
+    await mkdir(dirname(join(out, sdk, f)), { recursive: true });
+    await copyFile(join(ukDir, "dist", f), join(out, sdk, f));
+  }
   for (const [from, to] of [["LICENSE", "LICENSE-unkernel"], ["LICENSE-MIT", "LICENSE-unkernel-sdk"], ["THIRD-PARTY.md", "THIRD-PARTY.md"]]) {
     await copyFile(join(ukDir, from), join(out, to));
   }
