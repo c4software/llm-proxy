@@ -63,6 +63,7 @@ jobs:
           build-args: |
             VERSION=${{ steps.tags.outputs.version }}
             SOURCE=${{ github.server_url }}/${{ github.repository }}
+            APT_REFRESH=${{ github.run_id }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           labels: |

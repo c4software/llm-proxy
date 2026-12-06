@@ -77,7 +77,11 @@ WORKDIR /app
 # de sécurité Debian (zlib1g deb13u1 en novembre 2026) ; on les prend au build,
 # comme l'exécuteur. git : l'outil repository, pour une source « git »
 # (les forges passent par leur API d'archives).
-RUN apt-get update \
+# APT_REFRESH (la CI passe l'id du run) : cette couche n'est jamais reprise
+# du cache gha, sinon un tag pourrait garder l'upgrade d'un build précédent.
+ARG APT_REFRESH=0
+RUN echo "apt $APT_REFRESH" \
+ && apt-get update \
  && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends ffmpeg git \
  && rm -rf /var/lib/apt/lists/*
