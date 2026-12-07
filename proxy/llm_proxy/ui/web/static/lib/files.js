@@ -1,6 +1,7 @@
 // @ts-check
 /*
-  Copier et télécharger un texte produit par la page.
+  Copier et télécharger un texte produit par la page ; des octets en data
+  URL (dataUrl).
 */
 import * as Vue from "vue";
 const { ref } = Vue;
@@ -28,4 +29,13 @@ export function download(file, type = "text/plain;charset=utf-8") {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/** Des octets (ou un Blob) en data URL `data:<type>;base64,…`.
+ * @param {Uint8Array | Blob} data @param {string} type @returns {Promise<string>} */
+export async function dataUrl(data, type) {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(await data.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:${type};base64,${btoa(binary)}`;
 }

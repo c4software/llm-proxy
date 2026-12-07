@@ -521,6 +521,10 @@ chat_model = ""
 # l'utilisateur au plus) : au-delà, la page s'arrête. 1 au moins ;
 # rechargeable à chaud (la page la reçoit avec sa session suivante).
 chat_max_rounds = 50
+# Une réponse du chat de la page dont la page ne lit plus le flux (réseau
+# coupé, onglet fermé) continue côté proxy, et la page s'y rebranche ;
+# sans lecteur pendant ce délai (s), elle est arrêtée. -1 = jamais.
+stream_detach_timeout = 600
 # Voix clonées gardées par compte (ou par clé), et taille max (octets) d'un
 # échantillon WAV de voix.
 voices_max = 100
@@ -551,7 +555,8 @@ linux_relay_blocked_ports = [25]
 linux_relay_max_bytes = 2000000000
 # Une connexion du relais sans trafic pendant ce délai (s) est fermée. 0 = jamais.
 linux_relay_idle_seconds = 900
-# Bornes (octets) : une conversation, une image, l'historique d'un compte.
+# Bornes (octets) : une conversation, une image (ou un audio, un fichier
+# produit par un bac de code), l'historique d'un compte.
 conversation_max_bytes = 20000000
 asset_max_bytes = 20000000
 history_max_bytes = 2000000000

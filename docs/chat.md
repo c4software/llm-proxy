@@ -22,7 +22,7 @@ réglages par défaut.
 - Le menu latéral permet de renommer, supprimer et **rechercher** des conversations. La recherche porte sur chaque mot, sans distinction de casse ni d'accents, dans le titre et les messages ; elle inclut les conversations que le menu n'a pas encore chargées.
 - **Chargement à la demande** : le menu charge uniquement des résumés (titre, date, nombre de messages), par lots de 40. Il charge le lot suivant à l'arrivée en bas de la liste. Une conversation complète est chargée à son ouverture. L'adresse indique la conversation affichée (`/ui#chat/<id>`) ; un rechargement la rouvre et charge en parallèle la première page du menu.
 - Dans le fil, il est possible de modifier une question (la génération reprend à partir de celle-ci), de régénérer la dernière réponse ou d'arrêter un flux. *Arrêter* interrompt également l'outil de la page en cours (un bac JavaScript, PHP ou SQL est supprimé immédiatement) ; les appels restants reçoivent un résultat d'erreur.
-- **Réponse coupée** : si la limite de tokens du modèle interrompt une réponse (`finish_reason: length`) ou si le flux se ferme sans `[DONE]`, un message l'indique sous la réponse et propose *Continuer* (un message demandant la suite). Si la page est rechargée pendant une réponse, celle-ci est marquée « interrompue » et ses outils en cours sont mis en erreur ; *Reprendre* relance le modèle sur le même message.
+- **Réponse coupée** : si la limite de tokens du modèle interrompt une réponse (`finish_reason: length`) ou si le flux se ferme sans `[DONE]`, un message l'indique sous la réponse et propose *Continuer* (un message demandant la suite). Une coupure du réseau ou un rechargement de la page ne coupe pas la réponse : voir [Réponse qui survit à une coupure](#réponse-qui-survit-à-une-coupure). Si la page est rechargée pendant qu'un outil de la page s'exécute, ou si le proxy ne garde plus la réponse, celle-ci est marquée « interrompue » et ses outils en cours sont mis en erreur ; *Reprendre* relance le modèle sur le même message.
 - **Enregistrement** : au plus une fois par seconde, puis toutes les 5 s
   pendant un flux, et immédiatement lorsque l'onglet est masqué (requête
   `keepalive`, qui se poursuit même après sa fermeture). Le proxy associe une
@@ -34,9 +34,13 @@ réglages par défaut.
 - **Export Markdown** (⤓ dans le menu ou *Réglages*) : titre, date,
   modèle, prompt système, messages, fichiers texte joints, sources et
   images en data URL. Le raisonnement n'est pas inclus.
-- **Images** (jointes, générées, retouchées) : stockées séparément dans
-  `/ui/assets/<id>` (PNG, JPEG, GIF, WebP, reconnus à leurs octets). Une
-  image qui n'est plus référencée est supprimée après dix minutes.
+- **Images** (jointes, générées, retouchées), audio et **fichiers binaires
+  produits** par un bac de code : stockés séparément dans `/ui/assets/<id>`.
+  Les images (PNG, JPEG, GIF, WebP) et l'audio, reconnus à leurs octets,
+  sont servis en ligne ; un fichier produit (archive, PDF…) l'est en
+  téléchargement, sans rien exécuter. Un fichier qui n'est plus référencé
+  est supprimé après dix minutes. En incognito, un fichier produit reste
+  dans l'onglet et disparaît à son rechargement.
 - **Bornes** (`[ui]`) : `conversation_max_bytes`, `asset_max_bytes`,
   `history_max_bytes`.
 - **File d'attente** : pendant une réponse, Entrée ajoute le message à
@@ -73,6 +77,37 @@ applique les règles suivantes :
 
 Les statistiques (sans contenu) et le bac d'exécution de code du tour
 restent disponibles ; ce dernier expire normalement.
+
+### Réponse qui survit à une coupure
+
+Chaque requête de la page au modèle est menée par le proxy indépendamment
+de la connexion qui l'a demandée. Chrome annule toutes ses requêtes en cours
+quand la configuration réseau du poste change (Wi-Fi, VPN, interfaces créées
+par Docker) ; la réponse continue alors côté proxy, sans perte ni double
+génération.
+
+- **Coupure du réseau** : la page se rebranche sur la réponse et reprend la
+  lecture après le dernier événement reçu. L'en-tête de la conversation
+  affiche « Connexion perdue : reprise de la réponse (essai n)… » ; les
+  essais s'espacent (1 s, 2 s, 4 s… jusqu'à 15 s).
+- **Page rechargée ou rouverte** pendant la requête : à l'ouverture de la
+  conversation, la page relit la réponse depuis le début de la requête et le
+  tour continue (outils de la page compris). Si un autre onglet suit déjà la
+  réponse, la page le laisse faire.
+- **Page fermée** : la réponse va à son terme. Si aucune page ne l'a lue
+  jusqu'au bout, le proxy la garde (sept jours, vingt réponses par compte au
+  plus) et la page l'intègre à la prochaine ouverture de la conversation. Un
+  appel d'outil de la page dans cette réponse s'exécute à ce moment-là.
+- **Arrêter** (bouton ou Échap) arrête la réponse côté proxy.
+- Une réponse que plus aucune page ne lit est arrêtée après
+  [`[ui].stream_detach_timeout`](configuration.md#ui) secondes (600 par
+  défaut ; `-1` : jamais). Sa consommation est comptée comme celle d'une
+  réponse interrompue ; le début reçu est gardé comme ci-dessus, et la page
+  le présente comme une réponse coupée.
+- Le proxy garde les réponses en cours en mémoire, et deux minutes après
+  leur fin : un redémarrage les perd, la réponse est alors marquée
+  « interrompue ». En incognito, une réponse finie sans page n'est pas
+  gardée.
 
 ## Modèles
 
@@ -589,7 +624,9 @@ le proxy ne sert pas.
 | Route | Rôle |
 |---|---|
 | `GET /ui/models` | modèles de conversation (ni image, ni voix, ni embeddings), `vision` si le catalogue le dit, `efforts` : ses niveaux de réflexion, déclarés ou annoncés par le catalogue du backend ([`model_efforts`](configuration.md#backendsnom) ; `null` : non dits) ; `?images=1` ajoute les modèles d'images (`image`) |
-| `POST /ui/chat/completions` | `/v1/chat/completions` |
+| `POST /ui/chat/completions` | `/v1/chat/completions` ; avec `X-Run` (16 à 64 caractères `[A-Za-z0-9_-]`, tiré par la page) et `X-Message`, la réponse est menée sans dépendre de la connexion et chaque événement porte `id: <n>` ; `409` si l'identifiant est déjà pris, `429` au-delà de 8 réponses en cours par compte (64 en tout) |
+| `GET /ui/chat/runs/{id}?after=<n>` | les événements de la réponse après le numéro `n` (`-1` : depuis le début), puis la suite ; `alone=1` : `409` si un autre onglet la suit ; `410` si ces événements ne sont plus gardés (32 Mo par réponse) ; `404` inconnue |
+| `POST /ui/chat/runs/{id}/stop` | arrête la réponse |
 | `POST /ui/images/generations` | `/v1/images/generations` |
 | `POST /ui/images/edits` | corps JSON (`model`, `prompt`, `image` en data URL, `size`) converti en formulaire pour `/v1/images/edits` |
 | `POST /ui/audio/speech`, `GET /ui/audio/voices` | `/v1/audio/*` (voir [Voix](voix.md)) |
@@ -597,5 +634,5 @@ le proxy ne sert pas.
 | `POST /ui/tools/{nom}` | `/v1/tools/{nom}`, pour un programme du [Code Mode](navigateur.md#code-mode--run_tools_program) : corps `{"arguments": {…}, "hosts": [sites connus]}`, réponse avec `hosts` (ces sites, et ceux que le résultat fait connaître) ; `404` sans `[ui].chat`, sans `[chat].hosted_tools`, ou si `run_tools_program` est dans `[ui].page_tools_disabled` ; `memory` refusé en incognito |
 | `GET /ui/conversations` | conversations ; `?summary=1&limit=&offset=` : leurs résumés par pages (`next` : la page suivante) ; `?q=` : les résumés de celles qui contiennent chaque mot |
 | `GET` / `PUT` / `DELETE /ui/conversations/{id}` | une conversation |
-| `POST /ui/assets`, `GET /ui/assets/{id}` | images des conversations |
+| `POST /ui/assets`, `GET /ui/assets/{id}` | images, audio et fichiers produits des conversations |
 | `GET /ui/voices`, `PUT` / `PATCH` / `DELETE /ui/voices/{id}`, `GET /ui/voices/{id}/audio` | voix clonées du compte (`PUT` : `{name, text, duration, source, data}`, le WAV en data URL) |

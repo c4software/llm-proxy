@@ -58,6 +58,7 @@ SAFE = (
     "mcp_server.allowed_origins",
     "ui.page_tools_disabled",
     "ui.chat_max_rounds",
+    "ui.stream_detach_timeout",
     "prompts",
     "ui.linux_relay_max_bytes",
     "ui.linux_relay_idle_seconds",

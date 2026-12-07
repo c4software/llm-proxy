@@ -160,19 +160,28 @@ class Stored:
     def headers(self) -> dict:
         """Les en-têtes de la réponse qui le sert (tête de module)."""
         left = max(int(self.expires - time.monotonic()), 0)
-        plain = self.name.encode("ascii", "replace").decode().replace("?", "_")
         return {
-            "Content-Type": self.media_type,
-            "Content-Disposition": (
-                f"{'inline' if self.inline else 'attachment'}; "
-                f"filename=\"{plain}\"; filename*=UTF-8''{quote(self.name)}"),
-            "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "sandbox; default-src 'none'",
-            "Referrer-Policy": "no-referrer",
+            **served_headers(self.name, self.media_type, self.inline),
             # Une interface de chat d'une autre origine affiche l'image.
             "Cross-Origin-Resource-Policy": "cross-origin",
             "Cache-Control": f"private, max-age={left}",
         }
+
+
+def served_headers(name: str, media_type: str, inline: bool) -> dict:
+    """Les en-têtes qui servent sans risque un fichier écrit par un modèle
+    (tête de module) : `inline` pour une image matricielle ou un audio
+    reconnus à leurs octets, téléchargé sinon. `name` : déjà safe_name."""
+    plain = name.encode("ascii", "replace").decode().replace("?", "_")
+    return {
+        "Content-Type": media_type,
+        "Content-Disposition": (
+            f"{'inline' if inline else 'attachment'}; "
+            f"filename=\"{plain}\"; filename*=UTF-8''{quote(name)}"),
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox; default-src 'none'",
+        "Referrer-Policy": "no-referrer",
+    }
 
 
 class Store:

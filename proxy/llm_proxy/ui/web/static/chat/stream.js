@@ -12,7 +12,11 @@
 
   readStream rend { done, finish } : `done`, le flux s'est clos par
   `[DONE]` (sinon il a été coupé en route) ; `finish`, le dernier
-  finish_reason (« length » : la limite de tokens atteinte).
+  finish_reason (« length » : la limite de tokens atteinte). Le numéro
+  d'un événement d'une course (`id: n`, ui/run_routes.py) va à
+  `hooks.onId(n)`, une fois l'événement lu. Une lecture que le réseau
+  interrompt lève une erreur marquée `network` (runs.js s'y rebranche) ;
+  une erreur de la page elle-même ne l'est pas.
 */
 import { hostedCut } from "./turn.js";
 
@@ -22,13 +26,26 @@ export async function readStream(stream, live, hooks = {}) {
   let buf = "";
   const end = { done: false, finish: "" };
   for (;;) {
-    const { done, value } = await reader.read();
+    let got;
+    try {
+      got = await reader.read();
+    } catch (e) {
+      if (e && e.name !== "AbortError") e.network = true;
+      throw e;
+    }
+    const { done, value } = got;
     if (done) break;
     buf += decoder.decode(value, { stream: true });
     let nl;
     while ((nl = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, nl).replace(/\r$/, "");
       buf = buf.slice(nl + 1);
+      if (line.startsWith("id:")) {             // après les données de l'événement
+        const raw = line.slice(3).trim();
+        const n = Number(raw);
+        if (hooks.onId && raw && Number.isInteger(n) && n >= 0) hooks.onId(n);
+        continue;
+      }
       if (!line.startsWith("data:")) continue;   // «: ping» et le reste
       const data = line.slice(5).trim();
       if (data === "[DONE]") { end.done = true; continue; }

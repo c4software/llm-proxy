@@ -430,11 +430,13 @@ export function forget(convId) {
   for (const t of KNOWN.values()) Promise.resolve(t.forget(convId)).catch(() => {});
 }
 
-/** Le contenu d'un fichier produit sous la réponse : son texte, ou ce
- * que l'outil qui l'a produit en relit (SourcedFile). L'ancienne forme
- * `{base}` est celle de run_sql.
+/** Le contenu d'un fichier produit sous la réponse : son texte, les
+ * octets d'un fichier binaire (save.fileBytes), ou ce que l'outil qui l'a
+ * produit en relit (SourcedFile). L'ancienne forme `{base}` est celle de
+ * run_sql.
  * @param {any} f @returns {Promise<string | Uint8Array | null>} */
 export async function fileContent(f) {
+  if (f.url || f.held) return save.fileBytes(f);
   const source = f.source || (f.base ? { tool: TOOL.RUN_SQL, ref: f.base } : null);
   if (!source) return f.content;
   const t = KNOWN.get(source.tool);

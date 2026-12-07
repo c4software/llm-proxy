@@ -99,7 +99,7 @@ Seuls ces réglages s'appliquent à chaud ; ils sont lus à chaque usage :
 | `[quotas]` | `max_queue_seconds` |
 | `[mcp_server]` | `allowed_origins` |
 | `[prompts]` | toute la table ([Prompts](prompts.md)) |
-| `[ui]` | `page_tools_disabled`, `chat_max_rounds` (la page la reçoit avec sa session suivante), `linux_relay_max_bytes`, `linux_relay_idle_seconds` |
+| `[ui]` | `page_tools_disabled`, `chat_max_rounds` et `stream_detach_timeout` (la page les reçoit avec sa session suivante), `linux_relay_max_bytes`, `linux_relay_idle_seconds` |
 | `[omarchy]` | `context` |
 
 Tout autre changement (backends, outils activés, chemins, OIDC…) n'est
@@ -514,10 +514,11 @@ aussi).
 |---|---|---|
 | `chat` | `false` | Ouvre l'onglet *Chat* du tableau de bord (`POST /ui/chat/completions`). Le cookie de `/ui` y dépense des tokens, comptés pour la clé connectée. Voir [Le chat](chat.md) |
 | `chat_model` | `""` | Modèle présélectionné (`<backend>/<modèle>`) pour chaque nouvelle conversation, s'il est au catalogue. Vide : le dernier choisi dans le navigateur, sinon le premier du catalogue |
+| `stream_detach_timeout` | `600` | Une réponse du chat de la page continue sans la page (réseau coupé, onglet fermé) ; sans lecteur pendant ce délai (s), le proxy l'arrête. `-1` : jamais. Voir [Réponse qui survit à une coupure](chat.md#réponse-qui-survit-à-une-coupure) |
 | `chat_max_rounds` | `50` | Tours d'outils au plus par réponse du chat de la page, et questions à l'utilisateur au plus ; au-delà, la page arrête la réponse. 1 au moins. Modifiable dans *Configuration → Proxy*, section *Avancé* |
 | `conversations_database` | `"conversations.db"` | Base SQLite de l'historique du chat (conversations et images, par compte). Relatif = à côté de `config.toml` |
 | `conversation_max_bytes` | `20000000` | Taille maximale d'une conversation (texte, artifacts, fichiers produits) |
-| `asset_max_bytes` | `20000000` | Taille maximale d'une image gardée |
+| `asset_max_bytes` | `20000000` | Taille maximale d'une image, d'un audio ou d'un fichier produit gardé |
 | `history_max_bytes` | `2000000000` | Taille maximale de tout l'historique d'un compte |
 
 ## `[webhooks]`

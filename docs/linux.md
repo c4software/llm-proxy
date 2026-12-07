@@ -216,7 +216,8 @@ la fin, où les erreurs sont souvent indiquées.
 
 Les fichiers créés ou modifiés sous **`/out`** pendant l'appel sont joints
 sous la réponse, comme avec `run_php`. Un fichier texte s'ouvre en aperçu ;
-une image s'affiche et est transmise au modèle s'il lit les images. Les
+une image s'affiche et est transmise au modèle s'il lit les images ; tout
+autre fichier (une archive, un PDF…) se télécharge. Les
 fichiers **restent dans la VM** : `/out` est un lien vers `/work/out`, qui
 est conservé avec `/work`. Le terminal affiche donc les mêmes fichiers que
 la réponse.

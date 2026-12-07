@@ -149,3 +149,55 @@ withWakeup("wakeup : supprimer la conversation annule son réveil", async () => 
   vi.advanceTimersByTime(60_000);
   assert.deepEqual(woken, []);
 });
+
+// ── les fichiers produits par un bac (sandbox/files.js) ─────────────────
+
+test("deliver : un fichier binaire part au proxy et se télécharge ; en incognito il reste dans l'onglet", async () => {
+  const { deliver } = await import("../../llm_proxy/ui/web/static/chat/tools/sandbox/files.js");
+  const zip = new Uint8Array([0x50, 0x4b, 3, 4, 0, 0, 7]);
+  const posted = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (init && init.method === "POST") {
+      const body = JSON.parse(init.body);
+      posted.push(body);
+      if (body.name === "trop.zip") {
+        return { ok: false, status: 413, json: async () => ({ error: { message: "fichier trop grand" } }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ url: "/ui/assets/a1" }) };
+    }
+    assert.equal(url, "/ui/assets/a1");
+    return { ok: true, arrayBuffer: async () => zip.buffer };
+  };
+  try {
+    const live = {};
+    const conv = { id: "c1" };
+    const { lines } = await deliver({ live, conv }, [
+      { name: "out/projet.zip", bytes: zip },
+      { name: "main.dart", bytes: new TextEncoder().encode("void main() {}") },
+      { name: "trop.zip", bytes: zip },
+      { name: "simple.pdf", bytes: new TextEncoder().encode("%PDF-1.4\n1 0 obj\n") },
+    ]);
+    assert.match(lines[0], /^Fichier « projet\.zip » \(7 o\) proposé au téléchargement/);
+    assert.match(lines[2], /^Error: « trop\.zip » non gardé : fichier trop grand/);
+    assert.deepEqual(posted.map((b) => b.name), ["projet.zip", "trop.zip", "simple.pdf"],
+                     "un texte lisible ne part pas au proxy ; un PDF lisible, si");
+    assert.equal(posted[0].produced, true);
+    assert.equal(posted[0].conversation, "c1");
+    const sent = Uint8Array.from(atob(posted[0].data.split(",")[1]), (ch) => ch.charCodeAt(0));
+    assert.deepEqual([...sent], [...zip]);
+    assert.deepEqual(live.files.map((f) => [f.name, f.url || null, f.content || null]),
+                     [["projet.zip", "/ui/assets/a1", null], ["main.dart", null, "void main() {}"],
+                      ["simple.pdf", "/ui/assets/a1", null]]);
+    assert.deepEqual([...await tools.fileContent(live.files[0])], [...zip]);
+
+    const hidden = {};
+    posted.length = 0;
+    await deliver({ live: hidden, conv: { id: "c2", incognito: true } }, [{ name: "a.zip", bytes: zip }]);
+    assert.equal(posted.length, 0, "incognito : rien ne part au proxy");
+    assert.equal(hidden.files[0].url, undefined);
+    assert.deepEqual([...await tools.fileContent(hidden.files[0])], [...zip]);
+  } finally {
+    globalThis.fetch = real;
+  }
+});

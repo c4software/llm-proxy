@@ -13,10 +13,14 @@ ne peut pas les déclencher.
   PUT    /ui/conversations/{id}     crée ou remplace (le document entier) →
                                     {id, saved, rev} ; If-Match: <rev> : 409
                                     si elle a changé depuis (autre onglet)
-  DELETE /ui/conversations/{id}     supprime, images comprises
+  DELETE /ui/conversations/{id}     supprime, images et courses rangées
+                                    comprises
   POST   /ui/assets                 garde une image ou un audio : {conversation, name,
-                                    data (data URL)} → {id, url}
-  GET    /ui/assets/{id}            la rend
+                                    data (data URL)} → {id, url, type, size} ;
+                                    `produced: true` : un fichier produit par
+                                    un outil de la page, de tout type
+  GET    /ui/assets/{id}            le rend : en ligne une image ou un audio,
+                                    en téléchargement le reste
 """
 
 import asyncio
@@ -25,7 +29,7 @@ from fastapi import APIRouter, Request, Response
 
 from ..access.auth import ui_client
 from ..core.httputil import error_response, json_only, parse_json
-from ..storage import conversations
+from ..storage import conversations, files, runs
 from . import dashboard, dataurl
 
 router = APIRouter()
@@ -119,6 +123,8 @@ async def ui_conversation_delete(request: Request, cid: str):
     n, bad = await run(conversations.delete, ui_client(request), cid)
     if bad is not None:
         return bad
+    if n:
+        await asyncio.to_thread(runs.forget, ui_client(request), cid)
     return {"id": cid, "deleted": bool(n)}
 
 
@@ -135,7 +141,8 @@ async def ui_asset_add(request: Request):
                               "corps JSON attendu : {conversation, name, data (data URL "
                               "en base64)}")
     got, bad = await run(conversations.add_asset, ui_client(request),
-                         body.get("conversation"), str(body.get("name") or ""), data)
+                         body.get("conversation"), str(body.get("name") or ""), data,
+                         body.get("produced") is True)
     return bad if bad is not None else got
 
 
@@ -145,11 +152,10 @@ async def ui_asset(request: Request, aid: str):
         return off
     row = await asyncio.to_thread(conversations.asset, ui_client(request), aid)
     if row is None:
-        return error_response("openai", 404, "not_found", "image inconnue")
+        return error_response("openai", 404, "not_found", "fichier inconnu")
     kind, name, data = row
-    # Une image ne change jamais sous son identifiant ; privée : liée à la
+    # Un fichier ne change jamais sous son identifiant ; privé : lié à la
     # session.
-    return Response(data, media_type=kind, headers={
-        "cache-control": "private, max-age=31536000, immutable",
-        "x-content-type-options": "nosniff",
-        "content-disposition": f'inline; filename="{name}"'})
+    headers = files.served_headers(name, kind, kind != conversations.DOWNLOAD)
+    headers["cache-control"] = "private, max-age=31536000, immutable"
+    return Response(data, headers=headers)

@@ -8,6 +8,8 @@
 
   En sortie : ce que le code a produit, rendu sous la réponse.
     texte (csv, json, svg, md…)   un fichier à télécharger (save_file)
+    autre (zip, pdf, docx…)       un fichier binaire à télécharger, gardé
+                                  par le proxy (saveBytes)
     image (png, jpeg, webp, gif)  montrée sous la réponse, et jointe au
                                   résultat pour le modèle s'il lit les
                                   images (la première seulement)
@@ -15,7 +17,8 @@
                                   réponse (Chart.js, ChartCard.vue), son
                                   PNG joint au résultat comme une image
 */
-import { saveFile } from "../page/save.js";
+import { saveFile, saveBytes } from "../page/save.js";
+import { dataUrl } from "../../../lib/files.js";
 
 const MAX_FILE = 100e6;              // octets d'un fichier lu
 const MAX_FILES = 20;
@@ -24,6 +27,17 @@ const MAX_OUTPUTS = 10;
 
 const IMAGE = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
 const TEXT = /^(txt|csv|tsv|json|jsonl|ndjson|md|markdown|html?|xml|svg|ya?ml|toml|ini|log|sql|js|mjs|css|php|py|sh|ics|tex)$/;
+// Des formats binaires même quand leurs octets se lisent en texte (un PDF
+// non compressé) : toujours en téléchargement.
+const BINARY = /^(pdf|zip|gz|tgz|tar|bz2|xz|7z|rar|docx?|xlsx?|pptx?|od[tsp]|epub|bin|exe|wasm|sqlite|db)$/;
+
+// Le texte des octets d'un fichier : son extension le dit texte, ou ce sont
+// des octets UTF-8 valides sans octet nul (hors format binaire) ; null sinon.
+function asText(bytes, e) {
+  if (TEXT.test(e)) return new TextDecoder().decode(bytes);
+  if (BINARY.test(e) || bytes.includes(0)) return null;
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return null; }
+}
 
 const clean = (p) => String(p || "").trim().replace(/^\.?\/+/, "").replace(/\/+$/, "");
 const ext = (name) => ((String(name).match(/\.([^./]+)$/) || [])[1] || "").toLowerCase();
@@ -68,13 +82,6 @@ export async function inputs(ctx, list) {
   return out;
 }
 
-const dataUrl = (bytes, type) => new Promise((resolve, reject) => {
-  const r = new FileReader();
-  r.onload = () => resolve(r.result);
-  r.onerror = () => reject(r.error);
-  r.readAsDataURL(new Blob([bytes], { type }));
-});
-
 // Les fichiers produits ({name, bytes | text, chart?}) → dans la réponse.
 // Rend {lines, image, keep} : ce que le résultat en dit, l'image pour le
 // modèle, et les cartes durables (les graphiques interactifs).
@@ -110,12 +117,10 @@ export async function deliver(ctx, produced) {
       lines.push(line);
       continue;
     }
-    if (typeof f.text === "string" || (f.bytes && TEXT.test(e))) {
-      const content = typeof f.text === "string" ? f.text : new TextDecoder().decode(f.bytes);
-      lines.push(saveFile(live, { name, content }));
-      continue;
-    }
-    lines.push(`Error: « ${name} » : seuls le texte et les images png, jpeg, webp, gif sont rendus.`);
+    const text = typeof f.text === "string" ? f.text : f.bytes ? asText(f.bytes, e) : null;
+    if (text !== null) { lines.push(saveFile(live, { name, content: text })); continue; }
+    if (f.bytes) { lines.push(await saveBytes(live, ctx.conv, { name, bytes: f.bytes })); continue; }
+    lines.push(`Error: « ${name} » : un fichier sans contenu.`);
   }
   return { lines, image, keep };
 }

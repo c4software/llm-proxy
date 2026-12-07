@@ -63,7 +63,7 @@ import { ChatStore } from "./store.js";
 import { inline, dataUrl, ownImage } from "./history.js";
 import { readAttachment } from "./attachments.js";
 import { imagePrompt, oneImage } from "./images.js";
-import { readStream } from "./stream.js";
+import * as runs from "./runs.js";
 import { partialString } from "../lib/partialjson.js";
 import { modelCaps } from "./browser.js";
 import * as workspace from "./workspace.js";
@@ -277,6 +277,14 @@ const ChatPanel = {
     const composer = ref(null);
     const input = computed(() => composer.value && composer.value.textarea);
     let controller = null;
+    let currentRun = null;            // la course que la page lit, s'il y en a une
+    // Le temps (ms) pendant lequel le proxy garde une course sans lecteur.
+    const detachWindow = () => {
+      const s = chat.value.stream_detach_timeout ?? 600;
+      return s < 0 ? Infinity : s * 1000;
+    };
+    // Une requête finie (ou qui n'a pas eu de course) : plus rien à relire.
+    function forgetRun(m) { delete m.run; delete m.runFrom; }
     // Une réponse (ou un résumé, une image, une voix…) commence : le chat
     // passe en cours, et `stop()` l'arrête par ce contrôleur.
     function startRun(text = "") {
@@ -566,8 +574,11 @@ const ChatPanel = {
     // résultats. Un outil qui attend l'utilisateur (une carte) MET EN PAUSE : la boucle s'arrête, l'état reste dans le message
     // (`step` : le tour en cours, `waiting` : la carte), et la réponse de
     // l'utilisateur la relance (respond(conv, message)) — même après un
-    // rechargement.
-    async function respond(conv, resumeMsg = null) {
+    // rechargement. Chaque requête est une COURSE (runs.js) : le proxy la
+    // mène sans dépendre de la connexion, la page s'y rebranche après une
+    // coupure du réseau ; `rejoin` ({run, response}) : la première requête
+    // est la course déjà en cours de ce message, relue depuis son début.
+    async function respond(conv, resumeMsg = null, rejoin = null) {
       if (!resumeMsg && isImage(conv.model)) return generate(conv);
       if (!resumeMsg && voiceOf(conv.model)) return speakReply(conv);
       if (!resumeMsg && isAsr(conv.model)) return transcribeReply(conv);
@@ -628,35 +639,74 @@ const ChatPanel = {
             }
             const start = live.content.length;
             live.hidden = 0;      // chaque requête redit le sien (x_hidden)
-            body.messages = await inline([...apiMessages(conv, upto, guidance), ...tools.stepMessages(live.steps)]);
             const calls = [];
-            const r = await fetch(API, {
-              method: "POST", signal: controller.signal,
-              // Sa conversation : là où un rappel programmé pendant ce tour
-              // répondra (l'outil reminder) ; jamais en incognito.
-              headers: { "content-type": "application/json", accept: "text/event-stream",
-                         ...(conv.incognito ? { "x-incognito": "1" } : { "x-conversation": conv.id }) },
-              body: JSON.stringify(body),
-            });
-            if (r.status === 401) { live.error = "Session expirée : reconnectez-vous."; emit("unauthorized"); return; }
-            if (!r.ok) {
-              let j = null;
-              try { j = await r.json(); } catch { /* corps illisible */ }
-              live.error = (j && j.error && (j.error.message || j.error)) || `HTTP ${r.status}`;
-              return;
+            let run, r = null, got;
+            const rejoined = !!rejoin;
+            // De l'envoi à la fin de la lecture, l'arrêt vise cette course
+            // (currentRun) ; après, le message n'a plus de course à relire.
+            try {
+              if (rejoin) {
+                ({ run, response: r } = rejoin);
+                rejoin = null;
+                currentRun = run;
+              } else {
+                body.messages = await inline([...apiMessages(conv, upto, guidance), ...tools.stepMessages(live.steps)]);
+                run = runs.newRun();
+                currentRun = run;
+                // Noté avec le message : une page rechargée s'y rebranche
+                // (rejoinRun), après avoir rendu le message à cet état.
+                live.run = run;
+                live.runFrom = { content: start, reasoning: (live.reasoning || "").length,
+                                 tools: live.tools.length, sources: (live.sources || []).length };
+                try {
+                  r = await runs.send(API, {
+                    method: "POST", signal: controller.signal,
+                    // Sa conversation : là où un rappel programmé pendant ce tour
+                    // répondra (l'outil reminder) ; jamais en incognito.
+                    headers: { "content-type": "application/json", accept: "text/event-stream",
+                               "x-run": run, "x-message": live.id,
+                               ...(conv.incognito ? { "x-incognito": "1" } : { "x-conversation": conv.id }) },
+                    body: JSON.stringify(body),
+                  });
+                } catch (e) {
+                  // Le réseau : la course a peut-être commencé, read s'y rebranche.
+                  if (!runs.network(e)) throw e;
+                }
+                if (r && !(r.ok && (r.headers.get("content-type") || "").includes("event-stream"))) {
+                  if (r.status === 401) { live.error = "Session expirée : reconnectez-vous."; emit("unauthorized"); return; }
+                  if (!r.ok) {
+                    let j = null;
+                    try { j = await r.json(); } catch { /* corps illisible */ }
+                    live.error = (j && j.error && (j.error.message || j.error)) || `HTTP ${r.status}`;
+                    return;
+                  }
+                  const j = await r.json();
+                  const choice = (j.choices || [])[0] || {};
+                  live.content = (choice.message || {}).content || "";
+                  live.usage = j.usage || null;
+                  return;
+                }
+              }
+              got = await runs.read(run, r, live, {
+                calls, onCall: (slot) => writing(live, slot), onMemory: () => { memoryStamp.value++; },
+              }, {
+                signal: controller.signal, window: detachWindow(),
+                onRetry: (n) => { status.value = n ? `Connexion perdue : reprise de la réponse (essai ${n})…` : ""; },
+              });
+            } finally {
+              currentRun = null;
+              forgetRun(live);
+              if (status.value.startsWith("Connexion perdue")) status.value = "";
             }
-            if (!(r.headers.get("content-type") || "").includes("event-stream")) {
-              const j = await r.json();
-              const choice = (j.choices || [])[0] || {};
-              live.content = (choice.message || {}).content || "";
-              live.usage = j.usage || null;
-              return;
+            // Une requête partie pendant une coupure et que le proxy n'a
+            // jamais reçue : rien à continuer.
+            if (got.lost && !r && !got.seen && !rejoined) {
+              live.error = "Connexion interrompue : la requête n'a pas atteint le proxy.";
             }
-            const got = await readStream(r.body, live, { calls, onCall: (slot) => writing(live, slot),
-                                                         onMemory: () => { memoryStamp.value++; } });
-            // Un flux fini sans [DONE] : coupé en route (proxy, réseau) —
-            // ses appels peuvent être incomplets, rien n'est exécuté. Une
-            // réponse arrêtée par sa limite de tokens : à continuer.
+            // Un flux fini sans [DONE] (ou une course que le proxy ne garde
+            // plus) : coupé en route — ses appels peuvent être incomplets,
+            // rien n'est exécuté. Une réponse arrêtée par sa limite de
+            // tokens : à continuer.
             live.cut = live.error ? "" : !got.done ? "stream" : got.finish === "length" ? "length" : "";
             const asked = calls.filter((c) => c && tools.isTool(c.name))
               .map((c) => ({ id: c.id || "call_" + uid(), name: c.name, arguments: c.arguments }));
@@ -932,7 +982,12 @@ const ChatPanel = {
     const inputVisible = VueUse.useElementVisibility(input);
     watch(inputVisible, (v) => { if (v) nextTick(refocus); });
 
-    function stop() { if (controller) controller.abort(); }
+    // L'arrêt : la requête de la page, et la course que le proxy mène sans
+    // elle (runs.js).
+    function stop() {
+      if (controller) controller.abort();
+      if (currentRun) runs.stop(currentRun);
+    }
 
     // Une réponse coupée (limite de tokens, flux interrompu) : le modèle
     // est prié de reprendre où il s'est arrêté, par un message à la suite.
@@ -1212,7 +1267,7 @@ const ChatPanel = {
     onUnmounted(() => clearInterval(pace));
     // Le panneau quitté (déconnexion) : la réponse en cours s'arrête, sans
     // laisser S.state.streaming levé.
-    onUnmounted(() => { if (controller) controller.abort(); S.state.streaming = false; });
+    onUnmounted(() => { stop(); S.state.streaming = false; });
 
     // Ce que l'appel d'outil cherchait, en une ligne.
     function argSummary(t) {
@@ -1267,22 +1322,62 @@ const ChatPanel = {
       // d'outils ouvert est clos, et elle se signale avec « Reprendre ».
       // Pas pendant un flux de CET onglet (l'enregistrement d'un autre),
       // ni pour une réponse que le proxy écrit (serverTurn).
+      // Une réponse en pleine requête (`run`) : la course est relue
+      // (rejoinRun) ; perdue, elle est marquée ainsi.
       const last = (c.messages || [])[c.messages.length - 1];
-      if (last && last.role === "assistant" && !last.waiting && !last.serverTurn
+      if (last && last.role === "assistant" && !last.waiting && !last.serverTurn && !last.run
           && !(streaming.value && current.value === c)) {
         const midway = (last.step && !last.waiting)
           || (last.tools || []).some((t) => t.status === "running" || t.status === "writing")
           || (last.started && !last.duration && !last.error && !last.image && !last.voice && !last.asr);
-        if (midway) {
-          for (const t of last.tools || []) {
-            if (t.status === "running" || t.status === "writing") t.status = "error";
-          }
-          closeStep(last, "Non exécuté : la page a été rechargée pendant la réponse.");
-          last.interrupted = true;
-        }
+        if (midway) interrupt(last);
       }
     }
     S.setPrepare(prepareConv);
+
+    function interrupt(m) {
+      for (const t of m.tools || []) {
+        if (t.status === "running" || t.status === "writing") t.status = "error";
+      }
+      closeStep(m, "Non exécuté : la page a été rechargée pendant la réponse.");
+      m.interrupted = true;
+    }
+
+    // Une réponse quittée en pleine requête (page rechargée, fermée, ou
+    // ouverte dans un autre onglet) : sa course est relue depuis le début
+    // de cette requête — le message y est d'abord ramené —, et le tour
+    // continue ici. Pas si un autre onglet la suit (409) ; perdue (404,
+    // 410 : proxy redémarré, garde passée), la réponse est interrompue ;
+    // un autre échec (réseau, 5xx) : au prochain passage.
+    const rejoining = new Set();
+    async function rejoinRun(conv, m) {
+      const run = m.run;
+      if (rejoining.has(run)) return;
+      rejoining.add(run);
+      let r;
+      try { r = await runs.join(run); } catch { return; } finally { rejoining.delete(run); }
+      const still = !streaming.value && current.value === conv
+        && conv.messages[conv.messages.length - 1] === m && m.run === run;
+      if (!still || typeof r === "number") {
+        if (typeof r !== "number" && r.body) r.body.cancel().catch(() => {});
+        if (still && (r === 404 || r === 410)) {
+          forgetRun(m);
+          interrupt(m);
+        }
+        return;
+      }
+      const from = m.runFrom || { content: 0, reasoning: 0, tools: 0, sources: 0 };
+      m.content = m.content.slice(0, from.content);
+      m.reasoning = (m.reasoning || "").slice(0, from.reasoning);
+      (m.tools || []).splice(from.tools);
+      (m.sources || []).splice(from.sources || 0);
+      respond(conv, m, { run, response: r });
+    }
+    watch(() => {
+      const c = current.value;
+      const last = c && c.messages[c.messages.length - 1];
+      return last && last.run && !streaming.value ? last : null;
+    }, (m) => { if (m) rejoinRun(current.value, m); }, { immediate: true });
 
     // Les webhooks et les rappels du compte écrivent dans l'historique sans
     // cette page (un message reçu, un passage, sa réponse) : la liste et la

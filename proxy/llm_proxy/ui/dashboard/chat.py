@@ -24,7 +24,7 @@ from ...upstream.relaying import Call, forward, gate
 from ..usage_api import usage_page
 
 from .accounts import ui_login_mode
-from .. import dataurl, linux_relay, page_tools
+from .. import dataurl, linux_relay, page_tools, run_routes
 from .page import UI_CHAT, UI_CHAT_MODEL, router
 
 # Tours d'outils de la page au plus, par réponse du chat (et questions à
@@ -91,6 +91,9 @@ async def ui_session(request: Request):
             "enabled": UI_CHAT,
             "model": UI_CHAT_MODEL or None,
             "max_rounds": MAX_ROUNDS,
+            # Une réponse sans lecteur est arrêtée après ce délai (s) ;
+            # -1 : jamais (run_routes). La page s'y rebranche jusque-là.
+            "stream_detach_timeout": run_routes.DETACH,
             "hosted_tools": chat_tools,
             "tools": chat_tool_groups() if chat_tools else [],
             "always": chat_api.always_shown() if chat_tools else [],
@@ -183,13 +186,18 @@ async def ui_chat(request: Request):
     """/v1/chat/completions sous /ui pour le cookie, compté à la personne
     connectée. Les outils hébergés y sont ceux que la page DÉCLARE
     ([chat].always ne s'y ajoute pas), leur exécution annoncée dans le flux
-    (chat_api.Context.progress)."""
+    (chat_api.Context.progress). Avec `X-Run`, une course (run_routes) :
+    la réponse va au bout sans dépendre de cette connexion."""
     if not UI_CHAT:
         return error_response("openai", 404, "unknown_route",
                               "chat de la page désactivé ([ui].chat)")
     if (bad := json_only(request)) is not None:
         return bad
     incognito(request)
+    rid = request.headers.get(run_routes.HEADER)
+    if rid is not None:
+        return await run_routes.start(request, rid, request.headers.get("x-message") or "",
+                                      lambda: chat(request, page=True))
     return await chat(request, page=True)
 
 

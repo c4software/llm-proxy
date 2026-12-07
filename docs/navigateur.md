@@ -312,10 +312,13 @@ Les fichiers produits par le code sont joints sous la réponse :
   sont affichés tels quels et peuvent être copiés ou téléchargés ;
 - une **image** (png, jpeg, webp, gif) s'affiche. Si le modèle de la
   conversation lit les images, la première lui est jointe pour qu'il puisse
-  vérifier le graphique.
+  vérifier le graphique ;
+- tout autre fichier (archive `.zip`, PDF, document Office…) se
+  **télécharge** au clic. Il est gardé avec la conversation
+  ([conversations](chat.md#conversations)), dans la borne
+  `[ui].asset_max_bytes` (20 Mo par défaut).
 
-Limites : dix fichiers par appel et 5 Mo par image. Les autres fichiers
-binaires sont refusés.
+Limites : dix fichiers par appel et 5 Mo par image.
 
 ### SQL — `run_sql`
 
@@ -441,8 +444,8 @@ web.
 
 - Les fichiers désignés par `files` sont copiés sous `/data`, le répertoire
   courant, en conservant leurs chemins ; `require "lib/tva.php"` fonctionne.
-- Le contenu écrit sous `/out` est joint sous la réponse. GD est disponible
-  pour produire des images.
+- Le contenu écrit sous `/out` est joint sous la réponse, quel que soit son
+  type. GD est disponible pour produire des images.
 - Le résultat contient la sortie (`echo`, `print_r`, `var_dump`), les
   erreurs et le code de sortie.
 

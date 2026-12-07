@@ -9,11 +9,14 @@ appareil à l'autre. Une conversation incognito n'est jamais envoyée.
                  page le tient (messages, réglages, artifacts, fichiers
                  produits — tout ce qui est du texte), son titre et ses
                  dates pour la liste
-  assets         les IMAGES (jointes, générées, retouchées), à part : le
-                 document n'en garde que l'adresse, /ui/assets/<id>. Seules
-                 les images matricielles (PNG, JPEG, GIF, WebP, reconnues à
-                 leurs octets) sont acceptées : servies sous l'origine de
-                 la page, rien qui s'y exécute (ni SVG, ni HTML).
+  assets         les IMAGES (jointes, générées, retouchées), l'audio et les
+                 FICHIERS produits par un outil de la page (une archive, un
+                 PDF…), à part : le document n'en garde que l'adresse,
+                 /ui/assets/<id>. Seules les images matricielles (PNG, JPEG,
+                 GIF, WebP) et l'audio, reconnus à leurs octets, sont servis
+                 en ligne ; un fichier produit l'est en téléchargement, sous
+                 l'origine de la page sans que rien n'y s'exécute
+                 (files.served_headers).
 
 Une image que plus aucun message de sa conversation ne cite (réponse
 régénérée, message modifié) est effacée au prochain enregistrement de la
@@ -54,6 +57,8 @@ MAX_DOC_BYTES = config.integer("ui.conversation_max_bytes", 20_000_000)
 MAX_ASSET_BYTES = config.integer("ui.asset_max_bytes", 20_000_000)
 MAX_TOTAL_BYTES = config.integer("ui.history_max_bytes", 2_000_000_000)
 ASSET_PATH = "/ui/assets/"
+# Le type gardé d'un fichier produit qui n'est ni image ni audio.
+DOWNLOAD = "application/octet-stream"
 # Une image envoyée et pas encore citée n'est pas effacée avant ce délai.
 ORPHAN_GRACE = 600.0
 MAX_ID = 64
@@ -311,17 +316,22 @@ def delete(owner: str, cid: str) -> int:
     return _run(q)
 
 
-def add_asset(owner: str, cid: str, name: str, data: bytes) -> dict:
+def add_asset(owner: str, cid: str, name: str, data: bytes,
+              produced: bool = False) -> dict:
     """Garde une image (ou l'audio d'une réponse lue à voix haute) de la
     conversation `cid` (qui peut ne pas encore exister : le document suit)
-    → {id, url, type, size}."""
+    → {id, url, type, size}. `produced` : un fichier produit par un outil,
+    de tout type ; ni image ni audio, il est gardé en
+    application/octet-stream."""
     _check_id(cid)
     kind = files.sniff(data) or files.sniff_audio(data)
+    if kind is None and produced:
+        kind = DOWNLOAD
     if kind is None:
         raise HistoryError("seules les images PNG, JPEG, GIF et WebP, et l'audio WAV, "
                            "MP3, Ogg et FLAC sont gardés")
     if len(data) > MAX_ASSET_BYTES:
-        raise HistoryError(f"image trop grande ({len(data)} octets, "
+        raise HistoryError(f"fichier trop grand ({len(data)} octets, "
                            f"{MAX_ASSET_BYTES} au plus)", 413)
     aid = secrets.token_urlsafe(18)
 
@@ -337,7 +347,9 @@ def add_asset(owner: str, cid: str, name: str, data: bytes) -> dict:
 
 
 def asset(owner: str, aid: str) -> tuple[str, str, bytes] | None:
-    """(type, nom, octets) d'une image du compte ; None sinon."""
+    """(type, nom, octets) d'une image, d'un audio ou d'un fichier du
+    compte ; None sinon. Le type est celui reconnu à l'envoi : DOWNLOAD
+    pour un fichier à télécharger."""
     if not isinstance(aid, str) or not _ID.match(aid):
         return None
     return _run(lambda c: c.execute(

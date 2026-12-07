@@ -127,6 +127,37 @@ def test_routes_du_compte_connecte(proxy, monkeypatch):
     assert proxy.get("/ui/conversations").status_code == 404
 
 
+def test_un_fichier_produit_est_garde_et_servi_en_telechargement(proxy):
+    """Un fichier produit par un outil de la page (une archive, du HTML
+    écrit par le modèle) est gardé quel que soit son type, et servi en
+    téléchargement sans rien exécuter ; sans `produced`, refusé comme
+    avant. Un autre compte ne le lit pas."""
+    proxy.post("/ui/login", json={"key": "sk-a"})
+    zipped = b"PK\x03\x04" + b"\0" * 40
+    for name, data in (("projet.zip", zipped), ("page.html", b"<script>alert(1)</script>")):
+        url = "data:application/octet-stream;base64," + base64.b64encode(data).decode()
+        body = {"conversation": "c1", "name": name, "data": url}
+        assert proxy.post("/ui/assets", json=body).status_code == 400, name
+        r = proxy.post("/ui/assets", json={**body, "produced": True})
+        assert r.status_code == 200, (name, r.text)
+        assert r.json()["type"] == "application/octet-stream" and r.json()["size"] == len(data), name
+        got = proxy.get(r.json()["url"])
+        assert got.content == data, name
+        assert got.headers["content-type"] == "application/octet-stream", name
+        assert got.headers["content-disposition"].startswith("attachment;"), name
+        assert name in got.headers["content-disposition"], name
+        assert got.headers["x-content-type-options"] == "nosniff", name
+        assert "sandbox" in got.headers["content-security-policy"], name
+    # Une image produite reste une image, montrée en ligne.
+    png = proxy.post("/ui/assets", json={"conversation": "c1", "name": "g.png",
+                                         "data": PNG_URL, "produced": True}).json()
+    assert png["type"] == "image/png"
+    assert proxy.get(png["url"]).headers["content-disposition"].startswith("inline;")
+    proxy.cookies.clear()
+    proxy.post("/ui/login", json={"key": "sk-b"})
+    assert proxy.get(r.json()["url"]).status_code == 404
+
+
 def test_revision_refuse_un_ecrit_perime(proxy):
     """Deux onglets sur la même conversation : celui qui écrit sur une
     révision dépassée reçoit 409 (et la révision courante) au lieu

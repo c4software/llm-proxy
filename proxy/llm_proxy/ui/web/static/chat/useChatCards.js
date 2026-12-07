@@ -98,7 +98,7 @@ export function useChatCards({
   async function openOut(f) {
     const content = await contentOut(f);
     if (content === null || content === undefined) return;
-    const binary = typeof content !== "string" && content.subarray(0, 8192).includes(0);
+    const binary = !!(f.url || f.held) || (typeof content !== "string" && content.subarray(0, 8192).includes(0));
     if (binary) { download({ name: f.name, content }, f.type); return; }
     const text = typeof content === "string" ? content : new TextDecoder().decode(content);
     const shown = text.length > PREVIEW_MAX ? text.slice(0, PREVIEW_MAX) : text;
