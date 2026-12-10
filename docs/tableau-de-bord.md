@@ -376,6 +376,13 @@ OIDC](#comptes-oidc).
 ses sources (forge, adresse, jeton, projets autorisés) pour l'outil
 `repository`. Voir [Dépôts](depots.md).
 
+**MCP** : lorsqu'un serveur MCP à [jeton par
+compte](outils.md#jeton-par-compte) est déclaré, chaque utilisateur y
+branche son jeton (*Connecter*). Le proxy joint aussitôt le serveur et
+affiche les outils qu'il donne à ce jeton, ou l'erreur. L'utilisateur peut
+couper un outil, remplacer ou retirer son jeton ; le jeton n'est jamais
+réaffiché.
+
 **Backends** : sauf `[user_backends].enabled = false`, chaque compte
 déclare ses propres backends, pour lui seul ou pour tous. Voir [Backends
 des comptes](backends.md).
@@ -436,8 +443,8 @@ pour tout le proxy ; *Rétablir* rend le texte par défaut. Voir
 [Prompts](prompts.md).
 
 **Proxy** : sections de configuration Accès, Backends, Surfaces, Outils,
-Partage équitable, Comptes, Divers, Avancé, Fichier complet, `.env` et
-Override Docker. Cette vue est réservée aux admins lorsque les comptes
+Serveurs MCP, Partage équitable, Comptes, Divers, Avancé, Fichier complet,
+`.env` et Override Docker. Cette vue est réservée aux admins lorsque les comptes
 OIDC sont activés.
 
 - **Backends** : *Ajouter un fournisseur connu* préremplit le nom, l'URL
@@ -450,6 +457,9 @@ OIDC sont activés.
   ([`headers`](configuration.md#backendsnom)) se donnent par leurs noms :
   chaque valeur devient une variable `${VAR}` du `.env`, comme une clé,
   et n'est jamais affichée.
+- **Serveurs MCP** : *Ajouter un serveur*, *Tester* avant d'enregistrer,
+  outils à cocher, état de chaque serveur en vigueur. Voir [Déclarer un
+  serveur depuis la page](outils.md#serveurs-mcp).
 - **Override Docker** : le fichier `docker-compose.override.yml` du
   service `albert-proxy` contient l'[image publiée](deploiement.md#limage-publiée)
   et les variables `${VAR}` du fichier complet que `docker-compose.yml`

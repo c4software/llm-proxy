@@ -65,6 +65,12 @@ def _expand(value):
     return value
 
 
+def expand(value):
+    """Les «${VAR}» d'une valeur (un texte, une table) remplacés par
+    l'environnement, comme au chargement du fichier."""
+    return _expand(value)
+
+
 # Premier démarrage : pas de fichier de configuration (voir plus haut).
 SETUP = False
 

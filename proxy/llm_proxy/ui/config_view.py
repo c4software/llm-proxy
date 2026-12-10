@@ -194,6 +194,12 @@ FORM_DROPS = ("oidc", "oidc.redirect_uri", "anthropic.model_map.default",
 # tokenize_path…) restent. Un backend absent du formulaire est retiré.
 BACKEND_FORM_KEYS = ("url", "api_key", "api", "quotas", "images", "force_tool_choice",
                      "max_tokens", "fair_share", "chat_template")
+# Les clés d'un serveur MCP ([tools.mcp.<nom>]) que le formulaire règle ;
+# les autres (refresh, max_tools) restent, comme les réglages communs de
+# [tools.mcp]. Un serveur absent du formulaire est retiré — dès que le
+# formulaire porte la table [tools.mcp], même vide (le dernier retiré).
+MCP_FORM_KEYS = ("url", "enabled", "prefix", "tools", "exclude", "verify_ssl", "timeout",
+                 "per_account", "account_header", "account_help")
 
 
 def _pop(tree: dict, path: str) -> None:
@@ -256,6 +262,18 @@ def merged(partial: dict, overrides: list | None = None) -> tuple[dict, set[str]
                 # Ses en-têtes : la table du formulaire remplace l'ancienne
                 # (un en-tête retiré du champ disparaît).
                 current[name].pop("headers", None)
+    form_mcp = (partial.get("tools") or {}).get("mcp") \
+        if isinstance(partial.get("tools"), dict) else None
+    if isinstance(form_mcp, dict):
+        current = (tree.get("tools") or {}).get("mcp") or {}
+        for name in [n for n, t in current.items() if isinstance(t, dict)]:
+            if not isinstance(form_mcp.get(name), dict):
+                del current[name]
+                continue
+            for key in MCP_FORM_KEYS:
+                if key not in form_mcp[name]:
+                    current[name].pop(key, None)
+            current[name].pop("headers", None)
     touched: set[str] = set()
     _overlay(tree, partial, (), touched)
     for item in overrides or ():
@@ -408,7 +426,7 @@ async def ui_config_save(request: Request):
     except WRITE_ERRORS as exc:
         return write_error(exc)
     try:
-        result = reload.reload()
+        result = await reload.areload()
     except reload.ReloadError as exc:
         try:
             await asyncio.to_thread(config_file.restore, before, new_base)
@@ -430,7 +448,7 @@ async def ui_config_reload(request: Request):
     if (bad := json_only(request)) is not None:
         return bad
     try:
-        result = reload.reload()
+        result = await reload.areload()
     except reload.ReloadError as exc:
         return error_response("openai", 400, "invalid_config", str(exc))
     return {**result, "reloadable": list(reload.SAFE)}

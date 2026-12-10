@@ -13,12 +13,17 @@ import json
 
 import httpx2
 import pytest
+from fastapi.testclient import TestClient
 
-from fakes import go, everywhere
-from llm_proxy import tools
+from fakes import admin_and_user, bearer, go, everywhere
+from llm_proxy import app, tools
+from llm_proxy.access import auth, fairshare
+from llm_proxy.core import config, identity, reload
+from llm_proxy.surfaces import anthropic_api, chat_api, responses_api
 from llm_proxy.tools import mcp
 
 URL = "http://mcp.test/mcp"
+HOSTED = tools.Hosted           # le vrai : la fixture `proxy` le remplace
 SEARCH = {"name": "search", "description": "Search the docs.",
           "inputSchema": {"type": "object", "properties": {
               "q": {"type": "string"}}, "required": ["q"]}}
@@ -34,7 +39,10 @@ class FakeMcp:
     """Un serveur MCP. `era` : «modern» (refuse `initialize`, exige les
     en-têtes et `_meta` de chaque requête) ou «legacy» (exige la session
     ouverte par `initialize`, ne connaît pas `server/discover`). `seen` :
-    (méthode, en-têtes, corps) de chaque requête reçue."""
+    (méthode, en-têtes, corps) de chaque requête reçue. `tokens` : à la
+    place de `defs`, la liste de chaque `Authorization` reçu (un serveur
+    à jeton par compte) ; un autre jeton reçoit 401, et une session ne
+    vaut que pour le jeton qui l'a ouverte."""
 
     def __init__(self, era="modern", sse=False, defs=(SEARCH,), page=0,
                  version="2025-06-18"):
@@ -47,6 +55,8 @@ class FakeMcp:
         self.status = 0             # ce statut, sans corps, à toute requête
         self.delay = 0.0
         self.offers = None          # versions d'un refus -32022
+        self.tokens = None          # Authorization → sa liste d'outils
+        self.owners = {}            # session → l'Authorization qui l'a ouverte
         self.seen = []
 
     def methods(self):
@@ -88,6 +98,9 @@ class FakeMcp:
             await asyncio.sleep(self.delay)
         if self.status:
             return httpx2.Response(self.status)
+        who = request.headers.get("authorization")
+        if self.tokens is not None and who not in self.tokens:
+            return httpx2.Response(401)
         if self.era == "modern":
             meta = params.get("_meta") or {}
             version = meta.get("io.modelcontextprotocol/protocolVersion")
@@ -107,6 +120,7 @@ class FakeMcp:
         elif method == "initialize":
             self.opened += 1
             session = f"session-{self.opened}"
+            self.owners[session] = who
             if not self.amnesia:
                 self.sessions.add(session)
             return self.reply(body, {"result": {
@@ -115,15 +129,17 @@ class FakeMcp:
                 headers={"Mcp-Session-Id": session})
         elif "mcp-session-id" not in request.headers:
             return self.error(body, -32000, "Bad Request: no session", 400)
-        elif request.headers["mcp-session-id"] not in self.sessions:
+        elif request.headers["mcp-session-id"] not in self.sessions \
+                or self.owners.get(request.headers["mcp-session-id"]) != who:
             return httpx2.Response(404)
         elif method == "notifications/initialized":
             return httpx2.Response(202)
         if method == "tools/list":
+            defs = self.defs if self.tokens is None else self.tokens[who]
             start = int(params.get("cursor") or 0)
-            end = start + self.page if self.page else len(self.defs)
-            result = {"tools": self.defs[start:end], "ttlMs": 60_000}
-            if end < len(self.defs):
+            end = start + self.page if self.page else len(defs)
+            result = {"tools": defs[start:end], "ttlMs": 60_000}
+            if end < len(defs):
                 result["nextCursor"] = str(end)
             return self.reply(body, {"result": result})
         if method == "tools/call":
@@ -687,6 +703,13 @@ def test_configuration():
         "en-tête réservé": {"x": {"url": URL, "headers": {
             "Mcp-Session-Id": "1"}}},
         "préfixe": {"x": {"url": URL, "prefix": "a b"}},
+        "en-tête mal formé": {"x": {"url": URL, "headers": {"a b": "1"}}},
+        "user-agent": {"x": {"url": URL, "headers": {"User-Agent": "moi"}}},
+        "jeton du compte dans headers": {"x": {"url": URL, "per_account": True,
+                                               "headers": {"authorization": "x"}}},
+        "en-tête du jeton réservé": {"x": {"url": URL, "per_account": True,
+                                           "account_header": "Host"}},
+        "en-tête du jeton vide": {"x": {"url": URL, "account_header": ""}},
         "délai": {"x": {"url": URL, "timeout": "long"}},
     }
     for label, table in invalid.items():
@@ -702,7 +725,6 @@ def test_declaration_connue_des_qu_un_serveur_est_configure(monkeypatch):
     configuration liste un serveur — avant toute découverte : le client
     reçoit alors le refus du proxy, qui dit pourquoi, et non celui d'un
     backend. Sans serveur configuré, ces types ne sont pas ceux du proxy."""
-    from llm_proxy.surfaces import anthropic_api, chat_api, responses_api
     assert mcp.kinds() == frozenset() and "mcp" not in tools.kinds()
     fake = FakeMcp()
     server = serveur(fake)
@@ -782,3 +804,330 @@ def test_delai_propre_et_echec_de_l_outil_par_l_executeur(monkeypatch):
     assert (result.error, result.text) == (
         "failed", "Error: quota exceeded upstream")
     assert [line[3] for line in lines] == ["error"]
+
+
+# ── rechargement à chaud ────────────────────────────────────────────────
+
+def test_rechargement_ajoute_modifie_retire_un_serveur(monkeypatch):
+    """[tools.mcp] relu à chaud (SIGHUP, ou l'enregistrement de la page) :
+    un serveur ajouté sert aussitôt ; modifié, il garde ses outils (même
+    nom, même place) et sert depuis sa nouvelle adresse, l'appel en cours
+    finissant sur l'ancienne ; un réglage commun le refait ; retiré, ses
+    outils ne sont plus ni servis ni déclarables ; remis, ils reviennent ;
+    un autre `prefix` les renomme ; une table invalide ne change rien."""
+    first, second = FakeMcp(era="legacy"), FakeMcp()   # legacy : la fermeture se voit (DELETE)
+    hold = {}           # un appel retenu chez `first` : entré, puis relâché
+
+    async def route(request):
+        if request.url.host != "mcp.test":
+            return await second(request)
+        if hold and b'"tools/call"' in request.content:
+            hold["in"].set()
+            await hold["gate"].wait()
+        return await first(request)
+    everywhere(monkeypatch, mcp, "TRANSPORT", httpx2.MockTransport(route))
+    path = config.CONFIG_PATH
+    base = open(path, encoding="utf-8").read()
+
+    def write(extra=""):
+        open(path, "w", encoding="utf-8").write(base + extra)
+
+    async def relu(extra=""):
+        write(extra)
+        return await reload.areload(path)
+
+    def noms():
+        return [t.name for t in tools.enabled()]
+
+    async def scenario():
+        steps = []
+        result = await relu(f'\n[tools.mcp.docs]\nurl = "{URL}"\n')
+        await jusqua(lambda: noms() == ["docs_search"])
+        steps.append(("tools.mcp" in result["applied"], "mcp:docs" in tools.kinds()))
+        tool = tools.REGISTRY[0]
+
+        hold.update({"in": asyncio.Event(), "gate": asyncio.Event()})
+        pending = asyncio.create_task(appel("docs_search", {"q": "lent"}))
+        await hold["in"].wait()
+        await relu('\n[tools.mcp.docs]\nurl = "http://autre.test/mcp"\n')
+        hold["gate"].set()
+        steps.append((await pending).error)
+        hold.clear()
+        await jusqua(lambda: noms() == ["docs_search"])
+        steps.append((await appel("docs_search", {"q": "x"})).error)
+        steps.append(tools.REGISTRY == [tool])
+
+        await relu('\n[tools.mcp]\ntimeout = 9\n[tools.mcp.docs]\n'
+                   'url = "http://autre.test/mcp"\n')
+        await jusqua(lambda: noms() == ["docs_search"])
+        steps.append(tool.timeout)
+
+        with pytest.raises(reload.ReloadError):
+            await relu('\n[tools.mcp.docs]\nurl = "stdio://x"\n')
+        steps.append(noms())
+
+        await relu()
+        steps.append((noms(), "docs_search" in tools.kinds(), "mcp:docs" in tools.kinds()))
+
+        await relu(f'\n[tools.mcp.docs]\nurl = "{URL}"\n')
+        await jusqua(lambda: noms() == ["docs_search"])
+        steps.append(tools.REGISTRY == [tool])
+
+        await relu(f'\n[tools.mcp.docs]\nurl = "{URL}"\nprefix = "kb"\n')
+        await jusqua(lambda: noms() == ["kb_search"])
+        steps.append((await appel("kb_search", {"q": "x"})).error)
+        await mcp.stop()
+        return steps
+
+    try:
+        steps = go(scenario())
+    finally:
+        write()
+        reload.reload(path)
+    assert steps == [(True, True), None, None, True, 9 + mcp.GRACE, ["docs_search"],
+                     ([], False, False), True, None]
+    assert second.methods().count("tools/call") == 1
+    assert first.methods().count("tools/call") == 2      # le lent, puis kb_search
+    order = [m for m, _, _ in first.seen if m in ("DELETE", "tools/call")]
+    assert order[:2] == ["tools/call", "DELETE"], order   # fermé APRÈS l'appel lent
+
+
+# ── l'admin essaie un serveur avant de l'enregistrer ────────────────────
+
+def test_essayer_un_serveur_sans_rien_enregistrer(idp, monkeypatch):
+    """Configuration → Proxy, « Tester » : la liste des outils que le
+    serveur donne avec ces réglages (un secret déjà écrit revient masqué
+    et part avec sa valeur), ou l'erreur ; rien n'est écrit ni publié. Un
+    admin seulement."""
+    fake = FakeMcp(defs=(SEARCH, READ))
+    everywhere(monkeypatch, mcp, "TRANSPORT", httpx2.MockTransport(fake))
+    alice, bob, _ = admin_and_user(idp)
+    path = config.CONFIG_PATH
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(f'\n[tools.mcp.docs]\nurl = "{URL}"\n'
+                 f'headers = {{ Authorization = "Bearer s3cret" }}\n')
+    before = open(path, encoding="utf-8").read()
+    shown = alice.get("/ui/config").json()["toml"]
+    mask = next(line.split(" = ", 1)[1].strip('"') for line in shown.splitlines()
+                if line.startswith("Authorization"))
+
+    def essai(client, server, **more):
+        return client.post("/ui/mcp/test", json={"name": "docs", "server": server, **more})
+
+    r = essai(alice, {"url": URL, "exclude": ["page.read"], "headers": {"Authorization": mask}})
+    assert r.status_code == 200, r.text
+    assert r.json() | {"tools": None} == {"ok": True, "era": "modern", "protocol": mcp.MODERN,
+                                          "error": "", "tools": None}
+    assert [(t["name"], t["kept"]) for t in r.json()["tools"]] \
+        == [("search", True), ("page.read", False)]
+    assert fake.seen[-1][1]["authorization"] == "Bearer s3cret"
+
+    fake.tokens = {"Bearer tok-a": [SEARCH]}
+    sans = essai(alice, {"url": URL, "per_account": True}).json()
+    avec = essai(alice, {"url": URL, "per_account": True}, token="tok-a").json()
+    assert (sans["ok"], avec["ok"], [t["name"] for t in avec["tools"]]) \
+        == (False, True, ["search"])
+    assert "refused the token" in essai(alice, {"url": URL, "per_account": True},
+                                        token="autre").json()["error"]
+    fake.down = True
+    assert "unreachable" in essai(alice, {"url": URL}).json()["error"]
+    for label, server in {"sans url": {}, "url": {"url": "stdio://x"},
+                          "en-tête": {"url": URL, "headers": {"Host": "x"}},
+                          "masque inconnu": {"url": URL, "headers": {
+                              "X": "••• masqué 0123456789 •••"}}}.items():
+        assert essai(alice, server).status_code == 400, label
+    assert essai(bob, {"url": URL}).status_code == 403
+    assert open(path, encoding="utf-8").read() == before
+    assert tools.REGISTRY == [] and not mcp.find("docs")
+
+
+# ── jeton par compte ────────────────────────────────────────────────────
+# Un serveur `per_account` : chaque compte (ici, une clé du TOML et sa page)
+# branche son jeton par Configuration → MCP, et ne voit que ce que le
+# serveur liste pour ce jeton.
+
+PRIVATE = dict(SEARCH, description="Search the private wiki of A.")
+
+
+@pytest.fixture
+def comptes(proxy, monkeypatch):
+    """Trois comptes (sk-a, sk-b, sk-c), chacun sa page ; un serveur à
+    jeton par compte qui donne à `tok-a` search (décrit pour A) et
+    page.read, à `tok-b` search seul, et refuse tout autre jeton."""
+    monkeypatch.setattr(tools, "Hosted", HOSTED)
+    monkeypatch.setattr(auth, "PROXY_API_KEYS", ["sk-a", "sk-b", "sk-c"])
+    fake = FakeMcp()
+    fake.tokens = {"Bearer tok-a": [PRIVATE, READ], "Bearer tok-b": [SEARCH]}
+    server = serveur(fake, per_account=True, account_help="Jeton : Profil → Jetons.")
+    everywhere(monkeypatch, mcp, "SERVERS", [server])
+    server.open()
+    proxy.fake, proxy.server, proxy.pages = fake, server, {}
+    for key in ("sk-a", "sk-b", "sk-c"):
+        page = TestClient(app.app)
+        assert page.post("/ui/login", json={"key": key}).status_code == 200
+        proxy.pages[key[-1]] = page
+    return proxy
+
+
+def outils(proxy, key) -> dict:
+    """/v1/tools pour cette clé : nom → description."""
+    r = proxy.client.get("/v1/tools", headers=bearer(key))
+    return {t["name"]: t["description"] for t in r.json()["data"]}
+
+
+def lance(proxy, key, name, args=None):
+    return proxy.client.post(f"/v1/tools/{name}", json=args or {}, headers=bearer(key))
+
+
+def test_chaque_compte_ses_outils_sa_description_et_son_jeton(comptes):
+    """A et B branchent leur jeton : chacun voit la liste que le serveur
+    lui donne (description comprise) et appelle avec SON jeton ; un outil
+    que seul A voit n'existe pas pour B — même refus qu'un nom inconnu, et
+    absent de ce que B peut déclarer ; C, sans jeton, ne voit rien."""
+    pages, fake = comptes.pages, comptes.fake
+    r = pages["a"].put("/ui/mcp/docs", json={"token": "tok-a"})
+    assert r.status_code == 200, r.text
+    assert [t["name"] for t in r.json()["server"]["tools"]] == ["search", "page.read"]
+    # « Bearer » collé par l'utilisateur : retiré, le proxy le pose.
+    r = pages["b"].put("/ui/mcp/docs", json={"token": "Bearer tok-b"})
+    assert [t["name"] for t in r.json()["server"]["tools"]] == ["search"]
+
+    assert outils(comptes, "sk-a") == {
+        "docs_search": PRIVATE["description"], "docs_page_read": "Read a page"}
+    assert outils(comptes, "sk-b") == {"docs_search": SEARCH["description"]}
+    assert outils(comptes, "sk-c") == {}
+
+    for key, token in (("sk-a", "Bearer tok-a"), ("sk-b", "Bearer tok-b")):
+        r = lance(comptes, key, "docs_search", {"q": "x"})
+        assert r.json()["is_error"] is False, (key, r.text)
+        assert fake.seen[-1][1]["authorization"] == token, key
+
+    hidden, unknown = (lance(comptes, "sk-b", n) for n in ("docs_page_read", "docs_absent"))
+    assert hidden.status_code == unknown.status_code == 404
+    assert hidden.json()["error"]["message"].replace("docs_page_read", "X") \
+        == unknown.json()["error"]["message"].replace("docs_absent", "X")
+    assert lance(comptes, "sk-c", "docs_search").status_code == 404
+    for key, visible in (("sk-a", True), ("sk-b", False), ("sk-c", False)):
+        fairshare.CLIENT.set(identity.owner(key))
+        assert ("docs_page_read" in tools.kinds()) is visible, key
+        assert {"mcp", "mcp:docs"} <= tools.kinds(), key
+    # Déclarer le serveur sans y avoir de jeton : le refus dit où le poser.
+    fairshare.CLIENT.set(identity.owner("sk-c"))
+    with pytest.raises(chat_api.Refused) as exc:
+        chat_api.prepare({"model": "essai/qwen", "tools": [{"type": "mcp:docs"}],
+                          "messages": [{"role": "user", "content": "x"}]},
+                         tools.Hosted(), tools.kinds())
+    assert "Configuration → MCP" in str(exc.value)
+    fairshare.CLIENT.set(None)
+    assert pages["a"].get("/ui/session").json()["mcp_accounts"] is True
+
+
+def test_un_compte_ne_touche_pas_au_jeton_d_un_autre(comptes, caplog):
+    """B ne voit pas le jeton de A, ne le coupe pas, ne le retire pas ; le
+    jeton ne sort par aucune réponse ni par le journal."""
+    pages = comptes.pages
+    pages["a"].put("/ui/mcp/docs", json={"token": "tok-a"})
+    seen_by_b = pages["b"].get("/ui/mcp").json()["servers"]
+    assert seen_by_b == [{
+        "name": "docs", "configured": True, "connected": False,
+        "help": "Jeton : Profil → Jetons.", "header": "Authorization",
+        "enabled": True, "tools": [], "created": None, "last_used": None,
+        "last_error": ""}]
+    assert pages["b"].patch("/ui/mcp/docs", json={"disabled": ["search"]}).status_code == 404
+    assert pages["b"].delete("/ui/mcp/docs").json()["deleted"] is False
+    own = pages["a"].get("/ui/mcp").json()["servers"][0]
+    assert own["connected"] and all(t["enabled"] for t in own["tools"])
+    assert lance(comptes, "sk-a", "docs_search", {"q": "x"}).json()["is_error"] is False
+    shown = [pages["a"].get("/ui/mcp").text, comptes.client.get("/healthz").text,
+             pages["a"].get("/ui/health").text, caplog.text]
+    assert not any("tok-a" in text for text in shown)
+
+
+def test_jeton_refuse_par_le_serveur_dit_au_compte_seul(comptes, caplog):
+    """Un jeton que le serveur refuse : l'erreur est rendue au compte (sa
+    page, le modèle), le jeton gardé ; les autres comptes sont servis."""
+    pages = comptes.pages
+    pages["a"].put("/ui/mcp/docs", json={"token": "tok-a"})
+    r = pages["c"].put("/ui/mcp/docs", json={"token": "tok-perime"})
+    entry = r.json()["server"]
+    assert entry["connected"] and entry["tools"] == []
+    assert "refused the token of this account" in entry["last_error"]
+    assert outils(comptes, "sk-c") == {}
+    assert lance(comptes, "sk-a", "docs_search", {"q": "x"}).json()["is_error"] is False
+    assert "tok-perime" not in caplog.text + pages["c"].get("/ui/mcp").text
+
+
+def test_jeton_invalide_refuse(comptes):
+    for token in ("", "   ", "a b", "é", "x" * 4001, "a\x00b", "a\nb"):
+        r = comptes.pages["a"].put("/ui/mcp/docs", json={"token": token})
+        assert r.status_code == 400, repr(token)
+    assert comptes.pages["a"].put("/ui/mcp/docs", content="tok-a").status_code == 415
+    assert comptes.pages["a"].put("/ui/mcp/autre", json={"token": "t"}).status_code == 404
+    assert comptes.pages["a"].get("/ui/mcp").json()["servers"][0]["connected"] is False
+
+
+def test_outil_coupe_puis_jeton_retire(comptes):
+    """Un outil coupé par A disparaît pour A seul ; son jeton retiré, il ne
+    voit plus rien du serveur."""
+    comptes.fake.tokens["Bearer tok-b"] = [SEARCH, READ]
+    pages = comptes.pages
+    for who in ("a", "b"):
+        pages[who].put("/ui/mcp/docs", json={"token": f"tok-{who}"})
+    r = pages["a"].patch("/ui/mcp/docs", json={"disabled": ["page.read"]})
+    assert [(t["name"], t["enabled"]) for t in r.json()["server"]["tools"]] \
+        == [("search", True), ("page.read", False)]
+    assert set(outils(comptes, "sk-a")) == {"docs_search"}
+    assert lance(comptes, "sk-a", "docs_page_read").status_code == 404
+    assert set(outils(comptes, "sk-b")) == {"docs_search", "docs_page_read"}
+    assert pages["a"].delete("/ui/mcp/docs").json()["deleted"] is True
+    assert outils(comptes, "sk-a") == {}
+    assert lance(comptes, "sk-a", "docs_search").status_code == 404
+
+
+def test_compte_bloque_ne_voit_plus_rien(comptes):
+    """Un compte bloqué : sa connexion est fermée (sa session close), ses
+    outils ne sont plus ni listés ni appelables ; les autres restent
+    servis."""
+    comptes.fake.era = "legacy"
+    comptes.fake.tokens["Bearer tok-b"] = [SEARCH]
+    for who in ("a", "b"):
+        comptes.pages[who].put("/ui/mcp/docs", json={"token": f"tok-{who}"})
+    go(mcp.forget_owner(identity.owner("sk-a")))
+    deleted = [h["authorization"] for m, h, _ in comptes.fake.seen if m == "DELETE"]
+    assert deleted == ["Bearer tok-a"]
+    assert outils(comptes, "sk-a") == {}
+    assert lance(comptes, "sk-a", "docs_search").status_code == 404
+    assert lance(comptes, "sk-b", "docs_search", {"q": "x"}).json()["is_error"] is False
+
+
+def test_session_heritee_propre_a_chaque_jeton_et_liens_bornes(comptes, monkeypatch):
+    """Ère héritée : chaque jeton a sa session, jamais prêtée à un autre.
+    Au-delà de MAX_LINKS, le lien le moins récent est fermé (sa session
+    close) — le compte garde ses outils, son appel en rouvre un."""
+    everywhere(monkeypatch, mcp, "MAX_LINKS", 1)
+    fake = comptes.fake
+    fake.era = "legacy"
+    fake.tokens["Bearer tok-b"] = [SEARCH]
+    pages = comptes.pages
+    pages["a"].put("/ui/mcp/docs", json={"token": "tok-a"})
+    pages["b"].put("/ui/mcp/docs", json={"token": "tok-b"})   # évince le lien de A
+    deleted = [h for m, h, _ in fake.seen if m == "DELETE"]
+    assert [h["authorization"] for h in deleted] == ["Bearer tok-a"]
+    assert set(outils(comptes, "sk-a")) == {"docs_search", "docs_page_read"}
+    assert lance(comptes, "sk-a", "docs_search", {"q": "x"}).json()["is_error"] is False
+    sessions = {}
+    for method, headers, _ in fake.seen:
+        if method != "DELETE" and "mcp-session-id" in headers:
+            sessions.setdefault(headers["mcp-session-id"], set()).add(
+                headers["authorization"])
+    assert len(sessions) >= 3 and all(len(who) == 1 for who in sessions.values())
+
+
+def test_proxy_ouvert_un_seul_compte(comptes, monkeypatch):
+    """Sans clé, la page et l'API sont le même client : le jeton posé par
+    la page sert aux appels de l'API."""
+    monkeypatch.setattr(auth, "PROXY_API_KEYS", [])
+    page = TestClient(app.app)
+    assert page.put("/ui/mcp/docs", json={"token": "tok-b"}).status_code == 200
+    assert set(outils(comptes, "")) == {"docs_search"}
+    assert lance(comptes, "", "docs_search", {"q": "x"}).json()["is_error"] is False

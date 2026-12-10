@@ -98,6 +98,7 @@ Seuls ces réglages s'appliquent à chaud ; ils sont lus à chaque usage :
 | `[tools]` | `max_calls`, `run_timeout`, `max_result_chars`, `direct_calls_per_minute` |
 | `[quotas]` | `max_queue_seconds` |
 | `[mcp_server]` | `allowed_origins` |
+| `[tools.mcp]` | toute la table : serveurs ajoutés, modifiés ou retirés ([Serveurs MCP](outils.md#serveurs-mcp)) |
 | `[prompts]` | toute la table ([Prompts](prompts.md)) |
 | `[ui]` | `page_tools_disabled`, `chat_max_rounds` et `stream_detach_timeout` (la page les reçoit avec sa session suivante), `linux_relay_max_bytes`, `linux_relay_idle_seconds` |
 | `[omarchy]` | `context` |
@@ -437,7 +438,8 @@ proxy : montez-les en même temps que celles-ci.
 ## `[tools.mcp]` et `[tools.mcp.<serveur>]`
 
 Une sous-table par serveur MCP. Les valeurs simples de `[tools.mcp]` sont
-les réglages communs. Détails et mises en garde :
+les réglages communs. Toute la table se recharge à chaud ; la page la règle
+dans *Configuration → Proxy → Serveurs MCP*. Détails et mises en garde :
 `data/config.example.toml` et [outils.md](outils.md#serveurs-mcp).
 
 | Clé | Défaut | Rôle |
@@ -450,7 +452,10 @@ les réglages communs. Détails et mises en garde :
 | `max_bytes` | `4000000` | Octets lus au plus sur une réponse d'un serveur |
 | `<serveur>.url` | — | Point d'accès MCP (requis). Adresse de configuration : peut être privée |
 | `<serveur>.enabled` | `true` | `false` : le serveur n'est pas joint |
-| `<serveur>.headers` | `{}` | En-têtes statiques (secrets par `${VAR}`) |
+| `<serveur>.headers` | `{}` | En-têtes statiques (secrets par `${VAR}`). Ni `User-Agent`, ni `Mcp-*`, ni les en-têtes du transport |
+| `<serveur>.per_account` | `false` | `true` : chaque compte branche son jeton ([Jeton par compte](outils.md#jeton-par-compte)) |
+| `<serveur>.account_header` | `"Authorization"` | En-tête qui porte le jeton d'un compte (`Bearer <jeton>` pour `Authorization`, le jeton seul sinon). Interdit dans `headers` |
+| `<serveur>.account_help` | `""` | Aide montrée aux comptes : où obtenir le jeton (500 caractères au plus) |
 | `<serveur>.tools`, `<serveur>.exclude` | `[]` | Outils exposés / jamais exposés, par leur nom chez le serveur (jokers) |
 | `<serveur>.prefix` | nom de la table | Préfixe des noms de fonction. `""` = aucun |
 | `<serveur>.verify_ssl` | `true` | `false` : certificat TLS non vérifié |

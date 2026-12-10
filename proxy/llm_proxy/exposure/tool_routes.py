@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 
 from .. import tools
 from ..core import config
-from ..access.auth import request_owner
+from ..access.auth import current_owner, request_owner
 from ..core.httputil import error_response, parse_json
 from ..core.settings import log
 from ..storage import files
@@ -89,7 +89,9 @@ async def tools_list():
 def _why(name: str, offer) -> str:
     """Où regarder, pour un outil absent de cet appel."""
     tool = next((t for t in tools.REGISTRY if t.name == name), None)
-    if tool is None:
+    # L'outil d'un serveur à jeton par compte que ce compte ne voit pas
+    # n'existe pas pour lui : rien ne dit qu'un autre compte le voit.
+    if tool is None or not tools.shown(tool, current_owner()):
         return "aucun outil de ce nom"
     if offer not in tool.offered:
         return f"offert à : {', '.join(sorted(tool.offered))}"
@@ -120,8 +122,10 @@ async def run_direct(request: Request, name: str, endpoint: str,
     réponse rend `hosts`, ces sites et ceux que le résultat fait
     connaître. `offer` : le canal (Offer.WEB pour /ui/tools)."""
     hosted = tools.Hosted(offer=offer)
+    owner = current_owner()
     if name not in hosted.by_name and tools.GRANTED.get() is not None \
-            and any(t.name == name and tools.active(t, offer) for t in tools.REGISTRY):
+            and any(t.name == name and tools.active(t, offer) and tools.shown(t, owner)
+                    for t in tools.REGISTRY):
         return error_response(
             "openai", 403, "tool_not_permitted",
             f"outil «{name}» non permis à cette clé (ses droits se règlent "

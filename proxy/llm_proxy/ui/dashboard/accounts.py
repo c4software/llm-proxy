@@ -284,8 +284,11 @@ async def ui_user_update(request: Request, uid: int):
         if "role" in body:
             user = await asyncio.to_thread(accounts.set_role, uid, body["role"])
             # Un compte bloqué perd ses backends, partagés compris ; rétabli,
-            # il les retrouve.
+            # il les retrouve. Ses serveurs MCP à jeton par compte aussi :
+            # rétabli, la veille les lui rend (ses jetons restent en base).
             await backend_routes.changed()
+            if user["role"] not in accounts.ACTIVE:
+                await tools.mcp.forget_owner(auth.account_owner(uid))
         if "share" in body:
             user = await asyncio.to_thread(accounts.set_share, uid,
                                            body["share"])

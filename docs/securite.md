@@ -141,13 +141,14 @@ Apprise sont soumises à `[tools.net]`. Voir
 
 ## Secrets gardés en clair
 
-`data/conversations.db` conserve en clair les jetons des webhooks
-entrants, les URL des webhooks sortants et les jetons des sources de
-dépôts. La page doit pouvoir réafficher ces URL et le proxy doit présenter
-les jetons aux forges. Une copie de la base ou de la sauvegarde de `data/`
-contient donc des URL et des jetons utilisables. Les données conservées en
-mémoire par le proxy (dépôts, fichiers produits) peuvent finir dans le
-swap de l'hôte : utilisez un swap chiffré ou désactivez-le.
+`data/conversations.db` conserve en clair les jetons des webhooks entrants, les
+URL des webhooks sortants, les jetons des sources de dépôts et ceux des
+[serveurs MCP à jeton par compte](outils.md#jeton-par-compte). La page doit
+pouvoir réafficher ces URL et le proxy doit présenter les jetons aux forges et
+aux serveurs. Une copie de la base ou de la sauvegarde de `data/` contient donc
+des URL et des jetons utilisables. Les données conservées en mémoire par le
+proxy (dépôts, fichiers produits) peuvent finir dans le swap de l'hôte :
+utilisez un swap chiffré ou désactivez-le.
 
 ## Le conteneur du proxy
 

@@ -312,10 +312,12 @@ cache_entries = 64
 # ou [chat].always) et /v1/tools ; pas sur Responses ni Messages. Seuls les
 # serveurs listés ici sont joints. Voir docs/outils-heberges.md.
 #
+# Toute la table se recharge à chaud (SIGHUP, Configuration → Proxy).
 # ATTENTION : un outil exposé l'est à TOUS les clients, avec le compte des
-# en-têtes ci-dessous, sans confirmation (filtrer ce qui écrit ou supprime
-# par `tools` / `exclude`). Descriptions et résultats sont du texte tiers
-# (injection de prompt) : serveurs de confiance seulement. Pas d'OAuth.
+# en-têtes ci-dessous (sauf `per_account`), sans confirmation (filtrer ce qui
+# écrit ou supprime par `tools` / `exclude`). Descriptions et résultats sont
+# du texte tiers (injection de prompt) : serveurs de confiance seulement. Pas
+# d'OAuth.
 #
 # Réglages communs (ces noms ne peuvent pas être des noms de serveur) :
 # [tools.mcp]
@@ -339,8 +341,18 @@ cache_entries = 64
 # Adresse de configuration ([tools.net] ne s'y applique pas) ; redirections
 # non suivies.
 # url = "http://mcp-docs:8000/mcp"
-# En-têtes statiques ; variable absente → en-tête non envoyé.
+# En-têtes statiques ; variable absente → en-tête non envoyé. Ni User-Agent,
+# ni Mcp-*, ni les en-têtes du transport.
 # headers = { Authorization = "Bearer ${MCP_DOCS_TOKEN}" }
+# Jeton de chaque compte plutôt qu'en-tête commun : chaque compte branche le
+# sien (Configuration → MCP) et ne voit que les outils que le serveur lui
+# liste. Voir docs/outils.md#jeton-par-compte.
+# per_account = false
+# En-tête qui porte ce jeton («Bearer <jeton>» pour Authorization, le
+# jeton seul sinon) ; il ne se met pas aussi dans `headers`.
+# account_header = "Authorization"
+# Aide montrée aux comptes : où obtenir le jeton (500 caractères au plus).
+# account_help = "Profil → Jetons d'accès, portée lecture"
 # Filtre par nom chez le serveur (jokers) : `tools` = seuls ceux-là,
 # `exclude` = jamais ceux-là.
 # tools = ["search", "get_*"]

@@ -1,15 +1,16 @@
 """
 Les serveurs de la configuration, ensemble : leur chargement, leur
-démarrage et leur arrêt avec le proxy, et ce que le reste du proxy en lit
-(types de déclaration, état).
+démarrage et leur arrêt avec le proxy, leur réconciliation après un
+rechargement de [tools.mcp] (core/reload.py), et ce que le reste du proxy
+en lit (types de déclaration, état).
 """
 
 import asyncio
 
-from ...core import config
+from ...core import config, reload
 from ...core.settings import log
 
-from .protocol import KIND, STARTUP_WAIT
+from .protocol import KIND, STARTUP_WAIT, function_name
 from .server import Server
 
 
@@ -18,16 +19,52 @@ def load(table) -> list[Server]:
     nom ; les valeurs simples de la table sont les réglages communs."""
     if not isinstance(table, dict):
         return []
-    return [Server(name, t) for name, t in table.items() if isinstance(t, dict)]
+    common = {k: v for k, v in table.items() if not isinstance(v, dict)}
+    return [Server(name, t, common=common) for name, t in table.items()
+            if isinstance(t, dict)]
 
 
+# Relu à chaud (core/reload.py) : une NOUVELLE liste de nouveaux serveurs,
+# que reconcile() accorde ensuite à ceux qui tournent.
 SERVERS: list[Server] = load(config.get("tools.mcp", {}))
 
 
-_TASKS: list[asyncio.Task] = []
+_TASKS: dict[str, asyncio.Task] = {}
 
 
-_RUNNING: list[Server] = []
+_RUNNING: dict[str, Server] = {}
+
+
+_RECONCILING = asyncio.Lock()
+
+
+def _launch(server: Server, transport=None) -> None:
+    if server.missing:
+        log.warning("MCP %s : en-tête(s) %s sans valeur (variable "
+                    "d'environnement absente ?) — non envoyé(s)",
+                    server.name, ", ".join(server.missing))
+    server.open(transport)
+    _RUNNING[server.name] = server
+    _TASKS[server.name] = asyncio.create_task(server.watch(),
+                                              name=f"mcp-{server.name}")
+
+
+def _keep(server: Server, transport=None) -> None:
+    """Un serveur de la configuration pris en charge : lancé s'il est
+    actif, gardé tel quel sinon (un rechargement le retrouve)."""
+    if server.enabled:
+        _launch(server, transport)
+    else:
+        _RUNNING[server.name] = server
+
+
+async def _halt(name: str) -> Server | None:
+    """Arrête la veille d'un serveur qui tourne ; ses liens restent."""
+    task = _TASKS.pop(name, None)
+    if task is not None:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    return _RUNNING.pop(name, None)
 
 
 async def start(servers=None, transport=None) -> None:
@@ -38,39 +75,97 @@ async def start(servers=None, transport=None) -> None:
     quand il répond. Ne lève pas pour un serveur injoignable."""
     await stop()
     for server in SERVERS if servers is None else servers:
-        if not server.enabled:
-            continue
-        if server.missing:
-            log.warning("MCP %s : en-tête(s) %s sans valeur (variable "
-                        "d'environnement absente ?) — non envoyé(s)",
-                        server.name, ", ".join(server.missing))
-        server.open(transport)
-        _RUNNING.append(server)
-        _TASKS.append(asyncio.create_task(server.watch(),
-                                          name=f"mcp-{server.name}"))
-    if not _RUNNING:
+        _keep(server, transport)
+    started = [s for s in _RUNNING.values() if s.enabled]
+    if not started:
         return
     try:
-        await asyncio.wait_for(
-            asyncio.gather(*(s.first.wait() for s in _RUNNING)), STARTUP_WAIT)
+        await asyncio.wait_for(asyncio.gather(
+            *(s.first.wait() for s in started)), STARTUP_WAIT)
     except asyncio.TimeoutError:
         log.warning("MCP : %s sans réponse après %d s — le proxy démarre, "
                     "leurs outils viendront",
-                    ", ".join(s.name for s in _RUNNING if not s.first.is_set()),
+                    ", ".join(s.name for s in started if not s.first.is_set()),
                     int(STARTUP_WAIT))
 
 
 async def stop() -> None:
     """À appeler à l'ARRÊT de l'application : arrête les découvertes,
-    ferme les sessions et les clients. Les outils restent au registre,
-    désactivés."""
-    for task in _TASKS:
-        task.cancel()
-    await asyncio.gather(*_TASKS, return_exceptions=True)
-    for server in _RUNNING:
+    ferme les liens. Les outils restent au registre, désactivés."""
+    for name in list(_TASKS):
+        server = await _halt(name)
+        if server is not None:
+            await server.close()
+    for server in list(_RUNNING.values()):
         await server.close()
-    _TASKS.clear()
     _RUNNING.clear()
+
+
+async def reconcile() -> None:
+    """Après un rechargement de [tools.mcp] : SERVERS (relu) contre ceux
+    qui tournent. Un serveur aux mêmes réglages continue (l'objet qui
+    tourne reprend sa place dans SERVERS) ; un serveur modifié est
+    remplacé — le nouveau reprend ses outils (mêmes noms, même place au
+    registre), l'ancien finit ses appels en cours ; un serveur retiré ou
+    éteint s'arrête, ses outils désactivés ; un nouveau démarre, sans
+    attente."""
+    async with _RECONCILING:
+        wanted = {s.name: s for s in SERVERS}
+        for i, server in enumerate(SERVERS):
+            old = _RUNNING.get(server.name)
+            if old is not None and old.settings == server.settings:
+                old.account_help = server.account_help    # un texte, sans effet
+                SERVERS[i] = old
+                continue
+            if old is not None:
+                await _halt(old.name)
+                transport = old.transport
+                # Ses outils passent au nouveau, sauf ceux dont le nom de
+                # fonction change (un autre `prefix`) : ils restent à
+                # l'ancien, éteints, repris un jour par ce nom.
+                kept = {r: t for r, t in old.tools.items()
+                        if t.name == function_name(server.prefix, r)}
+                server.tools = kept
+                old.tools = {r: t for r, t in old.tools.items() if r not in kept}
+                for tool in kept.values():
+                    tool.adopt(server, tool.remote)
+                old.removed = True
+                await old.close()
+                log.info("MCP %s : réglages changés, serveur relancé", server.name)
+            else:
+                transport = server.transport
+                log.info("MCP %s : ajouté", server.name)
+            _keep(server, transport)
+        for name in [n for n in _RUNNING if n not in wanted]:
+            old = await _halt(name)
+            old.removed = True
+            await old.close()
+            log.info("MCP %s : retiré de la configuration", name)
+
+
+reload.after("tools.mcp", reconcile)
+
+
+def find(name: str) -> Server | None:
+    """Le serveur de la configuration de ce nom."""
+    return next((s for s in SERVERS if s.name == name), None)
+
+
+def accounts() -> list[Server]:
+    """Les serveurs à jeton par compte de la configuration."""
+    return [s for s in SERVERS if s.per_account]
+
+
+async def forget_owner(owner: str) -> None:
+    """Un compte bloqué : plus aucun de ses liens ni de ses listes."""
+    for server in accounts():
+        await server.forget(owner)
+
+
+def configured(tool) -> bool:
+    """L'outil vient-il d'un serveur que la configuration n'a pas
+    retiré ? (Le registre garde les outils d'un serveur retiré.)"""
+    return not tool.server.removed
 
 
 def kinds() -> frozenset:
@@ -86,8 +181,16 @@ def kinds() -> frozenset:
 
 def status() -> list[dict]:
     """L'état des serveurs, pour un tableau de bord ou /healthz : jamais
-    les en-têtes, ni la requête de l'URL."""
-    return [{"name": s.name, "url": s.where, "enabled": s.enabled,
-             "up": s.up, "error": s.error, "protocol": s.version if s.era
-             else None, "era": s.era,
-             "tools": [t.name for t in s.live()]} for s in SERVERS]
+    les en-têtes, ni la requête de l'URL ; pour un serveur à jeton par
+    compte, ni ses outils (ils sont ceux de chaque compte) ni ses
+    comptes, seulement leur nombre."""
+    out = []
+    for s in SERVERS:
+        entry = {"name": s.name, "url": s.where, "enabled": s.enabled,
+                 "up": s.up, "error": s.error,
+                 "protocol": s.version if s.era else None, "era": s.era,
+                 "tools": [] if s.per_account else [t.name for t in s.live()]}
+        if s.per_account:
+            entry.update(per_account=True, accounts=len(s.holders))
+        out.append(entry)
+    return out

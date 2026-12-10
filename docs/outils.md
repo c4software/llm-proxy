@@ -874,8 +874,24 @@ devient un contenu `text`, ses fichiers des `resource_link`, un échec
 Détails : [Serveur MCP](outils-heberges.md#serveur-mcp--mcp).
 
 **Permis** : HTTP seulement (« Streamable HTTP »), liste fermée de serveurs
-en configuration, en-têtes statiques d'authentification (secrets par
-`${VAR}`). Ni stdio, ni URL venue d'un client ou du modèle, ni OAuth.
+en configuration. Authentification par en-têtes statiques communs (secrets
+par `${VAR}`), ou par le [jeton de chaque compte](#jeton-par-compte). Ni
+stdio, ni URL venue d'un client ou du modèle, ni OAuth.
+
+**Déclarer un serveur depuis la page** : *Configuration → Proxy*, section
+*Serveurs MCP* (admin). *Ajouter un serveur* demande un nom, l'URL et
+l'accès : aucun en-tête, en-têtes communs (leurs valeurs vont au `.env`)
+ou jeton de chaque compte. *Tester* essaie le serveur avec ces réglages
+sans rien écrire (`POST /ui/mcp/test`) : protocole et outils, ou l'erreur.
+Une valeur d'en-tête ou un jeton donné pour l'essai n'est jamais
+enregistré ; sans valeur d'essai, un `${VAR}` est lu dans l'environnement
+du proxy. Un outil décoché rejoint `exclude`. *Enregistrer* écrit
+`data/config.toml` ; la table `[tools.mcp]` se
+[recharge à chaud](configuration.md#rechargement-à-chaud) : un serveur
+ajouté est joint aussitôt, un serveur modifié est rouvert avec ses
+nouveaux réglages (ses outils gardent leur nom), un serveur retiré cesse
+d'être présenté et déclarable. Un appel en cours finit sur l'ancien
+serveur.
 
 **Nommage** : `<préfixe>_<outil>`, le préfixe étant le nom de la table (ou
 `prefix`). Hors `[A-Za-z0-9_-]` → `_`. 64 caractères au plus, sinon coupé
@@ -938,15 +954,47 @@ serveur éteint ne bloque pas le démarrage. Un outil retiré est désactivé ;
 pendant une coupure, les outils connus restent présentés et rendent
 `unavailable`.
 
-**Sécurité** : un outil exposé l'est à tous les clients, avec le compte des
-en-têtes configurés, sans confirmation. Le choix des serveurs et outils
-(`tools`, `exclude`) est le seul garde-fou. Descriptions, schémas et
-résultats sont du texte tiers dans le prompt.
+**Sécurité** : un outil d'un serveur à en-têtes communs est exposé à tous les
+clients, avec le compte de ces en-têtes, sans confirmation. Celui d'un serveur à
+jeton par compte n'agit qu'avec le jeton du compte appelant. Le choix des
+serveurs et outils (`tools`, `exclude`) est le seul garde-fou. Descriptions,
+schémas et résultats sont du texte tiers dans le prompt.
 
 **État** : `/healthz` → `tools.mcp`, par serveur : `name`, `url` (sans
 requête), `enabled`, `up` (`null` = pas encore sondé), `error`, `era`,
-`protocol`, `tools`. Jamais les en-têtes. Le tableau de bord en fait une
+`protocol`, `tools`. Pour un serveur à jeton par compte, `tools` est vide,
+`per_account` vaut `true` et `accounts` compte les jetons branchés ; `up`
+est vrai si au moins un compte l'a joint. Jamais les en-têtes ni les
+jetons. Le tableau de bord en fait une
 ligne du panneau « Outils ».
+
+### Jeton par compte
+
+Avec `per_account = true`, le serveur n'a pas d'en-tête d'authentification
+commun : chaque compte branche son jeton dans *Configuration → MCP*
+([tableau de bord](tableau-de-bord.md#longlet-configuration)). Le proxy
+l'envoie dans `account_header` (`Authorization` par défaut, précédé de
+`Bearer`, que la page retire s'il est collé avec le jeton). À
+l'enregistrement, le proxy joint le serveur avec ce jeton et rend la liste
+de ses outils, ou l'erreur. Le compte peut ensuite couper des outils ou
+retirer son jeton (`/ui/mcp`).
+
+- Chaque compte ne voit que les outils que le serveur liste pour **son**
+  jeton, avec leurs descriptions. Un outil qu'il ne voit pas répond comme
+  un outil inconnu (`404` sur `POST /v1/tools/<nom>`, absent de
+  `/v1/tools`). Le modèle ne reçoit jamais le jeton.
+- Un compte sans jeton ne voit aucun outil du serveur. Déclarer
+  `mcp:<serveur>` donne alors un `400` qui renvoie à *Configuration → MCP*.
+- Une connexion par jeton ; une session de l'ère héritée n'est jamais
+  partagée entre deux jetons. Au-delà de 256 connexions ouvertes, la moins
+  récente est fermée, puis rouverte au besoin.
+- Un jeton refusé (`401`, `403`) est gardé : l'erreur s'affiche sur la
+  page du compte et revient au modèle ; les autres comptes restent servis.
+- Les droits d'une clé portent sur le serveur entier (`mcp:<serveur>`),
+  pas sur ses outils, qui diffèrent d'un compte à l'autre.
+- Un compte bloqué : ses connexions sont fermées, son jeton reste en
+  base ; rétabli, il retrouve ses outils.
+- Proxy ouvert (sans clé) : la page et l'API sont un seul compte.
 
 ## Prévu, pas construit
 

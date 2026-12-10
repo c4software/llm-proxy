@@ -39,11 +39,14 @@ const FORM_FLAT = new Set(["proxy.log_level", "proxy.api_keys", "proxy.exempt_pa
   "files.public_url", "stats.retention_days"]);
 const BACKEND_FORM_KEYS = ["url", "api_key", "api", "quotas", "images", "force_tool_choice",
                            "max_tokens", "fair_share", "chat_template"];
+const MCP_FORM_KEYS = ["url", "enabled", "prefix", "tools", "exclude", "verify_ssl", "timeout",
+                       "per_account", "account_header", "account_help"];
 const OIDC_FORM_KEYS = ["issuer", "client_id", "client_secret", "redirect_uri",
                         "new_accounts", "session_days", "max_keys_per_account", "label"];
 function formCovers(path) {
   const [top, a, b] = path;
   if (top === "backends") return path.length === 3 && BACKEND_FORM_KEYS.includes(b);
+  if (top === "tools" && a === "mcp" && path.length === 4) return MCP_FORM_KEYS.includes(path[3]);
   if (top === "oidc") return path.length === 2 && OIDC_FORM_KEYS.includes(a);
   if (top === "tools" && path.length === 3 && TOOL_LIST.some((t) => t.id === a)) {
     const tool = TOOL_LIST.find((t) => t.id === a);

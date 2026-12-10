@@ -85,6 +85,17 @@ MAX_PAGES = 20            # pages de `tools/list` suivies
 MIN_GAP = 10              # s entre deux découvertes d'un même serveur
 
 
+# Liens ouverts au plus par serveur à jeton par compte (un par compte) ;
+# au-delà, le moins récent est fermé, rouvert à son prochain appel.
+MAX_LINKS = 256
+
+
+# Le transport HTTP des serveurs construits par la configuration (au
+# démarrage, au rechargement) ; None : le réseau. Les tests y posent une
+# doublure (httpx2.MockTransport).
+TRANSPORT = None
+
+
 SCHEMA_DEPTH = 64
 
 
@@ -103,7 +114,7 @@ RESERVED = ("accept", "content-type", "content-length", "host",
             "transfer-encoding", "connection")
 
 
-_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")           # RFC 9110, tchar
+TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")           # RFC 9110, tchar
 
 
 _PLAIN = re.compile(r"[\x21-\x7e]([\x20\x09\x21-\x7e]*[\x21-\x7e])?")
@@ -182,7 +193,7 @@ def param_headers(schema: dict) -> tuple:
             if not static or not path:
                 raise ValueError("x-mcp-header hors d'une propriété "
                                  "atteignable par `properties`")
-            if not isinstance(name, str) or not _TOKEN.fullmatch(name):
+            if not isinstance(name, str) or not TOKEN.fullmatch(name):
                 raise ValueError(f"x-mcp-header invalide : {name!r}")
             if node.get("type") not in ("string", "integer", "boolean"):
                 raise ValueError(f"x-mcp-header «{name}» sur un type non "

@@ -393,7 +393,7 @@ export default {
               :key="session.client || 'open'" @unauthorized="onUnauthorized"></chat-panel>
 
   <config-panel v-if="session && visited.config" v-show="view === 'config'" :session="session"
-                :health="health"></config-panel>
+                :health="health" @session="loadSession"></config-panel>
 
   <stats-view v-if="session && visited.stats" v-show="view === 'stats'" :session="session" :health="health"
               :active="view === 'stats'" @unauthorized="onUnauthorized"></stats-view>

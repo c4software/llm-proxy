@@ -21,6 +21,11 @@ Tout est évalué AVANT d'être appliqué : une valeur invalide (TOML illisible,
 un entier qui n'en est pas un) laisse la configuration en vigueur intacte.
 Le rechargement s'exécute dans la boucle d'événements : aucune requête ne
 voit une moitié de configuration.
+
+Un module dont la configuration construit un ÉTAT qui vit (des tâches, des
+connexions : les serveurs MCP) s'inscrit par `after(clé, coroutine)` : la
+coroutine est attendue par `areload()` quand la clé a été rechargée, pour
+accorder cet état aux valeurs nouvelles.
 """
 
 import ast
@@ -63,7 +68,17 @@ SAFE = (
     "ui.linux_relay_max_bytes",
     "ui.linux_relay_idle_seconds",
     "omarchy.context",
+    "tools.mcp",
 )
+
+# Ce qui s'accorde après un rechargement (after) : (clé, coroutine).
+_AFTER: list[tuple[str, object]] = []
+
+
+def after(key: str, finish) -> None:
+    """`finish()` (une fonction asynchrone) sera attendue par areload()
+    chaque fois que `key` (ou une de ses sous-clés) aura été rechargée."""
+    _AFTER.append((key, finish))
 
 
 def _safe(key: str) -> bool:
@@ -238,6 +253,18 @@ def _put(tree: dict, key: str, value) -> None:
 
 
 # ── Rechargement ────────────────────────────────────────────────────────
+
+async def areload(path: str | None = None) -> dict:
+    """reload(), puis ce que les modules inscrits par after() ont à
+    accorder aux valeurs nouvelles, attendu : quand elle rend la main,
+    l'état du proxy suit la configuration relue."""
+    result = reload(path)
+    for key, finish in _AFTER:
+        if any(a == key or a.startswith(key + ".") or key.startswith(a + ".")
+               for a in result["applied"]):
+            await finish()
+    return result
+
 
 class ReloadError(Exception):
     pass

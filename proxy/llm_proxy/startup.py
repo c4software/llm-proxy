@@ -81,14 +81,25 @@ def single_process() -> None:
     _HOLD = fh
 
 
-def on_sighup() -> None:
-    """SIGHUP (`docker compose kill -s HUP albert-proxy`) : la
-    configuration relue, les réglages rechargeables appliqués à chaud."""
+async def _sighup() -> None:
     log.info("SIGHUP : relecture de %s", config.CONFIG_PATH)
     try:
-        reload.reload()
+        await reload.areload()
     except reload.ReloadError as exc:
         log.error("rechargement refusé, configuration inchangée : %s", exc)
+
+
+_SIGHUPS: set[asyncio.Task] = set()
+
+
+def on_sighup() -> asyncio.Task:
+    """SIGHUP (`docker compose kill -s HUP albert-proxy`) : la
+    configuration relue, les réglages rechargeables appliqués à chaud —
+    dans une tâche de la boucle, rendue."""
+    task = asyncio.get_running_loop().create_task(_sighup())
+    _SIGHUPS.add(task)
+    task.add_done_callback(_SIGHUPS.discard)
+    return task
 
 
 def watch_sighup() -> bool:

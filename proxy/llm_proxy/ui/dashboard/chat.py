@@ -3,6 +3,7 @@ Le CHAT de la page et ce qu'il appelle : la session (ce que la page sait
 d'elle), les modèles, /ui/chat/completions, les images, la voix, l'usage.
 """
 
+import asyncio
 import json
 import os
 import httpx2
@@ -11,7 +12,7 @@ from ... import prompts, tools
 from ...access import accounts, fairshare
 from ...core import config
 from ...core.settings import CONVERSATION, INCOGNITO
-from ...storage import backends as user_backends, conversations, files, stats
+from ...storage import backends as user_backends, conversations, files, mcp_tokens, stats
 from ...surfaces import chat_api, relay_routes
 from ...upstream import catalog, quotas, relaying
 from ...upstream.backends import no_route, route_backend, visible
@@ -130,6 +131,10 @@ async def ui_session(request: Request):
         "reminders": tools.reminder.TOOL.enabled,
         # Les sources de dépôts du compte (Configuration → Dépôts).
         "repos": tools.repository.TOOL.enabled,
+        # Ses jetons des serveurs MCP à jeton par compte (Configuration →
+        # MCP) : un tel serveur configuré, ou un jeton qui lui reste.
+        "mcp_accounts": bool(tools.mcp.accounts()) or bool(
+            await asyncio.to_thread(mcp_tokens.listing, ui_client(request))),
         # Les backends du compte (Configuration → Backends).
         "backends": user_backends.ENABLED,
         # L'exécuteur de code est configuré : la partie Exécution (ses bacs).

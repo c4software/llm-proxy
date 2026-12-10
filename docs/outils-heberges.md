@@ -114,7 +114,8 @@ d'office par `[chat].always`, et s'appellent par
 Les outils d'un serveur de [`[tools.mcp]`](outils.md#serveurs-mcp) s'ajoutent
 sous le nom `<serveur>_<outil>`, ou tous ensemble par
 `{"type": "mcp:<serveur>"}`. Un `mcp:<serveur>` inconnu déclaré dans `tools`
-donne `400`.
+donne `400`, comme un serveur à [jeton par compte](outils.md#jeton-par-compte)
+dont le compte n'a ni jeton ni outil.
 
 ## Déroulé
 

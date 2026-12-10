@@ -65,6 +65,17 @@ def auth_required() -> bool:
     return bool(PROXY_API_KEYS) or oidc.ENABLED
 
 
+def current_owner() -> str | None:
+    """Le client de la requête en cours, lu dans son contexte : «» pour un
+    proxy ouvert ; avec l'authentification, celui qu'a posé identify (une
+    clé, un compte, la page, un tour sans navigateur), None si personne
+    ne l'a posé (/healthz). Ce que gardent les outils par compte se
+    cherche sous lui."""
+    if not auth_required():
+        return ""
+    return fairshare.CLIENT.get()
+
+
 def account_owner(uid: int) -> str:
     """Le client d'un COMPTE : ce que partagent toutes ses clés et la page
     connectée (mémoire, échanges d'outils), et le api_key_id des requêtes

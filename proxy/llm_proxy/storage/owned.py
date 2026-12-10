@@ -1,7 +1,8 @@
 """
 Ce que partagent les magasins PAR COMPTE rangés dans conversations.db, à
 côté de l'historique et sauvegardés avec lui : les webhooks (webhooks.py),
-les sources de dépôts (repos.py) et les backends (backends.py). Chacun a
+les sources de dépôts (repos.py), les backends (backends.py) et les
+jetons des serveurs MCP (mcp_tokens.py). Chacun a
 ses tables ; les règles communes sont ici, pour qu'un nom, une adresse ou
 une borne se jugent de la même façon partout.
 

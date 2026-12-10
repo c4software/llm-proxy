@@ -6,6 +6,7 @@ configuration d'exemple."""
 
 import pytest
 
+from fakes import go
 from llm_proxy.core import config, reload
 
 ORIGINAL = config.CONFIG_PATH
@@ -111,14 +112,19 @@ def test_the_route_wants_json_and_reports_errors(proxy, edited, monkeypatch):
     assert r.status_code == 400 and "TOML" in r.json()["error"]["message"]
 
 
+async def _sighup(startup):
+    """Le signal, dans la boucle : sa relecture, attendue."""
+    await startup.on_sighup()
+
+
 def test_sighup_reloads(edited, monkeypatch, caplog):
     from llm_proxy import startup, tools
     monkeypatch.setattr(config, "CONFIG_PATH",
                         edited(("max_calls = 8\n", "max_calls = 5\n")))
-    startup.on_sighup()
+    go(_sighup(startup))
     assert tools.MAX_CALLS == 5
     monkeypatch.setattr(config, "CONFIG_PATH", edited(("[proxy]\n", "[proxy\n"),
                                                       name="bad.toml"))
-    startup.on_sighup()                       # refusé, journalisé, rien ne casse
+    go(_sighup(startup))                      # refusé, journalisé, rien ne casse
     assert tools.MAX_CALLS == 5
     assert "rechargement refusé" in caplog.text

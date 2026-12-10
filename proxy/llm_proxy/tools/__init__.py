@@ -35,6 +35,7 @@ import re
 import time
 from collections import OrderedDict
 
+from ..access import auth
 from ..access.accounts import GRANTED
 from ..core import config
 from ..core.settings import INCOGNITO, log
@@ -201,12 +202,20 @@ def active(tool: Tool, offer: Offer = Offer.API) -> bool:
     return bool(tool.enabled) and extensions.active(tool) and offer in tool.offered
 
 
+def shown(tool: Tool, owner: str | None) -> bool:
+    """L'outil existe-t-il pour ce compte ? Tous, sauf l'outil d'un
+    serveur MCP à jeton par compte, qui n'existe que pour un compte dont
+    la liste le contient (et qui ne l'a pas coupé)."""
+    return not isinstance(tool, mcp.McpTool) or tool.server.shows(tool.remote, owner)
+
+
 def enabled(offer: Offer = Offer.API) -> list[Tool]:
     """Les outils en service pour ce canal (`offer` : Offer.WEB pour le
-    chat de la page et les webhooks), et permis à la clé de la requête
-    (GRANTED)."""
-    rights = GRANTED.get()
-    return [t for t in REGISTRY if active(t, offer) and granted(t, rights)]
+    chat de la page et les webhooks), permis à la clé de la requête
+    (GRANTED), et qui existent pour son compte (shown)."""
+    rights, owner = GRANTED.get(), auth.current_owner()
+    return [t for t in REGISTRY
+            if active(t, offer) and granted(t, rights) and shown(t, owner)]
 
 
 def serving() -> dict[str, list[str]]:
@@ -214,6 +223,8 @@ def serving() -> dict[str, list[str]]:
     journal de démarrage et /healthz. Ignore les droits de la requête."""
     out = {}
     for t in REGISTRY:
+        if isinstance(t, mcp.McpTool) and t.server.per_account:
+            continue                    # ses outils sont ceux de chaque compte
         if offers := [o.value for o in Offer if active(t, o)]:
             out[t.name] = offers
     return out
@@ -229,15 +240,17 @@ def grantable() -> list[dict]:
     out = [{"name": t.name, "enabled": active(t), "family": t.family}
            for t in REGISTRY
            if not isinstance(t, mcp.McpTool) and Offer.API in t.offered]
-    servers: dict[str, list] = {}
+    servers: dict[str, list] = {s.name: [] for s in mcp.SERVERS}
     for t in REGISTRY:
-        if isinstance(t, mcp.McpTool):
-            servers.setdefault(t.server.name, []).append(
-                {"name": t.name, "enabled": active(t)})
-    for name in (s.name for s in mcp.SERVERS):
-        servers.setdefault(name, [])
-    return out + [{"name": f"{mcp.KIND}:{name}", "server": name,
-                   "tools": found} for name, found in servers.items()]
+        if isinstance(t, mcp.McpTool) and mcp.configured(t) \
+                and not t.server.per_account and t.server.name in servers:
+            servers[t.server.name].append({"name": t.name, "enabled": active(t)})
+    # Un serveur à jeton par compte : permis en entier (`mcp:<serveur>`),
+    # sans sa liste — elle est celle de chaque compte.
+    return out + [{"name": f"{mcp.KIND}:{s.name}", "server": s.name,
+                   "tools": servers[s.name],
+                   **({"per_account": True} if s.per_account else {})}
+                  for s in mcp.SERVERS]
 
 
 def kinds() -> frozenset:
@@ -245,7 +258,10 @@ def kinds() -> frozenset:
     non : ce qu'une requête chat/completions peut déclarer dans `tools`.
     Plus ceux des serveurs MCP de la configuration, dont les outils
     n'entrent au registre qu'une fois découverts (mcp.kinds)."""
-    return frozenset(k for t in REGISTRY for k in t.kinds) | mcp.kinds()
+    owner = auth.current_owner()
+    return frozenset(k for t in REGISTRY for k in t.kinds
+                     if not isinstance(t, mcp.McpTool)
+                     or (mcp.configured(t) and shown(t, owner))) | mcp.kinds()
 
 
 class Memory:

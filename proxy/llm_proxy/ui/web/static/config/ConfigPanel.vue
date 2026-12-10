@@ -10,6 +10,8 @@
     WebhooksPart.vue  ses webhooks entrants et sortants (si actifs)
     RemindersPart.vue ses rappels (si actifs)
     ReposPart.vue     ses sources de dépôts (si [repos] est actif)
+    McpPart.vue       ses jetons des serveurs MCP à jeton par compte (s'il
+                      y en a)
     BackendsPart.vue  ses backends (si [user_backends] est actif)
     RuntimePart.vue   les bacs de l'exécuteur (les siens ; tous pour un
                       admin) et les caches du proxy (admin), à nettoyer
@@ -38,6 +40,7 @@ import KeysPart from "./KeysPart.vue";
 import WebhooksPart from "./WebhooksPart.vue";
 import RemindersPart from "./RemindersPart.vue";
 import ReposPart from "./ReposPart.vue";
+import McpPart from "./McpPart.vue";
 import BackendsPart from "./BackendsPart.vue";
 import RuntimePart from "./RuntimePart.vue";
 import ExtensionsPart from "./ExtensionsPart.vue";
@@ -51,11 +54,12 @@ const { computed, onMounted, ref } = Vue;
 const STORE_PART = "llm-proxy-config-part";
 
 const ConfigPanel = {
-  components: { ClientsPart, KeysPart, WebhooksPart, RemindersPart, ReposPart, BackendsPart, RuntimePart, ExtensionsPart, PromptsPart, QuotasPart, AccountsPart, ProxyPart },
+  components: { ClientsPart, KeysPart, WebhooksPart, RemindersPart, ReposPart, McpPart, BackendsPart, RuntimePart, ExtensionsPart, PromptsPart, QuotasPart, AccountsPart, ProxyPart },
   props: {
     session: { type: Object, required: true },
     health: { type: Object, default: null },
   },
+  emits: ["session"],
   setup(props) {
     const { account, isAdmin } = useAccount(props);
     const { pendingCount, loadUsers } = useUsers();
@@ -66,6 +70,7 @@ const ConfigPanel = {
       ...(props.session.webhooks ? [{ id: "webhooks", label: "Webhooks" }] : []),
       ...(props.session.reminders ? [{ id: "reminders", label: "Rappels" }] : []),
       ...(props.session.repos ? [{ id: "repos", label: "Dépôts" }] : []),
+      ...(props.session.mcp_accounts ? [{ id: "mcp", label: "MCP" }] : []),
       ...(props.session.backends ? [{ id: "backends", label: "Backends" }] : []),
       ...(props.session.executor ? [{ id: "runtime", label: "Exécution" }] : []),
       ...(!account.value || isAdmin.value ? [{ id: "quotas", label: "Quotas" }] : []),
@@ -118,6 +123,7 @@ export default ConfigPanel;
     <webhooks-part v-else-if="part === 'webhooks'" :session="session"></webhooks-part>
     <reminders-part v-else-if="part === 'reminders'"></reminders-part>
     <repos-part v-else-if="part === 'repos'"></repos-part>
+    <mcp-part v-else-if="part === 'mcp'" @session="$emit('session')"></mcp-part>
     <backends-part v-else-if="part === 'backends'" :session="session"></backends-part>
     <runtime-part v-else-if="part === 'runtime'"></runtime-part>
     <div class="config-keys" v-else-if="part === 'memory'">
@@ -127,6 +133,7 @@ export default ConfigPanel;
     <extensions-part v-else-if="part === 'extensions'"></extensions-part>
     <prompts-part v-else-if="part === 'prompts'"></prompts-part>
     <accounts-part v-else-if="part === 'accounts'" :session="session"></accounts-part>
-    <proxy-part v-else-if="part === 'proxy'" :session="session"></proxy-part>
+    <proxy-part v-else-if="part === 'proxy'" :session="session"
+                @session="$emit('session')"></proxy-part>
   </div>
 </template>

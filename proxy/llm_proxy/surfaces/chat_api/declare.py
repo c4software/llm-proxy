@@ -7,6 +7,7 @@ pour le backend.
 import fnmatch
 
 from ... import tools
+from ...tools import mcp
 from ...tools.contract import ToolName
 
 from .common import ALWAYS, ALWAYS_EXCEPT, SERVER, Context, Refused
@@ -98,6 +99,13 @@ def prepare(payload: dict, hosted, kinds, always=()) -> Context:
             out.append(t)
             continue
         found = hosted.for_kind(kind) if hosted else []
+        server = mcp.find(kind.removeprefix(SERVER)) if kind.startswith(SERVER) \
+            else None
+        if not found and server is not None and server.per_account and server.enabled:
+            raise Refused(
+                f"serveur MCP «{server.name}» à jeton par compte : ce compte n'y "
+                f"a pas de jeton ni d'outil (Configuration → MCP), ou sa clé "
+                f"n'a pas droit à ce serveur")
         if not found:
             raise Refused(
                 f"outil hébergé «{kind}» déclaré mais désactivé ou non offert "

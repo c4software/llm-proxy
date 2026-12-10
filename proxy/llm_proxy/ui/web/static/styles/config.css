@@ -120,6 +120,11 @@ a.btn { display: inline-block; text-decoration: none; }
 .item-form { display: flex; flex-direction: column; gap: 12px; padding: 4px 18px 18px; max-width: 720px; }
 .item-form > label:not(.check), .item-form fieldset { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .item-form fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0; }
+.item-form h3 { margin: 0; font-size: 14px; }
+.item-form details label { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 13px; }
+.item-form details label.check { flex-direction: row; }
+.mcp-tools { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 4px; }
+.mcp-tools li { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .item-form legend { font-size: 12.5px; color: var(--muted); padding: 0 4px; }
 .item-form fieldset .note { padding: 0; }
 .model-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 12px; max-height: 320px; overflow-y: auto; }

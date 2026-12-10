@@ -122,6 +122,13 @@ def _unmask(node, known: dict):
     return node
 
 
+def unmask(node, raw: dict):
+    """`node` (une valeur venue de la page) avec chaque masque remplacé
+    par la valeur du fichier `raw` qu'il désigne. Invalid : un masque qui
+    n'en désigne aucune."""
+    return _unmask(node, _strings(raw, {}))
+
+
 def _changes(raw: dict, new: dict, path: tuple[str, ...]) -> tuple[dict, list]:
     sets: dict[tuple, object] = {}
     deletes: list[tuple] = [path + (k,) for k in raw if k not in new]
