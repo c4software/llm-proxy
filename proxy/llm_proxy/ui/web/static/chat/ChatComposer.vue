@@ -71,7 +71,14 @@ export default {
     // est un choix gardé par ce navigateur, que ConfigPanel suit).
     const configPart = VueUse.useLocalStorage("llm-proxy-config-part", "clients");
     function openMcp() { configPart.value = "mcp"; emit("update:toolsOpen", false); }
-    return { textarea, num, size, kTokens: Compact.kTokens, AUTO_AT: Compact.AUTO_AT, openMcp };
+    // Un serveur MCP : son nombre d'outils (la liste au survol), pas
+    // leurs noms, qui allongent le menu ; un autre groupe : ses outils.
+    function toolsHint(g) {
+      if (!g.type.startsWith("mcp:")) return g.tools.join(", ");
+      return g.tools.length === 1 ? g.tools[0] : `${g.tools.length} outils`;
+    }
+    return { textarea, num, size, kTokens: Compact.kTokens, AUTO_AT: Compact.AUTO_AT, openMcp,
+             toolsHint };
   },
 };
 </script>
@@ -162,11 +169,12 @@ export default {
             <p class="menu-head">Proxy</p>
             <label role="menuitemcheckbox" v-for="g in hostedShown" :key="g.type"
                    :aria-checked="String(hostedOn(g))"
-                   :title="current.incognito && g.type === 'memory' ? 'Pas de mémoire en incognito' : ''">
+                   :title="current.incognito && g.type === 'memory' ? 'Pas de mémoire en incognito'
+                     : g.type.startsWith('mcp:') ? g.tools.join(', ') : ''">
               <input type="checkbox" :checked="hostedOn(g)" @change="$emit('toggle-tool', g.type)"
                      :disabled="current.incognito && g.type === 'memory'">
               <span>{{ g.label }}<small>{{ current.incognito && g.type === 'memory'
-                ? "pas de mémoire en incognito" : g.tools.join(", ") }}<template v-if="g.specs">
+                ? "pas de mémoire en incognito" : toolsHint(g) }}<template v-if="g.specs">
                 · ≈ {{ kTokens(hostedCost(g)) }} tokens</template></small></span></label>
             <a role="menuitem" class="menu-pending" v-for="n in mcpPending" :key="'mcp:' + n"
                href="#config" @click="openMcp" title="Ce serveur attend votre jeton (Configuration → MCP)">
