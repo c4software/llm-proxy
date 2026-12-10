@@ -22,14 +22,12 @@ import { call } from "../lib/http.js";
 import { useCopy, download } from "../lib/files.js";
 import { randomKey, useCatalog } from "./shared.js";
 import { TOOL_LIST, newForm, prefillForm, buildProxy } from "./proxy/form.js";
-import McpServers from "./proxy/McpServers.vue";
 import { advancedRows, parseAdv, docHtml } from "./proxy/advanced.js";
 import { PROVIDERS, providerBackend, buildOverride } from "./proxy/providers.js";
 
 const { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } = Vue;
 
 const ProxyPart = {
-  components: { McpServers },
   emits: ["session"],
   props: { session: { type: Object, required: true } },
   setup(props, { emit }) {
@@ -84,8 +82,8 @@ const ProxyPart = {
           ? await call("POST", "/ui/config/save", { toml: settings.text, base: settings.base })
           : await call("POST", "/ui/config/reload", {});
         await resetProxy();
-        // Un serveur MCP à jeton par compte ajouté ou retiré : l'onglet
-        // MCP des comptes en dépend (session.mcp_accounts).
+        // Un serveur MCP partagé ajouté ou retiré (Avancé) : l'onglet MCP
+        // en dépend (session.mcp).
         emit("session");
       } catch (e) {
         reloaded.error = e.message;
@@ -179,9 +177,6 @@ const ProxyPart = {
       if (error || JSON.stringify(value) === JSON.stringify(row.orig)) return [];
       // Un backend retiré du formulaire ne revient pas par ses réglages avancés.
       if (row.path[0] === "backends" && !backendNames.value.has(row.path[1])) return [];
-      // De même pour un serveur MCP retiré.
-      if (row.path[0] === "tools" && row.path[1] === "mcp" && row.path.length > 3
-          && !px.mcp.some((s) => s.name === row.path[2])) return [];
       return [{ path: row.path, value }];
     }));
     // Le filtre cherche dans le chemin ET dans la description (« relais »
@@ -210,7 +205,6 @@ const ProxyPart = {
     const SECTIONS = [
       { id: "acces", label: "Accès" }, { id: "backends", label: "Backends" },
       { id: "surfaces", label: "Surfaces" }, { id: "outils", label: "Outils" },
-      { id: "mcp", label: "Serveurs MCP" },
       { id: "partage", label: "Partage équitable" }, { id: "comptes", label: "Comptes (OIDC)" },
       { id: "divers", label: "Divers" }, { id: "avance", label: "Avancé" },
       { id: "fichier", label: "Fichier complet", sep: true }, { id: "env", label: ".env" },
@@ -260,7 +254,6 @@ export default ProxyPart;
           <hr v-if="sct.sep">
           <button type="button" :aria-current="activeSection === sct.id ? 'true' : null"
                   @click="goTo(sct.id)">{{ sct.label }}<span class="count" v-if="sct.id === 'backends'">{{ px.backends.length }}</span><span
-                  class="count" v-else-if="sct.id === 'mcp' && px.mcp.length">{{ px.mcp.length }}</span><span
                   class="count" v-else-if="sct.id === 'avance' && advanced.length">{{ advanced.length }}</span></button>
         </template>
       </nav>
@@ -423,10 +416,6 @@ export default ProxyPart;
             <label class="field"><span>Présentés d'office ([chat].always)</span>
               <input v-model="px.always" placeholder="web_search, web_fetch" spellcheck="false" class="mono"></label>
           </div>
-        </section>
-        <section class="panel proxy-section" id="px-mcp" data-section="mcp">
-          <div class="panel-head"><h2>Serveurs MCP</h2></div>
-          <mcp-servers :servers="px.mcp" :revision="settings.base"></mcp-servers>
         </section>
         <section class="panel proxy-section" id="px-partage" data-section="partage">
           <div class="panel-head"><h2>Partage équitable</h2></div>

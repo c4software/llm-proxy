@@ -63,8 +63,10 @@ Rangé en parties :
   tool.py        l'outil hébergé d'un outil MCP (McpTool)
   link.py        une connexion : en-têtes, ère, session, requêtes
   server.py      un serveur : ses liens, découverte, appels, veille
-  registry.py    les serveurs ensemble : chargement, démarrage,
+  registry.py    les serveurs partagés ensemble : chargement, démarrage,
                  réconciliation, état
+  personal.py    les serveurs personnels des comptes ([user_mcp]) : hors
+                 du registre, servis à leur compte seul
 """
 
 from .protocol import (  # noqa: F401
@@ -98,6 +100,7 @@ from .link import (  # noqa: F401
 from .server import (  # noqa: F401
     Server,
 )
+from . import personal  # noqa: F401
 from .registry import (  # noqa: F401
     SERVERS,
     _TASKS,

@@ -1,16 +1,20 @@
 """
-Un SERVEUR MCP de la configuration : ses réglages, ses liens (link.py),
-la découverte de ses outils, leurs appels, et sa veille (rafraîchissement,
-reprise après panne).
+Un SERVEUR MCP : ses réglages, ses liens (link.py), la découverte de ses
+outils, leurs appels, et sa veille (rafraîchissement, reprise après
+panne).
 
-Deux sortes de serveurs :
-  * ordinaire : un lien, aux en-têtes de la configuration ; une liste
-    d'outils, la même pour tous ;
-  * à JETON PAR COMPTE (`per_account`) : chaque compte branche son jeton
-    (storage/mcp_tokens.py, Configuration → MCP). Un lien par compte, une
-    liste d'outils et des définitions PAR COMPTE (`seen`, `defs`) : un
-    compte ne voit que ce que le serveur liste pour son jeton, et rien de
-    ce qu'il liste pour un autre.
+Trois sortes de serveurs :
+  * PARTAGÉ ordinaire ([tools.mcp.<nom>]) : un lien, aux en-têtes de la
+    configuration ; une liste d'outils, la même pour tous ;
+  * PARTAGÉ à JETON PAR COMPTE (`per_account`) : chaque compte branche son
+    jeton (storage/mcp_tokens.py, Configuration → MCP). Un lien par
+    compte, une liste d'outils et des définitions PAR COMPTE (`seen`,
+    `defs`) : un compte ne voit que ce que le serveur liste pour son
+    jeton, et rien de ce qu'il liste pour un autre ;
+  * PERSONNEL (`owner` posé : personal.py, storage/mcp_servers.py) : celui
+    d'un compte, comme un ordinaire (un lien, une liste), mais servi à ce
+    compte seul, et ses outils restent HORS du registre global — deux
+    comptes peuvent avoir chacun leur `docs_search`.
 """
 
 import asyncio
@@ -31,13 +35,13 @@ from .protocol import (
     MAX_TOOLS,
     MIN_GAP,
     REFRESH,
-    RESERVED,
     TIMEOUT,
     TRANSPORT,
     USER_AGENT,
-    _NAME,
-    TOKEN,
+    NAME,
+    credential,
     definition,
+    header_name,
     Failure,
     function_name,
     _clean,
@@ -71,14 +75,10 @@ def _names(table: dict, key: str, name: str) -> list[str]:
 
 def _header(key, where: str) -> str:
     """Un nom d'en-tête que la configuration peut poser."""
-    key = str(key)
-    if not TOKEN.fullmatch(key):
-        raise SystemExit(f"{where} : nom d'en-tête invalide «{key}»")
-    if key.lower() in RESERVED or key.lower() == "user-agent" \
-            or key.lower().startswith("mcp-"):
-        raise SystemExit(f"{where} : l'en-tête «{key}» est posé par "
-                         f"le proxy, il ne se configure pas")
-    return key
+    try:
+        return header_name(key)
+    except ValueError as exc:
+        raise SystemExit(f"{where} : {exc}") from None
 
 
 class Server:
@@ -86,15 +86,28 @@ class Server:
     les outils qu'il a apportés au registre. `common` : les valeurs simples
     de [tools.mcp], défauts de ses réglages."""
 
-    def __init__(self, name: str, table: dict, transport=None, common=None):
-        where = f"{config.CONFIG_PATH} : [tools.mcp.{name}]"
-        if not _NAME.fullmatch(name):
+    def __init__(self, name: str, table: dict, transport=None, common=None,
+                 owner: str | None = None, taken=None):
+        """`owner` : le compte d'un serveur PERSONNEL ; `taken(nom)` : le
+        nom de fonction est-il déjà pris pour ce compte (personal.py)."""
+        where = f"{config.CONFIG_PATH} : [tools.mcp.{name}]" if owner is None \
+            else f"serveur MCP «{name}» du compte"
+        if not NAME.fullmatch(name):
             raise SystemExit(f"{where} : nom de serveur invalide (lettres, "
                              f"chiffres, «_», «-» ; 32 caractères au plus)")
         common = common or {}
         table = {**{k: v for k, v in common.items()
                     if k in ("timeout", "refresh", "max_tools")}, **table}
         self.name = name
+        self.owner, self.taken = owner, taken
+        # Un personnel : les outils que son compte a coupés ; `blocked` : son
+        # nom est pris par un serveur partagé (personal.reconcile).
+        self.disabled: frozenset = frozenset()
+        self.blocked = False
+        self.next_at: float | None = 0.0     # personnel : prochaine découverte
+        self.failures = 0
+        self.row = ""                        # personnel : sa ligne en base
+        self.on_change = None                # personnel : réveille sa veille
         self.enabled = bool(table.get("enabled", True))
         self.url = str(table.get("url") or "")
         try:
@@ -129,8 +142,8 @@ class Server:
                 self.missing.append(key)
             else:
                 self.headers[key] = value
-        self.prefix = str(table.get("prefix", name))
-        if self.prefix and not _NAME.fullmatch(self.prefix):
+        self.prefix = str(table.get("prefix", name)) if owner is None else name
+        if self.prefix and not NAME.fullmatch(self.prefix):
             raise SystemExit(f"{where} : `prefix` invalide (lettres, "
                              f"chiffres, «_», «-» ; ou «» pour aucun)")
         # Motifs sur le nom de l'outil CHEZ LE SERVEUR (`get_*`) : `tools`
@@ -193,7 +206,7 @@ class Server:
         self._stale, self.first = asyncio.Event(), asyncio.Event()
         self._locks.clear()
         if not self.per_account:
-            self.shared = Link(self, self.headers)
+            self.shared = Link(self, self.headers, self.owner)
             self.shared.open()
 
     async def close(self) -> None:
@@ -215,6 +228,9 @@ class Server:
         nommé) : avance la prochaine découverte."""
         if owner is not None and owner in self.due:
             self.due[owner] = (0.0, self.due[owner][1])
+        self.next_at = 0.0
+        if self.on_change is not None:
+            self.on_change()
         if self._stale is not None:
             self._stale.set()
 
@@ -243,6 +259,15 @@ class Server:
         if tool is not None:
             return tool
         name = function_name(self.prefix, remote)
+        if self.owner is not None:
+            # Personnel : hors du registre ; un nom pris (un outil du proxy,
+            # un autre de ses serveurs) l'écarte.
+            if self.taken is not None and self.taken(name, self):
+                self.say(("name", remote), "MCP %s : outil %r écarté — le nom "
+                         "de fonction %s est déjà pris", self.name, remote[:80], name)
+                return None
+            tool = self.tools[remote] = McpTool(self, remote, name)
+            return tool
         old = next((t for t in registry.REGISTRY if t.name == name), None)
         if isinstance(old, McpTool) and not old.enabled:
             old.adopt(self, remote)
@@ -322,6 +347,9 @@ class Server:
         return self.seen.get(owner, frozenset()) - self.holders[owner]
 
     def shows(self, remote: str, owner: str | None) -> bool:
+        if self.owner is not None:
+            return owner == self.owner and not self.blocked \
+                and remote not in self.disabled
         return not self.per_account or remote in self.visible(owner)
 
     def live(self) -> list[McpTool]:
@@ -379,7 +407,8 @@ class Server:
         token = await asyncio.to_thread(mcp_tokens.token, owner, self.name)
         if token is None:
             return None
-        link = Link(self, {**self.headers, self.account_header: self._bearer(token)}, owner)
+        link = Link(self, {**self.headers,
+                           self.account_header: credential(self.account_header, token)}, owner)
         link.open()
         self.links[owner] = link
         while len(self.links) > MAX_LINKS:
@@ -453,37 +482,34 @@ class Server:
         if owner in self.holders:
             self.holders[owner] = disabled
 
-    def _bearer(self, token: str) -> str:
-        """La valeur de l'en-tête du jeton d'un compte."""
-        return f"Bearer {token}" if self.account_header.lower() == "authorization" \
-            else token
-
-    # ── essai (la page de l'admin) ──────────────────────────────────────
+    # ── essai (l'assistant de la page) ──────────────────────────────────
 
     async def probe(self, token: str | None = None) -> dict:
         """Un essai de ces réglages avant de les enregistrer : la liste des
-        outils, demandée sur un lien à part, avec `token` pour un serveur
-        à jeton par compte. Rien n'est publié ni gardé. Rend {ok, era,
-        protocol, tools: [{name, description, kept}], error} — `kept` :
-        retenu par `tools`/`exclude`."""
+        outils, demandée sur un lien à part (avec `token`, la clé d'un
+        compte, pour un serveur à jeton par compte). Rien n'est publié ni
+        gardé. Rend {ok, needs_auth (le serveur refuse : 401/403), era,
+        protocol, server_name (le nom qu'il se donne), tools: [{name,
+        description, kept}], error} — `kept` : retenu par `tools` /
+        `exclude`."""
         headers = dict(self.headers)
-        if self.per_account:
-            if not token:
-                return {"ok": False, "error": "a token is needed to test a server "
-                                              "with per-account tokens."}
-            headers[self.account_header] = self._bearer(token)
-        link = Link(self, headers, "" if self.per_account else None)
+        if self.per_account and token:
+            headers[self.account_header] = credential(self.account_header, token)
+        link = Link(self, headers, "" if self.per_account or self.owner else None)
         link.open()
         try:
             async with asyncio.timeout(self.timeout):
                 found = await link.list_tools()
             era, version = link.era, link.version
         except (Failure, TimeoutError) as exc:
-            return {"ok": False, "error": getattr(exc, "message", "") or "no answer in time."}
+            status = getattr(exc, "status", 0)
+            return {"ok": False, "needs_auth": status in (401, 403),
+                    "server_name": link.server_name,
+                    "error": getattr(exc, "message", "") or "no answer in time."}
         finally:
             await link.close()
         listed = [t for t in found if isinstance(t.get("name"), str) and t["name"]]
-        return {"ok": True, "era": era, "protocol": version, "error": "",
+        return {"ok": True, "needs_auth": False, "era": era, "protocol": version, "server_name": link.server_name, "error": "",
                 "tools": [{"name": _clean(t["name"], 128),
                            "description": _clean(t.get("description") or t.get("title"), 300),
                            "kept": self._wanted(t["name"])} for t in listed]}
@@ -494,6 +520,10 @@ class Server:
                       extra: dict | None = None, owner: str | None = None) -> dict:
         """Une requête au serveur, pour ce compte s'il est à jeton par
         compte. Lève Failure."""
+        if self.owner is not None and owner != self.owner:
+            # Défense en profondeur : le serveur d'un compte ne sert que lui.
+            raise Failure("unavailable", f"the MCP server {self.name} is not "
+                                         f"available for this account.")
         if not self.per_account:
             if self.shared is None:
                 raise Failure("unavailable", f"the MCP server {self.name} is "

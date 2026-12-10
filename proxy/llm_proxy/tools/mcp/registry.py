@@ -10,6 +10,7 @@ import asyncio
 from ...core import config, reload
 from ...core.settings import log
 
+from . import personal
 from .protocol import KIND, STARTUP_WAIT, function_name
 from .server import Server
 
@@ -76,6 +77,8 @@ async def start(servers=None, transport=None) -> None:
     await stop()
     for server in SERVERS if servers is None else servers:
         _keep(server, transport)
+    # Les serveurs personnels : leur veille, sans l'attendre.
+    personal.start(s.name for s in SERVERS)
     started = [s for s in _RUNNING.values() if s.enabled]
     if not started:
         return
@@ -92,6 +95,7 @@ async def start(servers=None, transport=None) -> None:
 async def stop() -> None:
     """À appeler à l'ARRÊT de l'application : arrête les découvertes,
     ferme les liens. Les outils restent au registre, désactivés."""
+    await personal.stop()
     for name in list(_TASKS):
         server = await _halt(name)
         if server is not None:
@@ -141,14 +145,19 @@ async def reconcile() -> None:
             old.removed = True
             await old.close()
             log.info("MCP %s : retiré de la configuration", name)
+    # Un nom partagé ajouté ou retiré, des réglages communs changés : les
+    # serveurs personnels suivent.
+    await personal.reconcile(s.name for s in SERVERS)
 
 
 reload.after("tools.mcp", reconcile)
 
 
-def find(name: str) -> Server | None:
-    """Le serveur de la configuration de ce nom."""
-    return next((s for s in SERVERS if s.name == name), None)
+def find(name: str, owner: str | None = None) -> Server | None:
+    """Le serveur de la configuration de ce nom ; sinon, si `owner` est
+    donné, le serveur personnel de ce compte de ce nom."""
+    found = next((s for s in SERVERS if s.name == name), None)
+    return found if found is not None or owner is None else personal.find(owner, name)
 
 
 def accounts() -> list[Server]:
@@ -157,9 +166,11 @@ def accounts() -> list[Server]:
 
 
 async def forget_owner(owner: str) -> None:
-    """Un compte bloqué : plus aucun de ses liens ni de ses listes."""
+    """Un compte bloqué : plus aucun de ses liens ni de ses listes, ses
+    serveurs personnels fermés."""
     for server in accounts():
         await server.forget(owner)
+    await personal.forget(owner)
 
 
 def configured(tool) -> bool:

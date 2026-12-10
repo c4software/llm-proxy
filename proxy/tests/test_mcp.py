@@ -20,7 +20,9 @@ from llm_proxy import app, tools
 from llm_proxy.access import auth, fairshare
 from llm_proxy.core import config, identity, reload
 from llm_proxy.surfaces import anthropic_api, chat_api, responses_api
-from llm_proxy.tools import mcp
+from llm_proxy.storage import mcp_servers
+from llm_proxy.tools import mcp, web_search
+from llm_proxy.tools.mcp import personal
 
 URL = "http://mcp.test/mcp"
 HOSTED = tools.Hosted           # le vrai : la fixture `proxy` le remplace
@@ -892,13 +894,14 @@ def test_rechargement_ajoute_modifie_retire_un_serveur(monkeypatch):
     assert order[:2] == ["tools/call", "DELETE"], order   # fermé APRÈS l'appel lent
 
 
-# ── l'admin essaie un serveur avant de l'enregistrer ────────────────────
+# ── l'assistant essaie un serveur avant de l'enregistrer ───────────────
 
 def test_essayer_un_serveur_sans_rien_enregistrer(idp, monkeypatch):
-    """Configuration → Proxy, « Tester » : la liste des outils que le
-    serveur donne avec ces réglages (un secret déjà écrit revient masqué
-    et part avec sa valeur), ou l'erreur ; rien n'est écrit ni publié. Un
-    admin seulement."""
+    """Configuration → MCP, l'assistant : la liste des outils que le
+    serveur donne avec ces réglages, ou l'erreur (dont « demande une
+    clé ») ; rien n'est écrit ni publié. Un partagé se teste avec sa clé
+    gardée (jamais renvoyée à la page) — sauf si l'adresse change
+    d'origine. Un compte ordinaire n'essaie rien sans [user_mcp]."""
     fake = FakeMcp(defs=(SEARCH, READ))
     everywhere(monkeypatch, mcp, "TRANSPORT", httpx2.MockTransport(fake))
     alice, bob, _ = admin_and_user(idp)
@@ -907,38 +910,109 @@ def test_essayer_un_serveur_sans_rien_enregistrer(idp, monkeypatch):
         fh.write(f'\n[tools.mcp.docs]\nurl = "{URL}"\n'
                  f'headers = {{ Authorization = "Bearer s3cret" }}\n')
     before = open(path, encoding="utf-8").read()
-    shown = alice.get("/ui/config").json()["toml"]
-    mask = next(line.split(" = ", 1)[1].strip('"') for line in shown.splitlines()
-                if line.startswith("Authorization"))
 
-    def essai(client, server, **more):
-        return client.post("/ui/mcp/test", json={"name": "docs", "server": server, **more})
+    def essai(client, **body):
+        return client.post("/ui/mcp/probe", json={"url": URL, **body})
 
-    r = essai(alice, {"url": URL, "exclude": ["page.read"], "headers": {"Authorization": mask}})
+    r = essai(alice, shared="docs", auth="common", header="Authorization")
     assert r.status_code == 200, r.text
-    assert r.json() | {"tools": None} == {"ok": True, "era": "modern", "protocol": mcp.MODERN,
-                                          "error": "", "tools": None}
-    assert [(t["name"], t["kept"]) for t in r.json()["tools"]] \
-        == [("search", True), ("page.read", False)]
+    assert r.json() | {"tools": None} == {
+        "ok": True, "needs_auth": False, "era": "modern", "protocol": mcp.MODERN,
+        "server_name": "", "error": "", "tools": None}
+    assert [t["name"] for t in r.json()["tools"]] == ["search", "page.read"]
     assert fake.seen[-1][1]["authorization"] == "Bearer s3cret"
+    assert "s3cret" not in r.text
+    # Autre origine : la clé gardée ne part pas.
+    moved = essai(alice, url="http://ailleurs.test/mcp", shared="docs", auth="common",
+                  header="Authorization")
+    assert moved.status_code == 400
 
     fake.tokens = {"Bearer tok-a": [SEARCH]}
-    sans = essai(alice, {"url": URL, "per_account": True}).json()
-    avec = essai(alice, {"url": URL, "per_account": True}, token="tok-a").json()
-    assert (sans["ok"], avec["ok"], [t["name"] for t in avec["tools"]]) \
-        == (False, True, ["search"])
-    assert "refused the token" in essai(alice, {"url": URL, "per_account": True},
-                                        token="autre").json()["error"]
+    sans = essai(alice, auth="account").json()
+    avec = essai(alice, auth="account", key="tok-a").json()
+    assert (sans["ok"], sans["needs_auth"], avec["ok"], [t["name"] for t in avec["tools"]]) \
+        == (False, True, True, ["search"])
     fake.down = True
-    assert "unreachable" in essai(alice, {"url": URL}).json()["error"]
-    for label, server in {"sans url": {}, "url": {"url": "stdio://x"},
-                          "en-tête": {"url": URL, "headers": {"Host": "x"}},
-                          "masque inconnu": {"url": URL, "headers": {
-                              "X": "••• masqué 0123456789 •••"}}}.items():
-        assert essai(alice, server).status_code == 400, label
-    assert essai(bob, {"url": URL}).status_code == 403
+    assert "unreachable" in essai(alice).json()["error"]
+    for label, body in {"url": {"url": "stdio://x"},
+                        "en-tête": {"auth": "common", "header": "Host", "key": "k"},
+                        "auth": {"auth": "oauth"}}.items():
+        assert essai(alice, **body).status_code == 400, label
+    assert essai(bob, shared="docs").status_code == 403
+    assert essai(bob).status_code == 404                  # [user_mcp] inactif
     assert open(path, encoding="utf-8").read() == before
     assert tools.REGISTRY == [] and not mcp.find("docs")
+
+
+def test_l_admin_ecrit_un_serveur_partage_depuis_l_onglet(idp, stats_db, monkeypatch):
+    """« Pour tous les comptes » : la table [tools.mcp.<nom>] est écrite
+    dans config.toml (ses autres clés gardées), rechargée et servie ; la
+    page relit ses réglages sans la clé. Un compte ordinaire : 403 ; un
+    fichier changé entre-temps : 409 ; retiré, le serveur n'est plus."""
+    fake = FakeMcp(defs=(SEARCH,))
+    everywhere(monkeypatch, mcp, "TRANSPORT", httpx2.MockTransport(fake))
+    alice, bob, _ = admin_and_user(idp)
+    path = config.CONFIG_PATH
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(f'\n[tools.mcp.docs]\nurl = "{URL}"\ntimeout = 12\n')
+    # Une seule boucle pour toutes les requêtes, comme le proxy : la veille
+    # lancée par un rechargement est arrêtée par le suivant.
+    with alice:
+        base = alice.get("/ui/mcp").json()["base"]
+        body = {"base": base, "url": URL, "auth": "common", "header": "Authorization",
+                "key": "s3cret", "extra": {"X-Equipe": "bleue"}}
+        assert bob.put("/ui/mcp/shared/docs", json=body).status_code == 403
+        r = alice.put("/ui/mcp/shared/docs", json=body)
+        assert r.status_code == 200, r.text
+        written = open(path, encoding="utf-8").read()
+        assert 'Authorization = "Bearer s3cret"' in written and "timeout = 12" in written
+        assert mcp.find("docs") is not None
+        seen = alice.get("/ui/mcp").json()
+        entry = next(s for s in seen["shared"] if s["name"] == "docs")
+        assert entry["settings"] | {"exclude": None} == {
+            "url": URL, "auth": "common", "header": "Authorization", "extra": ["X-Equipe"],
+            "account_help": "", "exclude": None, "enabled": True}
+        assert "s3cret" not in alice.get("/ui/mcp").text + bob.get("/ui/mcp").text
+        # La clé gardée : redonner la même adresse suffit.
+        r = alice.put("/ui/mcp/shared/docs", json={**body, "base": seen["base"], "key": "",
+                                                    "extra": {"X-Equipe": ""}})
+        assert r.status_code == 200, r.text
+        assert 'Authorization = "Bearer s3cret"' in open(path, encoding="utf-8").read()
+        assert alice.put("/ui/mcp/shared/docs", json=body).status_code == 409     # base périmée
+        r = alice.delete("/ui/mcp/shared/docs", params={"base": r.json()["base"]})
+        assert r.status_code == 200, r.text
+        assert "\n[tools.mcp.docs]" not in open(path, encoding="utf-8").read()
+        assert mcp.find("docs") is None
+
+
+def test_un_partage_modifie_garde_ses_valeurs_telles_qu_ecrites(idp, stats_db, monkeypatch):
+    """Modifier un partagé sans redonner sa clé ni ses en-têtes (couper un
+    outil pour tous) garde leurs valeurs telles qu'écrites : un « Basic … »
+    n'est ni refusé ni préfixé, un ${VAR} reste un renvoi au .env. Un
+    en-tête qui n'est pas une clé reste un en-tête supplémentaire."""
+    fake = FakeMcp(defs=(SEARCH,))
+    everywhere(monkeypatch, mcp, "TRANSPORT", httpx2.MockTransport(fake))
+    alice, _, _ = admin_and_user(idp)
+    path = config.CONFIG_PATH
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(f'\n[tools.mcp.wiki]\nurl = "{URL}"\nheaders = {{ Authorization = '
+                 f'"Basic YWJj", "X-Tenant" = "${{WIKI_TENANT}}" }}\n')
+    with alice:
+        assert alice.post("/ui/config/reload", json={}).status_code == 200
+        seen = alice.get("/ui/mcp").json()
+        entry = next(s for s in seen["shared"] if s["name"] == "wiki")
+        assert (entry["settings"]["header"], entry["settings"]["extra"]) \
+            == ("Authorization", ["X-Tenant"])
+        r = alice.put("/ui/mcp/shared/wiki", json={
+            "base": seen["base"], "url": URL, "auth": "common", "header": "Authorization",
+            "key": "", "extra": {"X-Tenant": ""}, "exclude": ["search"]})
+        assert r.status_code == 200, r.text
+        written = open(path, encoding="utf-8").read()
+        alice.delete("/ui/mcp/shared/wiki", params={"base": r.json()["base"]})
+    wiki = written[written.index("[tools.mcp.wiki]"):]
+    for line in ('Authorization = "Basic YWJj"', 'X-Tenant = "${WIKI_TENANT}"',
+                 'exclude = ["search"]'):
+        assert line in wiki, (line, wiki[:300])
 
 
 # ── jeton par compte ────────────────────────────────────────────────────
@@ -985,11 +1059,11 @@ def test_chaque_compte_ses_outils_sa_description_et_son_jeton(comptes):
     que seul A voit n'existe pas pour B — même refus qu'un nom inconnu, et
     absent de ce que B peut déclarer ; C, sans jeton, ne voit rien."""
     pages, fake = comptes.pages, comptes.fake
-    r = pages["a"].put("/ui/mcp/docs", json={"token": "tok-a"})
+    r = pages["a"].put("/ui/mcp/shared/docs/token", json={"token": "tok-a"})
     assert r.status_code == 200, r.text
     assert [t["name"] for t in r.json()["server"]["tools"]] == ["search", "page.read"]
     # « Bearer » collé par l'utilisateur : retiré, le proxy le pose.
-    r = pages["b"].put("/ui/mcp/docs", json={"token": "Bearer tok-b"})
+    r = pages["b"].put("/ui/mcp/shared/docs/token", json={"token": "Bearer tok-b"})
     assert [t["name"] for t in r.json()["server"]["tools"]] == ["search"]
 
     assert outils(comptes, "sk-a") == {
@@ -1019,23 +1093,23 @@ def test_chaque_compte_ses_outils_sa_description_et_son_jeton(comptes):
                          tools.Hosted(), tools.kinds())
     assert "Configuration → MCP" in str(exc.value)
     fairshare.CLIENT.set(None)
-    assert pages["a"].get("/ui/session").json()["mcp_accounts"] is True
+    assert pages["a"].get("/ui/session").json()["mcp"]["shared"] is True
 
 
 def test_un_compte_ne_touche_pas_au_jeton_d_un_autre(comptes, caplog):
     """B ne voit pas le jeton de A, ne le coupe pas, ne le retire pas ; le
     jeton ne sort par aucune réponse ni par le journal."""
     pages = comptes.pages
-    pages["a"].put("/ui/mcp/docs", json={"token": "tok-a"})
-    seen_by_b = pages["b"].get("/ui/mcp").json()["servers"]
+    pages["a"].put("/ui/mcp/shared/docs/token", json={"token": "tok-a"})
+    seen_by_b = pages["b"].get("/ui/mcp").json()["shared"]
     assert seen_by_b == [{
-        "name": "docs", "configured": True, "connected": False,
-        "help": "Jeton : Profil → Jetons.", "header": "Authorization",
-        "enabled": True, "tools": [], "created": None, "last_used": None,
-        "last_error": ""}]
-    assert pages["b"].patch("/ui/mcp/docs", json={"disabled": ["search"]}).status_code == 404
-    assert pages["b"].delete("/ui/mcp/docs").json()["deleted"] is False
-    own = pages["a"].get("/ui/mcp").json()["servers"][0]
+        "name": "docs", "configured": True, "connected": False, "auth": "account",
+        "host": "mcp.test", "help": "Jeton : Profil → Jetons.",
+        "header": "Authorization", "enabled": True, "tools": [], "up": None,
+        "protocol": None, "created": None, "last_used": None, "last_error": ""}]
+    assert pages["b"].patch("/ui/mcp/shared/docs/token", json={"disabled": ["search"]}).status_code == 404
+    assert pages["b"].delete("/ui/mcp/shared/docs/token").json()["deleted"] is False
+    own = pages["a"].get("/ui/mcp").json()["shared"][0]
     assert own["connected"] and all(t["enabled"] for t in own["tools"])
     assert lance(comptes, "sk-a", "docs_search", {"q": "x"}).json()["is_error"] is False
     shown = [pages["a"].get("/ui/mcp").text, comptes.client.get("/healthz").text,
@@ -1047,8 +1121,8 @@ def test_jeton_refuse_par_le_serveur_dit_au_compte_seul(comptes, caplog):
     """Un jeton que le serveur refuse : l'erreur est rendue au compte (sa
     page, le modèle), le jeton gardé ; les autres comptes sont servis."""
     pages = comptes.pages
-    pages["a"].put("/ui/mcp/docs", json={"token": "tok-a"})
-    r = pages["c"].put("/ui/mcp/docs", json={"token": "tok-perime"})
+    pages["a"].put("/ui/mcp/shared/docs/token", json={"token": "tok-a"})
+    r = pages["c"].put("/ui/mcp/shared/docs/token", json={"token": "tok-perime"})
     entry = r.json()["server"]
     assert entry["connected"] and entry["tools"] == []
     assert "refused the token of this account" in entry["last_error"]
@@ -1059,11 +1133,11 @@ def test_jeton_refuse_par_le_serveur_dit_au_compte_seul(comptes, caplog):
 
 def test_jeton_invalide_refuse(comptes):
     for token in ("", "   ", "a b", "é", "x" * 4001, "a\x00b", "a\nb"):
-        r = comptes.pages["a"].put("/ui/mcp/docs", json={"token": token})
+        r = comptes.pages["a"].put("/ui/mcp/shared/docs/token", json={"token": token})
         assert r.status_code == 400, repr(token)
-    assert comptes.pages["a"].put("/ui/mcp/docs", content="tok-a").status_code == 415
-    assert comptes.pages["a"].put("/ui/mcp/autre", json={"token": "t"}).status_code == 404
-    assert comptes.pages["a"].get("/ui/mcp").json()["servers"][0]["connected"] is False
+    assert comptes.pages["a"].put("/ui/mcp/shared/docs/token", content="tok-a").status_code == 415
+    assert comptes.pages["a"].put("/ui/mcp/shared/autre/token", json={"token": "t"}).status_code == 404
+    assert comptes.pages["a"].get("/ui/mcp").json()["shared"][0]["connected"] is False
 
 
 def test_outil_coupe_puis_jeton_retire(comptes):
@@ -1072,14 +1146,14 @@ def test_outil_coupe_puis_jeton_retire(comptes):
     comptes.fake.tokens["Bearer tok-b"] = [SEARCH, READ]
     pages = comptes.pages
     for who in ("a", "b"):
-        pages[who].put("/ui/mcp/docs", json={"token": f"tok-{who}"})
-    r = pages["a"].patch("/ui/mcp/docs", json={"disabled": ["page.read"]})
+        pages[who].put("/ui/mcp/shared/docs/token", json={"token": f"tok-{who}"})
+    r = pages["a"].patch("/ui/mcp/shared/docs/token", json={"disabled": ["page.read"]})
     assert [(t["name"], t["enabled"]) for t in r.json()["server"]["tools"]] \
         == [("search", True), ("page.read", False)]
     assert set(outils(comptes, "sk-a")) == {"docs_search"}
     assert lance(comptes, "sk-a", "docs_page_read").status_code == 404
     assert set(outils(comptes, "sk-b")) == {"docs_search", "docs_page_read"}
-    assert pages["a"].delete("/ui/mcp/docs").json()["deleted"] is True
+    assert pages["a"].delete("/ui/mcp/shared/docs/token").json()["deleted"] is True
     assert outils(comptes, "sk-a") == {}
     assert lance(comptes, "sk-a", "docs_search").status_code == 404
 
@@ -1091,7 +1165,7 @@ def test_compte_bloque_ne_voit_plus_rien(comptes):
     comptes.fake.era = "legacy"
     comptes.fake.tokens["Bearer tok-b"] = [SEARCH]
     for who in ("a", "b"):
-        comptes.pages[who].put("/ui/mcp/docs", json={"token": f"tok-{who}"})
+        comptes.pages[who].put("/ui/mcp/shared/docs/token", json={"token": f"tok-{who}"})
     go(mcp.forget_owner(identity.owner("sk-a")))
     deleted = [h["authorization"] for m, h, _ in comptes.fake.seen if m == "DELETE"]
     assert deleted == ["Bearer tok-a"]
@@ -1109,8 +1183,8 @@ def test_session_heritee_propre_a_chaque_jeton_et_liens_bornes(comptes, monkeypa
     fake.era = "legacy"
     fake.tokens["Bearer tok-b"] = [SEARCH]
     pages = comptes.pages
-    pages["a"].put("/ui/mcp/docs", json={"token": "tok-a"})
-    pages["b"].put("/ui/mcp/docs", json={"token": "tok-b"})   # évince le lien de A
+    pages["a"].put("/ui/mcp/shared/docs/token", json={"token": "tok-a"})
+    pages["b"].put("/ui/mcp/shared/docs/token", json={"token": "tok-b"})   # évince le lien de A
     deleted = [h for m, h, _ in fake.seen if m == "DELETE"]
     assert [h["authorization"] for h in deleted] == ["Bearer tok-a"]
     assert set(outils(comptes, "sk-a")) == {"docs_search", "docs_page_read"}
@@ -1128,6 +1202,194 @@ def test_proxy_ouvert_un_seul_compte(comptes, monkeypatch):
     la page sert aux appels de l'API."""
     monkeypatch.setattr(auth, "PROXY_API_KEYS", [])
     page = TestClient(app.app)
-    assert page.put("/ui/mcp/docs", json={"token": "tok-b"}).status_code == 200
+    assert page.put("/ui/mcp/shared/docs/token", json={"token": "tok-b"}).status_code == 200
     assert set(outils(comptes, "")) == {"docs_search"}
     assert lance(comptes, "", "docs_search", {"q": "x"}).json()["is_error"] is False
+
+
+# ── serveurs personnels ([user_mcp]) ────────────────────────────────────
+# Chaque compte ajoute les siens (Configuration → MCP) : servis à lui seul,
+# hors du registre global — deux comptes peuvent avoir chacun leur `docs`.
+
+@pytest.fixture
+def perso(comptes, monkeypatch):
+    """Les comptes de `comptes`, [user_mcp] actif ; le faux serveur donne
+    à la clé de A search (décrit pour A) et page.read, à celle de B
+    search."""
+    everywhere(monkeypatch, personal, "ENABLED", True)
+    everywhere(monkeypatch, mcp, "TRANSPORT", httpx2.MockTransport(comptes.fake))
+    monkeypatch.setattr(personal, "PERSONAL", {})
+    go(personal.reconcile([]))                # aucun nom partagé pris
+    everywhere(monkeypatch, mcp, "SERVERS", [])
+    comptes.fake.tokens = {"Bearer sec-A-123": [PRIVATE, READ], "Bearer sec-B-456": [SEARCH]}
+    return comptes
+
+
+def ajoute(page, name="docs", key="sec-A-123", **more):
+    return page.post("/ui/mcp/servers", json={"name": name, "url": URL,
+                                               "header": "Authorization", "key": key,
+                                               **more})
+
+
+def test_chaque_compte_son_serveur_du_meme_nom(perso, caplog):
+    """A et B ajoutent chacun un serveur `docs` : chacun voit et appelle
+    SES outils, avec SA clé ; C ne voit rien. Les outils restent hors du
+    registre global, et la clé ne sort par aucune réponse ni le journal."""
+    pages, fake = perso.pages, perso.fake
+    r = ajoute(pages["a"])
+    assert r.status_code == 200, r.text
+    mine = r.json()["server"]
+    assert (mine["up"], [t["function"] for t in mine["tools"]], mine["host"]) \
+        == (True, ["docs_search", "docs_page_read"], "mcp.test")
+    assert ajoute(pages["b"], key="Bearer sec-B-456").status_code == 200
+
+    assert outils(perso, "sk-a") == {"docs_search": PRIVATE["description"],
+                                     "docs_page_read": "Read a page"}
+    assert outils(perso, "sk-b") == {"docs_search": SEARCH["description"]}
+    assert outils(perso, "sk-c") == {}
+    for key, sent in (("sk-a", "Bearer sec-A-123"), ("sk-b", "Bearer sec-B-456")):
+        r = lance(perso, key, "docs_search", {"q": "x"})
+        assert r.json()["is_error"] is False, (key, r.text)
+        assert fake.seen[-1][1]["authorization"] == sent, key
+    assert lance(perso, "sk-b", "docs_page_read").status_code == 404
+    assert lance(perso, "sk-c", "docs_search").status_code == 404
+    assert tools.REGISTRY == []
+    for key, kinds in (("sk-a", {"mcp", "mcp:docs", "docs_page_read"}),
+                       ("sk-c", set())):
+        fairshare.CLIENT.set(identity.owner(key))
+        assert kinds <= tools.kinds() and ("docs_page_read" in tools.kinds()) is bool(kinds), key
+    fairshare.CLIENT.set(None)
+    assert pages["a"].get("/ui/health").json()["tools"]["user_mcp"] \
+        == {"enabled": True, "servers": 2, "up": 2}
+    listed = pages["a"].get("/ui/mcp").json()["personal"]
+    assert [s["name"] for s in listed["servers"]] == ["docs"] and listed["enabled"]
+    shown = [pages["a"].get("/ui/mcp").text, perso.client.get("/healthz").text,
+             pages["a"].get("/ui/health").text, caplog.text]
+    assert not any("sec-A-123" in t for t in shown)
+
+
+def test_un_compte_ne_touche_pas_au_serveur_d_un_autre(perso):
+    """B ne voit pas le serveur de A, ne le modifie, ne le coupe, ne le
+    retire, ni ne l'essaie avec sa clé gardée : 404, comme un inconnu."""
+    pages = perso.pages
+    sid = ajoute(pages["a"]).json()["server"]["id"]
+    assert pages["b"].get("/ui/mcp").json()["personal"]["servers"] == []
+    for label, r in {
+            "put": pages["b"].put(f"/ui/mcp/servers/{sid}",
+                                  json={"name": "x", "url": URL}),
+            "patch": pages["b"].patch(f"/ui/mcp/servers/{sid}", json={"disabled": []}),
+            "probe": pages["b"].post("/ui/mcp/probe", json={
+                "url": URL, "id": sid, "auth": "common", "header": "Authorization"}),
+            "inconnu": pages["a"].put("/ui/mcp/servers/inconnu-0000000000",
+                                      json={"name": "x", "url": URL})}.items():
+        assert r.status_code == 404, label
+    assert pages["b"].delete(f"/ui/mcp/servers/{sid}").status_code == 404
+    assert set(outils(perso, "sk-a")) == {"docs_search", "docs_page_read"}
+
+
+def test_serveur_personnel_modifie_coupe_retire(perso):
+    """La clé gardée sert tant que l'adresse garde son origine (et doit
+    être redonnée sinon) ; un outil coupé disparaît ; le serveur retiré,
+    plus rien."""
+    page = perso.pages["a"]
+    sid = ajoute(page).json()["server"]["id"]
+    r = page.put(f"/ui/mcp/servers/{sid}", json={"name": "wiki", "url": URL,
+                                                 "header": "Authorization"})
+    assert r.status_code == 200, r.text
+    assert set(outils(perso, "sk-a")) == {"wiki_search", "wiki_page_read"}
+    moved = page.put(f"/ui/mcp/servers/{sid}", json={
+        "name": "wiki", "url": "http://ailleurs.test/mcp", "header": "Authorization"})
+    assert moved.status_code == 400
+    r = page.patch(f"/ui/mcp/servers/{sid}", json={"disabled": ["page.read"]})
+    assert [(t["name"], t["enabled"]) for t in r.json()["server"]["tools"]] \
+        == [("search", True), ("page.read", False)]
+    assert set(outils(perso, "sk-a")) == {"wiki_search"}
+    assert lance(perso, "sk-a", "wiki_page_read").status_code == 404
+    assert page.delete(f"/ui/mcp/servers/{sid}").json()["deleted"] is True
+    assert outils(perso, "sk-a") == {}
+
+
+def test_serveurs_personnels_inactifs_par_defaut(perso, monkeypatch):
+    everywhere(monkeypatch, personal, "ENABLED", False)
+    page = perso.pages["a"]
+    assert ajoute(page).status_code == 404
+    assert page.get("/ui/mcp").json()["personal"]["enabled"] is False
+    assert page.get("/ui/session").json()["mcp"]["personal"] is False
+
+
+def test_noms_pris_bornes_et_valeurs_refusees(perso, monkeypatch):
+    """Un nom de serveur partagé, ou déjà pris par le compte : 409 ; un
+    partagé ajouté après coup bloque l'homonyme personnel ; un outil au
+    nom d'un outil du proxy est écarté ; au-delà de max_per_user : 413 ;
+    en-tête ou valeur invalide : 400."""
+    page = perso.pages["a"]
+    assert ajoute(page).status_code == 200
+    assert ajoute(page, name="DOCS").status_code == 409
+    everywhere(monkeypatch, mcp, "SERVERS", [serveur(perso.fake, "Partage")])
+    assert ajoute(page, name="partage").status_code == 409
+    go(personal.reconcile(["Docs"]))
+    assert outils(perso, "sk-a") == {}
+    go(personal.reconcile([]))
+    assert set(outils(perso, "sk-a")) == {"docs_search", "docs_page_read"}
+
+    tools.REGISTRY.append(web_search.TOOL)
+    r = ajoute(page, name="web")
+    assert [t["function"] for t in r.json()["server"]["tools"]] == ["web_page_read"]
+    tools.REGISTRY.remove(web_search.TOOL)
+
+    for label, body in {"en-tête": {"header": "Host"},
+                        "mcp-": {"header": "Mcp-Session-Id"},
+                        "extra": {"extra": {"X-A": "ok\nX-B: injecté"}},
+                        "doublon": {"extra": {"authorization": "x"}},
+                        "nom": {"name": "a b"},
+                        "url": {"url": "ftp://x"},
+                        "identifiants": {"url": "http://u:p@mcp.test/mcp"}}.items():
+        r = ajoute(page, **{"name": "autre", **body})
+        assert r.status_code == 400, (label, r.text)
+    everywhere(monkeypatch, mcp_servers, "MAX_PER_USER", 2)
+    assert ajoute(page, name="trop").status_code == 413
+
+
+def test_droits_d_une_cle_et_compte_bloque(perso):
+    """Une clé restreinte à `mcp:docs` voit le serveur personnel `docs`,
+    pas un autre ; un compte bloqué perd ses serveurs chargés."""
+    page = perso.pages["a"]
+    ajoute(page)
+    ajoute(page, name="wiki")
+    fairshare.CLIENT.set(identity.owner("sk-a"))
+    token = tools.GRANTED.set(frozenset({"mcp:docs"}))
+    try:
+        names = {t.name for t in tools.enabled()}
+    finally:
+        tools.GRANTED.reset(token)
+        fairshare.CLIENT.set(None)
+    assert names == {"docs_search", "docs_page_read"}
+    go(mcp.forget_owner(identity.owner("sk-a")))
+    assert outils(perso, "sk-a") == {}
+    assert lance(perso, "sk-a", "docs_search").status_code == 404
+
+
+def test_le_catalogue_d_une_cle_suit_son_titulaire(idp, monkeypatch):
+    """Les droits d'une clé proposent les serveurs personnels de SON
+    titulaire : Bob voit son `docs` ; l'admin qui modifie la clé de Bob
+    aussi, et pas dans son propre catalogue ; Bob ne lit pas le catalogue
+    d'une clé d'Alice (404)."""
+    fake = FakeMcp(defs=(SEARCH,))
+    everywhere(monkeypatch, mcp, "TRANSPORT", httpx2.MockTransport(fake))
+    everywhere(monkeypatch, personal, "ENABLED", True)
+    monkeypatch.setattr(personal, "PERSONAL", {})
+    alice, bob, _ = admin_and_user(idp)
+    assert bob.post("/ui/mcp/servers", json={"name": "docs", "url": URL}).status_code == 200
+    bob_key = bob.post("/ui/keys", json={"label": "b"}).json()["id"]
+    alice_key = alice.post("/ui/keys", json={"label": "a"}).json()["id"]
+
+    def personnels(client, key=None):
+        r = client.get("/ui/keys/tools", params={"key": key} if key else None)
+        assert r.status_code == 200, r.text
+        return [d["name"] for d in r.json()["data"] if d.get("personal")]
+
+    assert personnels(bob) == personnels(bob, bob_key) == ["mcp:docs"]
+    assert personnels(alice, bob_key) == ["mcp:docs"]
+    assert personnels(alice) == personnels(alice, alice_key) == []
+    assert bob.get("/ui/keys/tools", params={"key": alice_key}).status_code == 404
+    assert bob.get("/ui/keys/tools", params={"key": "inconnue"}).status_code == 404

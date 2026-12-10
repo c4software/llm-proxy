@@ -38,6 +38,9 @@ const KeysPart = {
     const keyTools = ref(null);         // droits de la clé à créer (null = tous)
     const catalog = ref([]);            // ce qu'on peut permettre (/ui/keys/tools)
     const editing = ref(null);          // { id, tools } : droits en cours de modification
+    // Le catalogue de la clé modifiée : les serveurs MCP personnels de SON
+    // titulaire (un admin modifie la clé d'un autre compte).
+    const editCatalog = ref([]);
     // Le partage équitable : la part du compte connecté et sa consommation
     // sur l'heure glissante (relues avec les clés).
     const fair = ref(props.session.fair_share || null);
@@ -66,9 +69,15 @@ const KeysPart = {
         await loadKeys();
       } catch (e) { keyError.value = e.message; }
     }
-    function editRights(k) {
+    async function editRights(k) {
       editing.value = editing.value && editing.value.id === k.id ? null
         : { id: k.id, label: k.label, tools: k.tools == null ? null : [...k.tools] };
+      if (!editing.value) return;
+      editCatalog.value = catalog.value;
+      try {
+        editCatalog.value = (await call("GET", "/ui/keys/tools?key="
+          + encodeURIComponent(k.id))).data || [];
+      } catch (e) { keyError.value = e.message; }
     }
     async function saveRights() {
       try {
@@ -106,7 +115,7 @@ const KeysPart = {
 
     return { KEYFILE, KEY_ENV, isAdmin, keys, tomlKeys, allKeys, keyLabel, fresh, keyError,
              armed, createKey, revokeKey, bindToml, users, fair, num, when, copied, copy,
-             keyTools, catalog, editing, editRights, saveRights, rightsSummary, rightsShort };
+             keyTools, catalog, editCatalog, editing, editRights, saveRights, rightsSummary, rightsShort };
   },
 };
 
@@ -170,7 +179,7 @@ export default KeysPart;
             <tr v-if="editing && editing.id === k.id" class="key-edit">
               <td :colspan="allKeys ? 7 : 6">
                 <form @submit.prevent="saveRights">
-                  <tool-rights v-model="editing.tools" :catalog="catalog"></tool-rights>
+                  <tool-rights v-model="editing.tools" :catalog="editCatalog"></tool-rights>
                   <div class="item-actions">
                     <button type="submit" class="btn">Enregistrer</button>
                     <button type="button" class="btn ghost" @click="editing = null">Annuler</button>

@@ -7,6 +7,7 @@ pour le backend.
 import fnmatch
 
 from ... import tools
+from ...access import auth
 from ...tools import mcp
 from ...tools.contract import ToolName
 
@@ -99,8 +100,12 @@ def prepare(payload: dict, hosted, kinds, always=()) -> Context:
             out.append(t)
             continue
         found = hosted.for_kind(kind) if hosted else []
-        server = mcp.find(kind.removeprefix(SERVER)) if kind.startswith(SERVER) \
-            else None
+        server = mcp.find(kind.removeprefix(SERVER), auth.current_owner()) \
+            if kind.startswith(SERVER) else None
+        if not found and server is not None and server.owner is not None:
+            raise Refused(
+                f"serveur MCP «{server.name}» de ce compte : injoignable, sans outil "
+                f"ou coupé (Configuration → MCP), ou sa clé n'y a pas droit")
         if not found and server is not None and server.per_account and server.enabled:
             raise Refused(
                 f"serveur MCP «{server.name}» à jeton par compte : ce compte n'y "
@@ -167,7 +172,10 @@ def always_shown() -> list[str]:
     """Les outils de [chat].always présentables à l'instant : ceux du
     registre, actifs. Relu à chaque appel — le registre peut grandir
     après le démarrage."""
-    return offered(tools.enabled())
+    # Ceux du registre seuls : /ui/health le lit, sous la session d'un
+    # compte, et rien d'un serveur personnel n'en sort.
+    return offered([t for t in tools.enabled()
+                    if not (isinstance(t, mcp.McpTool) and t.server.owner is not None)])
 
 
 def spares(model: str) -> bool:

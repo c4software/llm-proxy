@@ -94,10 +94,11 @@ réglage et outil.
 - **Mémoire persistante** (`[tools.memory]`) : des fichiers texte sous
   `/memories`, cloisonnés par clé ou par compte.
   [Mémoire persistante](outils-heberges.md#mémoire-persistante-memory)
-- **Serveurs MCP** (`[tools.mcp.<serveur>]`) : leurs outils deviennent des
-  outils hébergés, avec des en-têtes communs ou le jeton de chaque compte ;
-  déclarés et testés depuis la page, appliqués sans redémarrage.
-  [Serveurs MCP](outils.md#serveurs-mcp)
+- **Serveurs MCP** : leurs outils deviennent des outils hébergés. Partagés
+  (`[tools.mcp.<serveur>]`), avec une clé commune ou le jeton de chaque
+  compte ; ou personnels (`[user_mcp]`), ajoutés par un compte pour lui
+  seul. Ajoutés et testés depuis l'onglet *Configuration → MCP*, appliqués
+  sans redémarrage. [Serveurs MCP](outils.md#serveurs-mcp)
 - **Extensions** (`[extensions].path`) : des outils au contrat de tous les
   outils, un sous-dossier chacune (un `.py`, et un `.js` pour les outils
   du navigateur), chargés au démarrage, allumés ou éteints à chaud dans la

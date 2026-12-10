@@ -859,9 +859,10 @@ essayée.
 
 ## Serveurs MCP
 
-`tools/mcp.py` est un **client MCP**. Le proxy demande leurs outils
-(`tools/list`) aux serveurs de `[tools.mcp.<serveur>]`. Chacun devient un
-`Tool` sans liaison : présentable sur `/v1/chat/completions`, exécutable
+`tools/mcp/` est un **client MCP**. Le proxy demande leurs outils
+(`tools/list`) aux serveurs **partagés** de `[tools.mcp.<serveur>]`, et aux
+[serveurs personnels](#serveurs-mcp-personnels) des comptes. Chacun devient
+un `Tool` sans liaison : présentable sur `/v1/chat/completions`, exécutable
 par `POST /v1/tools/<nom>`. Responses et Anthropic ne les présentent pas :
 leurs formes MCP (`{"type": "mcp", "server_url": …}`, `mcp_servers`)
 portent une URL fournie par le client, exclue ici.
@@ -873,30 +874,44 @@ devient un contenu `text`, ses fichiers des `resource_link`, un échec
 `isError`. Le client de `mcp.py` s'y connecte (`test_mcp_server.py`).
 Détails : [Serveur MCP](outils-heberges.md#serveur-mcp--mcp).
 
-**Permis** : HTTP seulement (« Streamable HTTP »), liste fermée de serveurs
-en configuration. Authentification par en-têtes statiques communs (secrets
-par `${VAR}`), ou par le [jeton de chaque compte](#jeton-par-compte). Ni
-stdio, ni URL venue d'un client ou du modèle, ni OAuth.
+**Permis** : HTTP seulement (« Streamable HTTP »). Serveurs partagés de la
+configuration, et serveurs personnels déclarés par les comptes
+(`[user_mcp].enabled`). Authentification par en-têtes statiques (une clé,
+des en-têtes supplémentaires), ou par le [jeton de chaque
+compte](#jeton-par-compte). Ni stdio, ni URL venue d'un client de l'API ou
+du modèle, ni OAuth.
 
-**Déclarer un serveur depuis la page** : *Configuration → Proxy*, section
-*Serveurs MCP* (admin). *Ajouter un serveur* demande un nom, l'URL et
-l'accès : aucun en-tête, en-têtes communs (leurs valeurs vont au `.env`)
-ou jeton de chaque compte. *Tester* essaie le serveur avec ces réglages
-sans rien écrire (`POST /ui/mcp/test`) : protocole et outils, ou l'erreur.
-Une valeur d'en-tête ou un jeton donné pour l'essai n'est jamais
-enregistré ; sans valeur d'essai, un `${VAR}` est lu dans l'environnement
-du proxy. Un outil décoché rejoint `exclude`. *Enregistrer* écrit
-`data/config.toml` ; la table `[tools.mcp]` se
+**Ajouter un serveur** : *Configuration → MCP*
+([tableau de bord](tableau-de-bord.md#longlet-configuration)), en deux
+étapes. D'abord l'adresse : le proxy l'essaie sans clé (`POST
+/ui/mcp/probe`) et propose un nom (celui que le serveur se donne, sinon
+son hôte). Ensuite le nom, la méthode de connexion (aucune, ou une clé
+envoyée dans `Authorization: Bearer`, `X-API-Key` ou un autre en-tête) et
+des en-têtes supplémentaires. *Tester* essaie ces réglages sans rien
+écrire : protocole et outils, ou l'erreur. Un admin choisit « pour moi »
+(serveur personnel) ou « pour tous les comptes » (serveur partagé) ; un
+partagé peut demander le jeton de chaque compte.
+
+Un serveur partagé ajouté, modifié ou retiré depuis la page est écrit dans
+`[tools.mcp.<nom>]` de `data/config.toml` (admin OIDC ; historique, empreinte
+du fichier lu comme pour *Enregistrer*), puis la table se
 [recharge à chaud](configuration.md#rechargement-à-chaud) : un serveur
 ajouté est joint aussitôt, un serveur modifié est rouvert avec ses
 nouveaux réglages (ses outils gardent leur nom), un serveur retiré cesse
 d'être présenté et déclarable. Un appel en cours finit sur l'ancien
-serveur.
+serveur. La page n'écrit que `url`, `enabled`, `headers`, `per_account`,
+`account_header`, `account_help` et `exclude` ; les autres clés de la
+table restent. La clé commune est écrite en clair dans le fichier (un
+`${VAR}` déjà écrit reste un renvoi au `.env`) et n'est jamais réaffichée.
+Modifier sans redonner la clé ni la valeur d'un en-tête les garde, si
+l'adresse garde son origine (schéma, hôte, port) ; sinon elles sont à
+redonner.
 
 **Nommage** : `<préfixe>_<outil>`, le préfixe étant le nom de la table (ou
-`prefix`). Hors `[A-Za-z0-9_-]` → `_`. 64 caractères au plus, sinon coupé
-et fini par un condensé. Deux `search` donnent `docs_search` et
-`wiki_search`. Un nom déjà pris écarte le second venu (journal).
+`prefix`), ou le nom d'un serveur personnel. Hors `[A-Za-z0-9_-]` → `_`. 64
+caractères au plus, sinon coupé et fini par un condensé. Deux `search` donnent
+`docs_search` et `wiki_search`. Un nom déjà pris écarte le second venu
+(journal).
 
 **Déclaration sur `/v1/chat/completions`** :
 
@@ -960,13 +975,42 @@ jeton par compte n'agit qu'avec le jeton du compte appelant. Le choix des
 serveurs et outils (`tools`, `exclude`) est le seul garde-fou. Descriptions,
 schémas et résultats sont du texte tiers dans le prompt.
 
-**État** : `/healthz` → `tools.mcp`, par serveur : `name`, `url` (sans
-requête), `enabled`, `up` (`null` = pas encore sondé), `error`, `era`,
-`protocol`, `tools`. Pour un serveur à jeton par compte, `tools` est vide,
-`per_account` vaut `true` et `accounts` compte les jetons branchés ; `up`
-est vrai si au moins un compte l'a joint. Jamais les en-têtes ni les
-jetons. Le tableau de bord en fait une
-ligne du panneau « Outils ».
+**État** : `/healthz` → `tools.mcp`, par serveur partagé : `name`, `url`
+(sans requête), `enabled`, `up` (`null` = pas encore sondé), `error`,
+`era`, `protocol`, `tools`. Pour un serveur à jeton par compte, `tools` est
+vide, `per_account` vaut `true` et `accounts` compte les jetons branchés ;
+`up` est vrai si au moins un compte l'a joint. `tools.user_mcp` compte les
+serveurs personnels chargés : `enabled`, `servers`, `up` (ni noms ni
+adresses). Jamais les en-têtes ni les jetons. Le tableau de bord en fait
+une ligne du panneau « Outils ».
+
+### Serveurs MCP personnels
+
+Avec `[user_mcp].enabled` ([réglages](configuration.md#user_mcp)), chaque
+compte ajoute ses propres serveurs dans *Configuration → MCP* (au plus
+`[user_mcp].max_per_user`, 10 par défaut). Ses outils ne servent qu'à lui :
+le chat de la page, l'API avec ses clés (`/v1/chat/completions`,
+`/v1/tools`, `/mcp`), ses webhooks et ses rappels.
+
+- Le nom du serveur est le préfixe de ses outils (`docs` → `docs_search`).
+  Deux comptes peuvent avoir chacun un serveur `docs` : chacun voit et
+  appelle les siens. Le nom d'un serveur partagé est pris (`409`) ; un
+  partagé ajouté après coup sous le même nom (sans casse) suspend le
+  serveur personnel jusqu'à son renommage.
+- Un outil dont le nom de fonction est déjà celui d'un outil du proxy, ou
+  d'un autre serveur du même compte, est écarté.
+- La clé et les valeurs des en-têtes ne sont jamais rendues : la page n'en
+  voit que les noms. Elles restent en base (`conversations.db`) ; voir
+  [Sécurité](securite.md#serveurs-mcp-des-comptes).
+- Un autre compte ne voit, n'appelle, ne modifie, ne retire ni n'essaie
+  le serveur d'un compte (`404`, comme un inconnu).
+- Le compte coupe un outil pour lui (`PATCH /ui/mcp/servers/<id>`).
+- Délais, bornes et période de découverte : ceux de `[tools.mcp]`. Les
+  serveurs se joignent sans retarder le démarrage ; une veille les
+  redécouvre à leur échéance et charge, dans la minute, ceux d'un compte
+  rétabli. Un compte bloqué perd ses serveurs chargés.
+- Les droits d'une clé : `mcp:<nom>` pour un serveur personnel du
+  titulaire de la clé, `mcp` pour tous.
 
 ### Jeton par compte
 

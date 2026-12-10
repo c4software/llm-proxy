@@ -212,10 +212,27 @@ def shown(tool: Tool, owner: str | None) -> bool:
 def enabled(offer: Offer = Offer.API) -> list[Tool]:
     """Les outils en service pour ce canal (`offer` : Offer.WEB pour le
     chat de la page et les webhooks), permis à la clé de la requête
-    (GRANTED), et qui existent pour son compte (shown)."""
+    (GRANTED), et qui existent pour son compte (shown) — puis ceux des
+    serveurs MCP personnels de ce compte."""
     rights, owner = GRANTED.get(), auth.current_owner()
-    return [t for t in REGISTRY
-            if active(t, offer) and granted(t, rights) and shown(t, owner)]
+    found = [t for t in REGISTRY
+             if active(t, offer) and granted(t, rights) and shown(t, owner)]
+    names = {t.name for t in found}
+    # Un nom déjà présenté garde son outil (un partagé remis après coup).
+    return found + [t for t in mcp.personal.tools(owner) if t.name not in names
+                    and active(t, offer) and granted(t, rights)]
+
+
+def lookup(name: str, owner: str | None) -> Tool | None:
+    """L'outil de ce nom pour ce compte, actif ou non, dans l'ordre de
+    enabled() : celui du registre (sauf l'outil d'un serveur MCP retiré de
+    la configuration), puis un des siens (serveur MCP personnel)."""
+    found = next((t for t in REGISTRY if t.name == name
+                  and (not isinstance(t, mcp.McpTool) or mcp.configured(t))), None)
+    if found is not None:
+        return found
+    return next((t for s in mcp.personal.servers(owner) for t in s.tools.values()
+                 if t.name == name), None)
 
 
 def serving() -> dict[str, list[str]]:
@@ -230,13 +247,13 @@ def serving() -> dict[str, list[str]]:
     return out
 
 
-def grantable() -> list[dict]:
+def grantable(owner: str | None = None) -> list[dict]:
     """Ce qu'on peut permettre à une clé, pour la page : chaque outil
     natif ou d'extension offert à l'API (en service ou non : `enabled`),
     puis chaque serveur MCP de la configuration avec les outils qu'il a
-    fait connaître. Un outil offert à la page seule n'y est pas : les
-    droits d'une clé ne s'y appliquent pas. Ignore les droits de la
-    requête."""
+    fait connaître, puis les serveurs personnels de `owner` (le titulaire
+    de la clé). Un outil offert à la page seule n'y est pas : les droits
+    d'une clé ne s'y appliquent pas. Ignore les droits de la requête."""
     out = [{"name": t.name, "enabled": active(t), "family": t.family}
            for t in REGISTRY
            if not isinstance(t, mcp.McpTool) and Offer.API in t.offered]
@@ -250,7 +267,10 @@ def grantable() -> list[dict]:
     return out + [{"name": f"{mcp.KIND}:{s.name}", "server": s.name,
                    "tools": servers[s.name],
                    **({"per_account": True} if s.per_account else {})}
-                  for s in mcp.SERVERS]
+                  for s in mcp.SERVERS] + \
+        [{"name": f"{mcp.KIND}:{s.name}", "server": s.name, "personal": True,
+          "tools": [{"name": t.name, "enabled": active(t)} for t in s.live()]}
+         for s in mcp.personal.servers(owner)]
 
 
 def kinds() -> frozenset:
@@ -261,7 +281,8 @@ def kinds() -> frozenset:
     owner = auth.current_owner()
     return frozenset(k for t in REGISTRY for k in t.kinds
                      if not isinstance(t, mcp.McpTool)
-                     or (mcp.configured(t) and shown(t, owner))) | mcp.kinds()
+                     or (mcp.configured(t) and shown(t, owner))) | mcp.kinds() \
+        | mcp.personal.kinds(owner)
 
 
 class Memory:

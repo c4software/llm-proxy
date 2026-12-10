@@ -5,6 +5,7 @@
 // d'options (Joindre, Micro, Outils, mode Images/Voix, Réflexion, Contexte,
 // Envoyer / Arrêter).
 import { ref } from "vue";
+import * as VueUse from "@vueuse/core";
 import { num, size } from "../lib/format.js";
 import * as Compact from "./compact.js";
 
@@ -40,6 +41,8 @@ export default {
     attachOpen: { type: Boolean, default: false },
     toolsOpen: { type: Boolean, default: false },
     hostedShown: { type: Array, required: true },
+    // Les serveurs MCP partagés où le compte n'a pas branché son jeton.
+    mcpPending: { type: Array, default: () => [] },
     devicesShown: { type: Array, required: true },
     hostedOn: { type: Function, required: true },
     activeTools: { type: Array, required: true },
@@ -61,10 +64,14 @@ export default {
     "toggle-record", "toggle-tool", "toggle-device", "show-prompt",
     "new-voice", "compact-now", "set-conv",
   ],
-  setup(_, { expose }) {
+  setup(_, { expose, emit }) {
     const textarea = ref(null);
     expose({ textarea });
-    return { textarea, num, size, kTokens: Compact.kTokens, AUTO_AT: Compact.AUTO_AT };
+    // « Connecter → » : Configuration, sur l'onglet MCP (la partie ouverte
+    // est un choix gardé par ce navigateur, que ConfigPanel suit).
+    const configPart = VueUse.useLocalStorage("llm-proxy-config-part", "clients");
+    function openMcp() { configPart.value = "mcp"; emit("update:toolsOpen", false); }
+    return { textarea, num, size, kTokens: Compact.kTokens, AUTO_AT: Compact.AUTO_AT, openMcp };
   },
 };
 </script>
@@ -161,6 +168,9 @@ export default {
               <span>{{ g.label }}<small>{{ current.incognito && g.type === 'memory'
                 ? "pas de mémoire en incognito" : g.tools.join(", ") }}<template v-if="g.specs">
                 · ≈ {{ kTokens(hostedCost(g)) }} tokens</template></small></span></label>
+            <a role="menuitem" class="menu-pending" v-for="n in mcpPending" :key="'mcp:' + n"
+               href="#config" @click="openMcp" title="Ce serveur attend votre jeton (Configuration → MCP)">
+              <span>MCP {{ n }}<small>non connecté · Connecter →</small></span></a>
           </template>
           <p class="menu-note" v-else-if="caps.hostedTools && !chat.hosted_tools"
              title="[chat] hosted_tools = true dans config.toml">Outils du proxy inactifs</p>

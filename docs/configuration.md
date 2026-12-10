@@ -437,9 +437,12 @@ proxy : montez-les en même temps que celles-ci.
 
 ## `[tools.mcp]` et `[tools.mcp.<serveur>]`
 
-Une sous-table par serveur MCP. Les valeurs simples de `[tools.mcp]` sont
-les réglages communs. Toute la table se recharge à chaud ; la page la règle
-dans *Configuration → Proxy → Serveurs MCP*. Détails et mises en garde :
+Une sous-table par serveur MCP partagé. Les valeurs simples de
+`[tools.mcp]` sont les réglages communs, aussi ceux des [serveurs
+personnels](#user_mcp). Toute la table se recharge à chaud ; la page règle
+les serveurs dans *Configuration → MCP* (les clés `url`, `enabled`,
+`headers`, `per_account`, `account_header`, `account_help`, `exclude`), le
+reste dans *Configuration → Proxy → Avancé*. Détails et mises en garde :
 `data/config.example.toml` et [outils.md](outils.md#serveurs-mcp).
 
 | Clé | Défaut | Rôle |
@@ -554,6 +557,16 @@ L'outil `repository` et les sources de dépôts. Voir [Dépôts](depots.md).
 | `cache_ttl` | `1800` | Durée (s) de vie d'un dépôt téléchargé après sa dernière lecture, dans le proxy (l'archive, purgée chaque minute) comme dans le bac (détruit après cette inactivité). Voir [Ce qui est gardé](depots.md#ce-qui-est-gardé-et-combien-de-temps) |
 | `cache_bytes` | `200000000` | Taille maximale de toutes les archives gardées (RAM du proxy) |
 | `sources.<nom>` | — | Une source partagée : `forge` (`gitlab`, `github`, `gitea`, `git`), `url`, `token` (en `${VAR}`), `username` (forge `git`), `projects` (motifs), `enabled` |
+
+## `[user_mcp]`
+
+Les serveurs MCP que chaque compte ajoute pour lui seul. Voir [Serveurs MCP
+personnels](outils.md#serveurs-mcp-personnels). Attend un redémarrage.
+
+| Clé | Défaut | Rôle |
+|---|---|---|
+| `enabled` | `false` | Chaque compte peut ajouter ses serveurs (*Configuration → MCP*). Aucune règle d'adresse : à n'activer que pour des comptes de confiance, voir [Sécurité](securite.md#serveurs-mcp-des-comptes) |
+| `max_per_user` | `10` | Serveurs au plus par compte |
 
 ## `[user_backends]`
 

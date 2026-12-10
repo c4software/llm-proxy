@@ -93,6 +93,16 @@ export default {
     });
     function openChat(id) { chats.select(id); setView("chat"); navOpen.value = false; }
     function newChat() { chats.newConv(); setView("chat"); navOpen.value = false; }
+    // « Essayer dans une conversation » (Configuration → MCP) : une
+    // conversation neuve, le serveur coché — la session relue d'abord, pour
+    // qu'il soit parmi les outils du chat.
+    async function tryTool(type) {
+      await loadSession();
+      chats.newConv();
+      const conv = chats.current.value;
+      if (conv && !conv.tools.includes(type)) conv.tools.push(type);
+      setView("chat");
+    }
 
     // ── session et entrée ───────────────────────────────────────────────
     const session = ref(null);       // /ui/session ; null tant qu'inconnu
@@ -230,7 +240,7 @@ export default {
       window.removeEventListener("keydown", onKey);
     });
 
-    return { views, view, visited, setView, navOpen, navCompact, chats, chatState, chatList, moreRef, openChat,
+    return { views, view, visited, setView, navOpen, navCompact, chats, chatState, chatList, moreRef, openChat, tryTool,
              newChat, session, needLogin, loginKey, loginError,
              loginBusy, login, logout, onUnauthorized, authMode, authLabel,
              inactive, setup, loadSession, health, theme, themeLabel, cycleTheme, versionLink };
@@ -393,7 +403,7 @@ export default {
               :key="session.client || 'open'" @unauthorized="onUnauthorized"></chat-panel>
 
   <config-panel v-if="session && visited.config" v-show="view === 'config'" :session="session"
-                :health="health" @session="loadSession"></config-panel>
+                :health="health" @session="loadSession" @try="tryTool"></config-panel>
 
   <stats-view v-if="session && visited.stats" v-show="view === 'stats'" :session="session" :health="health"
               :active="view === 'stats'" @unauthorized="onUnauthorized"></stats-view>

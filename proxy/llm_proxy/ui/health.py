@@ -83,6 +83,9 @@ def health_detail() -> dict:
             # Serveurs MCP de la configuration : joints ou non, leur
             # protocole, leurs outils — jamais leurs en-têtes.
             "mcp": tools.mcp.status(),
+            # Serveurs MCP personnels des comptes ([user_mcp]) : des
+            # compteurs seulement, ni noms ni adresses.
+            "user_mcp": tools.mcp.personal.status(),
             # Les archives des dépôts (tools/repository.py) : gardées
             # [repos].cache_ttl après leur dernière lecture, purgées chaque minute.
             "repository_cache": {"ttl": tools.repository.CACHE.ttl,

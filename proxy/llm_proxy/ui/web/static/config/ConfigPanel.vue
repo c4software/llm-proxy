@@ -10,8 +10,8 @@
     WebhooksPart.vue  ses webhooks entrants et sortants (si actifs)
     RemindersPart.vue ses rappels (si actifs)
     ReposPart.vue     ses sources de dépôts (si [repos] est actif)
-    McpPart.vue       ses jetons des serveurs MCP à jeton par compte (s'il
-                      y en a)
+    McpPart.vue       ses serveurs MCP ([user_mcp]) et ceux du proxy (son
+                      jeton ; l'admin les gère)
     BackendsPart.vue  ses backends (si [user_backends] est actif)
     RuntimePart.vue   les bacs de l'exécuteur (les siens ; tous pour un
                       admin) et les caches du proxy (admin), à nettoyer
@@ -53,13 +53,17 @@ import { useAccount, useUsers } from "./shared.js";
 const { computed, onMounted, ref } = Vue;
 const STORE_PART = "llm-proxy-config-part";
 
+// L'onglet MCP : des serveurs personnels permis, des partagés (ou un jeton
+// qui reste au compte), ou un admin qui peut en déclarer.
+const mcpTab = (m) => !!m && (m.personal || m.shared || m.admin);
+
 const ConfigPanel = {
   components: { ClientsPart, KeysPart, WebhooksPart, RemindersPart, ReposPart, McpPart, BackendsPart, RuntimePart, ExtensionsPart, PromptsPart, QuotasPart, AccountsPart, ProxyPart },
   props: {
     session: { type: Object, required: true },
     health: { type: Object, default: null },
   },
-  emits: ["session"],
+  emits: ["session", "try"],
   setup(props) {
     const { account, isAdmin } = useAccount(props);
     const { pendingCount, loadUsers } = useUsers();
@@ -70,7 +74,7 @@ const ConfigPanel = {
       ...(props.session.webhooks ? [{ id: "webhooks", label: "Webhooks" }] : []),
       ...(props.session.reminders ? [{ id: "reminders", label: "Rappels" }] : []),
       ...(props.session.repos ? [{ id: "repos", label: "Dépôts" }] : []),
-      ...(props.session.mcp_accounts ? [{ id: "mcp", label: "MCP" }] : []),
+      ...(mcpTab(props.session.mcp) ? [{ id: "mcp", label: "MCP" }] : []),
       ...(props.session.backends ? [{ id: "backends", label: "Backends" }] : []),
       ...(props.session.executor ? [{ id: "runtime", label: "Exécution" }] : []),
       ...(!account.value || isAdmin.value ? [{ id: "quotas", label: "Quotas" }] : []),
@@ -123,7 +127,8 @@ export default ConfigPanel;
     <webhooks-part v-else-if="part === 'webhooks'" :session="session"></webhooks-part>
     <reminders-part v-else-if="part === 'reminders'"></reminders-part>
     <repos-part v-else-if="part === 'repos'"></repos-part>
-    <mcp-part v-else-if="part === 'mcp'" @session="$emit('session')"></mcp-part>
+    <mcp-part v-else-if="part === 'mcp'" :session="session" @session="$emit('session')"
+              @try="$emit('try', $event)"></mcp-part>
     <backends-part v-else-if="part === 'backends'" :session="session"></backends-part>
     <runtime-part v-else-if="part === 'runtime'"></runtime-part>
     <div class="config-keys" v-else-if="part === 'memory'">

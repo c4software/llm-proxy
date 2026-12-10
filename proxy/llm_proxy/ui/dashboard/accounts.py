@@ -179,10 +179,20 @@ async def ui_toml_bind(request: Request, digest: str):
 async def ui_key_tools(request: Request):
     """Ce qu'on peut permettre à une clé (son champ `tools`) : les outils
     hébergés du proxy, actifs ou non, et les serveurs MCP avec les outils
-    qu'ils ont fait connaître."""
+    qu'ils ont fait connaître — les serveurs personnels du titulaire de la
+    clé `?key=<id>` (la clé d'un autre compte : admin seulement, 404
+    sinon), du compte connecté sans `key`."""
     if (off := accounts_off()) is not None:
         return off
-    return {"object": "list", "data": tools.grantable()}
+    user = request_user(request) or {}
+    uid = user.get("id")
+    if (kid := request.query_params.get("key")) is not None:
+        holder = await asyncio.to_thread(accounts.key_holder, kid)
+        if holder is None or (holder != uid and user.get("role") != "admin"):
+            return error_response("openai", 404, "not_found", "clé inconnue")
+        uid = holder
+    owner = auth.account_owner(uid) if uid is not None else None
+    return {"object": "list", "data": tools.grantable(owner)}
 
 
 @router.post("/ui/keys")

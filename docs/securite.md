@@ -98,6 +98,23 @@ backend partagé. Le proxy ne transmet jamais à un backend de compte
 l'`Authorization` ni les cookies du client, même sans clé et proxy ouvert,
 et n'y suit pas les redirections.
 
+## Serveurs MCP des comptes
+
+Avec `[user_mcp].enabled` (inactif par défaut), un compte déclare l'adresse
+d'un [serveur MCP](outils.md#serveurs-mcp-personnels) sans filtrage
+d'adresse : le proxy joint toute machine qu'il atteint, réseau interne
+compris, et l'essai de l'assistant rend la réponse (ou l'erreur) au
+compte. Le proxy ne suit pas les redirections. À n'activer que si les
+comptes sont de confiance. Les outils d'un serveur personnel ne servent
+qu'à son compte ; ses descriptions et résultats sont du texte tiers dans
+les conversations de ce compte.
+
+La clé d'un serveur et la valeur de ses en-têtes ne sont rendues ni à la
+page, ni au modèle, ni au journal ; elles restent en clair dans
+`conversations.db` ([Secrets gardés en clair](#secrets-gardés-en-clair)).
+Une valeur gardée ne part vers une nouvelle adresse que si celle-ci a la
+même origine.
+
 ## Extensions
 
 Une [extension](extensions.md) exécute du code Python dans le processus
@@ -113,7 +130,8 @@ n'a pas besoin du proxy, un [serveur MCP](outils.md#serveurs-mcp) séparé
 est plus sûr.
 
 **Écrire `config.toml` depuis la page** (*Enregistrer* de Configuration →
-Proxy, *Prompts*, l'interrupteur des *Extensions*) est réservé à un
+Proxy, *Prompts*, l'interrupteur des *Extensions*, un serveur MCP partagé
+de *Configuration → MCP*) est réservé à un
 **admin OIDC**, comme la sauvegarde. Sans comptes OIDC, la page connectée
 lit la configuration mais ne l'écrit pas (403) : le fichier se modifie à
 la main. L'interrupteur des extensions ne fait que choisir parmi le code
@@ -142,8 +160,9 @@ Apprise sont soumises à `[tools.net]`. Voir
 ## Secrets gardés en clair
 
 `data/conversations.db` conserve en clair les jetons des webhooks entrants, les
-URL des webhooks sortants, les jetons des sources de dépôts et ceux des
-[serveurs MCP à jeton par compte](outils.md#jeton-par-compte). La page doit
+URL des webhooks sortants, les jetons des sources de dépôts, ceux des [serveurs
+MCP à jeton par compte](outils.md#jeton-par-compte), et les clés et en-têtes
+des [serveurs MCP personnels](outils.md#serveurs-mcp-personnels). La page doit
 pouvoir réafficher ces URL et le proxy doit présenter les jetons aux forges et
 aux serveurs. Une copie de la base ou de la sauvegarde de `data/` contient donc
 des URL et des jetons utilisables. Les données conservées en mémoire par le

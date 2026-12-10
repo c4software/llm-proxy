@@ -52,6 +52,7 @@ class Link:
         self.version = MODERN
         self.session = ""
         self.ttl = 0.0                    # fraîcheur annoncée (`ttlMs`), en s
+        self.server_name = ""             # le nom qu'il se donne (serverInfo)
         self.uses = 0                     # appels en cours
         self.retired = False
         self._ids = itertools.count(1)
@@ -232,24 +233,24 @@ class Link:
         """Un statut HTTP sans réponse JSON-RPC lisible."""
         if status in (401, 403):
             if self.owner is not None:
-                # Le jeton du compte : c'est à lui de le changer.
+                # La clé du compte : c'est à lui de la changer.
                 return Failure("unavailable", (
                     f"the MCP server {self.name} refused the token of this "
                     f"account (HTTP {status}) — update it in Configuration "
-                    f"→ MCP."))
+                    f"→ MCP."), status=status)
             # Le détail (en-têtes) regarde l'administrateur : il est au
             # journal, pas chez le modèle.
             return Failure("unavailable", f"the MCP server {self.name} "
                            f"refused the credentials of this proxy (HTTP "
-                           f"{status}).")
+                           f"{status}).", status=status)
         if status == 429:
             return Failure("too_many_requests", f"the MCP server "
-                           f"{self.name} asks to slow down (HTTP 429).")
+                           f"{self.name} asks to slow down (HTTP 429).", status=status)
         if 200 <= status < 300:
             return Failure("unavailable", f"the MCP server {self.name} "
-                           f"sent an unreadable response.")
+                           f"sent an unreadable response.", status=status)
         return Failure("unavailable", f"the MCP server {self.name} "
-                                      f"returned HTTP {status}.")
+                                      f"returned HTTP {status}.", status=status)
 
     def _result(self, status: int, reply) -> dict:
         """Le `result` d'une réponse, ou l'échec qu'elle dit. Une erreur
@@ -268,7 +269,7 @@ class Link:
             "invalid_input" if code == INVALID_PARAMS else "unavailable",
             f"the MCP server {self.name} answered an error ({code}): "
             f"{_clean(error.get('message'), 300) or 'no message'}",
-            code if isinstance(code, int) else None)
+            code if isinstance(code, int) else None, status)
 
     # ── ère, session ────────────────────────────────────────────────────
 
@@ -298,6 +299,7 @@ class Link:
         code = error.get("code") if isinstance(error, dict) else None
         offered = None
         if isinstance(result, dict) and "resultType" in result:
+            self._named(result)
             offered = result.get("supportedVersions")
             if not isinstance(offered, list) or MODERN in offered:
                 self.era = "modern"
@@ -316,6 +318,13 @@ class Link:
                 f"{_clean(', '.join(map(str, offered)), 120)})."))
         await self._initialize()
 
+    def _named(self, result: dict) -> None:
+        """Le nom que le serveur se donne (`serverInfo.name`), borné : de
+        quoi proposer un nom à la page."""
+        info = result.get("serverInfo")
+        if isinstance(info, dict):
+            self.server_name = _clean(info.get("name"), 64)
+
     async def _initialize(self) -> None:
         """Ère héritée : `initialize` (sans session ni en-tête de
         version), la version retenue par le serveur, sa session s'il en
@@ -327,6 +336,7 @@ class Link:
                        "clientInfo": CLIENT}}
         status, reply, headers = await self._post(message, {})
         result = self._result(status, reply)
+        self._named(result)
         version = result.get("protocolVersion")
         if version not in LEGACY:
             raise Failure("unavailable", (

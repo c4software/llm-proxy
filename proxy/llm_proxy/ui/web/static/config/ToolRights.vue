@@ -63,7 +63,8 @@ export default ToolRights;
             <input type="checkbox" :checked="chosen.has(s.name)" @change="toggle(s.name, $event.target.checked)">
             MCP <b>{{ s.server }}</b> (tout le serveur)<span class="tag" v-if="s.per_account"
               title="Chaque compte y branche son jeton (Configuration → MCP) et n'en voit que ses outils">jeton
-              par compte</span></label>
+              par compte</span><span class="tag" v-if="s.personal"
+              title="Un serveur du compte titulaire de la clé (Configuration → MCP)">personnel</span></label>
           <label class="check sub" v-for="x in s.tools" :key="x.name">
             <input type="checkbox" :disabled="chosen.has(s.name)"
                    :checked="chosen.has(s.name) || chosen.has(x.name)" @change="toggle(x.name, $event.target.checked)">

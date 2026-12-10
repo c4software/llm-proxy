@@ -44,9 +44,6 @@ export function newForm() {
             sessionDays: 7, maxKeys: 50, label: "Se connecter",
             clientId: "", idVar: "OIDC_CLIENT_ID", secretVar: "OIDC_CLIENT_SECRET" },
     executorVar: "",                // la variable du jeton, lue dans le fichier
-    // Serveurs MCP ([tools.mcp.<nom>]) : mcpEntry ; `mcpHad` : le fichier
-    // en avait (le dernier retiré, la table [tools.mcp] s'écrit encore).
-    mcp: [], mcpHad: false,
   };
 }
 
@@ -60,108 +57,6 @@ const RESERVED_HEADERS = new Set(["connection", "keep-alive", "proxy-authenticat
   "proxy-authorization", "te", "trailer", "trailers", "transfer-encoding", "upgrade", "host",
   "content-length", "content-type", "content-encoding", "accept-encoding"]);
 const varOf = (v) => (typeof v === "string" && (VAR_REF.exec(v) || [])[1]) || "";
-// Un nom de serveur MCP (et son préfixe) : comme tools/mcp/protocol._NAME.
-export const MCP_NAME = /^[A-Za-z0-9_-]{1,32}$/;
-// Les en-têtes qu'un serveur MCP refuse dans `headers` : le proxy les pose.
-const MCP_RESERVED = new Set(["accept", "content-type", "content-length", "host",
-  "transfer-encoding", "connection", "user-agent"]);
-
-// Les en-têtes d'une table (un backend, un serveur MCP) du formulaire :
-// noms du champ, valeurs gardées (un renvoi au .env), une valeur écrite en
-// clair devenue un ${VAR}. Rend `heads`, [[nom, valeur]] ; ce qui manque
-// va dans `env`, les refus dans `warn`.
-function headerRows(entry, label, envPrefix, reserved, env, warn) {
-  const heads = [];
-  for (const h of String(entry.headerNames || "").split(",").map((x) => x.trim()).filter(Boolean)) {
-    if (!HEADER_NAME.test(h) || reserved(h.toLowerCase()))
-      warn.push(`${label} : en-tête « ${h} » ignoré (nom invalide ou réglé par le proxy).`);
-    else if (heads.some(([x]) => x.toLowerCase() === h.toLowerCase()))
-      warn.push(`${label} : en-tête « ${h} » en double.`);
-    else {
-      const kept = (entry.headerValues || {})[h.toLowerCase()];
-      const v = `${envPrefix}_HEADER_${envName(h)}`;
-      if (!kept && !env.includes(`${v}=`)) env.push(`${v}=`);
-      heads.push([h, kept || "${" + v + "}"]);
-    }
-  }
-  if (heads.length && entry.headersPlain) warn.push(`${label} : un en-tête était écrit en clair ; `
-    + "il devient un ${VAR}, sa valeur est à mettre dans le .env.");
-  return heads;
-}
-
-// Les en-têtes d'une table du fichier, pour le formulaire : leurs noms,
-// les valeurs qui renvoient au .env, et s'il y en avait en clair. Une
-// valeur en clair arrive masquée : son masque (`headerMasks`) ne s'écrit
-// pas, il sert à « Tester » (le proxy le résout).
-function headerFields(headers) {
-  const h = headers && typeof headers === "object" ? headers : {};
-  const plain = Object.entries(h).filter(([, v]) => !VAR_ANY.test(v));
-  return {
-    headerNames: Object.keys(h).join(", "),
-    headerValues: Object.fromEntries(Object.entries(h)
-      .filter(([, v]) => VAR_ANY.test(v)).map(([n, v]) => [n.toLowerCase(), v])),
-    headersPlain: plain.length > 0,
-    headerMasks: Object.fromEntries(plain.map(([n, v]) => [n.toLowerCase(), String(v)])),
-  };
-}
-
-// Un serveur MCP du formulaire, depuis sa table (ou neuf). `access` :
-// "none" (aucun en-tête), "headers" (les en-têtes de l'admin, communs à
-// tous), "account" (le jeton de chaque compte, per_account, plus les
-// en-têtes communs qu'il aurait). `tests` :
-// les valeurs des en-têtes pour « Tester » seulement, jamais écrites.
-export function mcpEntry(name = "", t = {}) {
-  const fields = headerFields(t.headers);
-  return {
-    name, url: t.url || "", enabled: t.enabled !== false,
-    prefix: typeof t.prefix === "string" ? t.prefix : null,     // null : le nom
-    allow: Array.isArray(t.tools) ? t.tools.map(String) : [],
-    exclude: Array.isArray(t.exclude) ? t.exclude.map(String) : [],
-    verifySsl: t.verify_ssl !== false, timeout: typeof t.timeout === "number" ? t.timeout : "",
-    access: t.per_account ? "account" : fields.headerNames ? "headers" : "none",
-    ...fields, tests: {},
-    accountHeader: t.account_header || "Authorization", accountHelp: t.account_help || "",
-  };
-}
-
-// Les réglages d'un serveur MCP du formulaire, hors en-têtes : ce que
-// buildProxy écrit, et ce que « Tester » essaie.
-function mcpSettings(s) {
-  const name = String(s.name || "").trim();
-  const out = { url: String(s.url || "").trim() };
-  if (!s.enabled) out.enabled = false;
-  if (s.prefix !== null && s.prefix !== undefined && String(s.prefix).trim() !== name)
-    out.prefix = String(s.prefix).trim();
-  if (s.allow.length) out.tools = s.allow;
-  if (s.exclude.length) out.exclude = s.exclude;
-  if (!s.verifySsl) out.verify_ssl = false;
-  if (Number(s.timeout) > 0) out.timeout = Number(s.timeout);
-  if (s.access === "account") {
-    out.per_account = true;
-    const header = String(s.accountHeader || "").trim();
-    if (header && header.toLowerCase() !== "authorization") out.account_header = header;
-    if (String(s.accountHelp || "").trim()) out.account_help = String(s.accountHelp).trim();
-  }
-  return out;
-}
-
-const mcpReserved = (s) => (h) => MCP_RESERVED.has(h) || h.startsWith("mcp-")
-  || (s.access === "account" && h === String(s.accountHeader || "authorization").toLowerCase());
-
-// La table d'un serveur MCP pour POST /ui/mcp/test : ses réglages et ses
-// en-têtes, chacun à sa valeur d'essai si l'admin l'a donnée (sinon sa
-// valeur du fichier : un ${VAR}, que le proxy lit dans son environnement).
-export function mcpTestTable(s) {
-  const table = mcpSettings(s);
-  if (s.access !== "none") {
-    const heads = headerRows(s, "", "MCP_" + envName(s.name), mcpReserved(s), [], []);
-    if (heads.length) table.headers = Object.fromEntries(heads.map(([h, v]) =>
-      [h, (s.tests || {})[h.toLowerCase()] || (s.headerMasks || {})[h.toLowerCase()] || v]));
-  }
-  return table;
-}
-
-const tomlValue = (v) => typeof v === "string" ? q(v) : Array.isArray(v) ? list(v) : String(v);
 
 export function prefillForm(px, c) {
   const g = (path, d) => {
@@ -181,12 +76,11 @@ export function prefillForm(px, c) {
     // Ses en-têtes : les noms. Une valeur qui renvoie au .env (« ${VAR} »,
     // « Bearer ${VAR} »…) est gardée telle quelle ; une valeur écrite en
     // clair, masquée ici, devient un ${VAR}, comme une clé.
-    ...headerFields(b.headers),
+    headerNames: Object.keys(b.headers || {}).join(", "),
+    headerValues: Object.fromEntries(Object.entries(b.headers || {})
+      .filter(([, v]) => VAR_ANY.test(v)).map(([n, v]) => [n.toLowerCase(), v])),
+    headersPlain: Object.values(b.headers || {}).some((v) => !VAR_ANY.test(v)),
   }));
-  px.mcp = Object.entries(g("tools.mcp", {}))
-    .filter(([, t]) => t && typeof t === "object" && !Array.isArray(t))
-    .map(([name, t]) => mcpEntry(name, t));
-  px.mcpHad = px.mcp.length > 0;
   px.fairShare = g("fair_share.tokens_per_hour", 0);
   const o = g("oidc", {});
   Object.assign(px.oidc, { on: !!(o.issuer && o.client_id), issuer: o.issuer || "",
@@ -282,25 +176,6 @@ export function buildProxy(px) {
     }
     L.push("");
   }
-  // Les serveurs MCP : la table [tools.mcp] dit au proxy que le formulaire
-  // les porte tous (un absent est retiré).
-  if (px.mcp.length || px.mcpHad) L.push("[tools.mcp]", "");
-  const mcpNames = new Set();
-  for (const s of px.mcp) {
-    const name = String(s.name || "").trim();
-    const label = `Serveur MCP « ${name || "sans nom"} »`;
-    if (!MCP_NAME.test(name)) { warn.push(`${label} : nom invalide (lettres, chiffres, - et _ ; 32 au plus).`); continue; }
-    if (mcpNames.has(name)) { warn.push(`${label} : nom en double.`); continue; }
-    mcpNames.add(name);
-    const settings = mcpSettings(s);
-    if (!/^https?:\/\/[^/]/.test(settings.url)) warn.push(`${label} : une URL http(s) est requise.`);
-    L.push(`[tools.mcp.${name}]`, ...Object.entries(settings).map(([k, v]) => `${k} = ${tomlValue(v)}`));
-    if (s.access !== "none") {
-      const heads = headerRows(s, label, "MCP_" + envName(name), mcpReserved(s), env, warn);
-      if (heads.length) L.push(`[tools.mcp.${name}.headers]`, ...heads.map(([h, v]) => `${q(h)} = ${q(v)}`));
-    }
-    L.push("");
-  }
   L.push("[mcp_server]", `enabled = ${px.mcpServer}`, "");
   L.push("[ui]", `chat = ${px.uiChat}`);
   if (px.chatModel) L.push(`chat_model = ${q(px.chatModel)}`);
@@ -330,9 +205,26 @@ export function buildProxy(px) {
     if (Number(b.maxTokens) > 0) L.push(`max_tokens = ${Number(b.maxTokens)}`);
     if (!b.fairShare) L.push("fair_share = false");
     if (b.chatTemplate) L.push("chat_template = true");
-    const heads = headerRows(b, `Backend « ${name} »`, envName(name),
-                             (h) => RESERVED_HEADERS.has(h), env, warn);
-    if (heads.length) L.push(`[backends.${name}.headers]`, ...heads.map(([h, v]) => `${q(h)} = ${q(v)}`));
+    const heads = [];
+    for (const h of String(b.headerNames || "").split(",").map((x) => x.trim()).filter(Boolean)) {
+      if (!HEADER_NAME.test(h) || RESERVED_HEADERS.has(h.toLowerCase()))
+        warn.push(`Backend « ${name} » : en-tête « ${h} » ignoré (nom invalide ou réglé par le proxy).`);
+      else if (heads.some((x) => x.toLowerCase() === h.toLowerCase()))
+        warn.push(`Backend « ${name} » : en-tête « ${h} » en double.`);
+      else heads.push(h);
+    }
+    if (heads.length) {
+      L.push(`[backends.${name}.headers]`);
+      for (const h of heads) {
+        const kept = (b.headerValues || {})[h.toLowerCase()];
+        if (kept) { L.push(`${q(h)} = ${q(kept)}`); continue; }
+        const v = `${envName(name)}_HEADER_${envName(h)}`;
+        L.push(`${q(h)} = "\${${v}}"`);
+        if (!env.includes(`${v}=`)) env.push(`${v}=`);
+      }
+      if (b.headersPlain) warn.push(`Backend « ${name} » : un en-tête était écrit en clair ; `
+        + "il devient un ${VAR}, sa valeur est à mettre dans le .env.");
+    }
     L.push("");
   }
   if (!names.size) warn.push("Aucun backend dans le TOML : seuls ceux des comptes (Configuration → Backends) serviront.");

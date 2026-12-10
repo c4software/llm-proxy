@@ -407,6 +407,13 @@ def keys(uid: int | None = None) -> list[dict]:
     return _run(go)
 
 
+def key_holder(kid: str) -> int | None:
+    """Le compte titulaire de la clé `kid` (None : clé inconnue)."""
+    row = _run(lambda conn: conn.execute("SELECT user_id FROM keys WHERE id = ?",
+                                         (kid,)).fetchone())
+    return row[0] if row else None
+
+
 def digests(uid: int) -> list[str]:
     """Les condensés de toutes les clés du compte, révoquées comprises :
     ses statistiques."""

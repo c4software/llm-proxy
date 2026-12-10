@@ -164,36 +164,6 @@ url = "http://local:8080"
         "X-Autre": "${LOCAL_HEADER_X_AUTRE}"}
 
 
-def test_an_mcp_server_keeps_what_the_form_does_not_set(conf):
-    """Comme un backend : une clé de serveur MCP que le formulaire ne règle
-    pas (refresh) reste, les réglages communs de [tools.mcp] aussi ; une
-    qu'il règle et omet disparaît ; un serveur absent du formulaire est
-    retiré — le dernier compris, dès que le formulaire porte [tools.mcp]."""
-    def merge(toml):
-        r = conf.client.post("/ui/config/merge", json={"toml": toml})
-        assert r.status_code == 200, r.text
-        return tomllib.loads(r.json()["toml"])["tools"].get("mcp", {})
-
-    path = Path(config.CONFIG_PATH)
-    text = path.read_text(encoding="utf-8").replace(
-        'url = "http://notes/mcp"\n', 'url = "http://notes/mcp"\nrefresh = 60\n')
-    path.write_text(text + "\n[tools.mcp]\ntimeout = 12\n", encoding="utf-8")
-    tree = merge("""
-[tools.mcp]
-[tools.mcp.notes]
-url = "http://notes/mcp"
-per_account = true
-[tools.mcp.wiki]
-url = "http://wiki/mcp"
-""")
-    assert tree["notes"] == {"url": "http://notes/mcp", "per_account": True, "refresh": 60}
-    assert tree["timeout"] == 12
-    assert tree["wiki"]["url"] == "http://wiki/mcp"
-    assert not {k for k, v in merge("[tools.mcp]\n").items() if isinstance(v, dict)}
-    # Sans la table, le formulaire ne dit rien des serveurs : ils restent.
-    assert "notes" in merge("[proxy]\n")
-
-
 def test_the_advanced_section_sets_any_setting(conf):
     """Section « Avancé » : tout réglage hors du formulaire, posé par son
     chemin — un nom de table peut contenir un point."""

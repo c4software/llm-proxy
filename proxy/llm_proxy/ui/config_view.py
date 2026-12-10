@@ -194,12 +194,6 @@ FORM_DROPS = ("oidc", "oidc.redirect_uri", "anthropic.model_map.default",
 # tokenize_path…) restent. Un backend absent du formulaire est retiré.
 BACKEND_FORM_KEYS = ("url", "api_key", "api", "quotas", "images", "force_tool_choice",
                      "max_tokens", "fair_share", "chat_template")
-# Les clés d'un serveur MCP ([tools.mcp.<nom>]) que le formulaire règle ;
-# les autres (refresh, max_tools) restent, comme les réglages communs de
-# [tools.mcp]. Un serveur absent du formulaire est retiré — dès que le
-# formulaire porte la table [tools.mcp], même vide (le dernier retiré).
-MCP_FORM_KEYS = ("url", "enabled", "prefix", "tools", "exclude", "verify_ssl", "timeout",
-                 "per_account", "account_header", "account_help")
 
 
 def _pop(tree: dict, path: str) -> None:
@@ -262,18 +256,6 @@ def merged(partial: dict, overrides: list | None = None) -> tuple[dict, set[str]
                 # Ses en-têtes : la table du formulaire remplace l'ancienne
                 # (un en-tête retiré du champ disparaît).
                 current[name].pop("headers", None)
-    form_mcp = (partial.get("tools") or {}).get("mcp") \
-        if isinstance(partial.get("tools"), dict) else None
-    if isinstance(form_mcp, dict):
-        current = (tree.get("tools") or {}).get("mcp") or {}
-        for name in [n for n, t in current.items() if isinstance(t, dict)]:
-            if not isinstance(form_mcp.get(name), dict):
-                del current[name]
-                continue
-            for key in MCP_FORM_KEYS:
-                if key not in form_mcp[name]:
-                    current[name].pop(key, None)
-            current[name].pop("headers", None)
     touched: set[str] = set()
     _overlay(tree, partial, (), touched)
     for item in overrides or ():
@@ -379,6 +361,46 @@ def write_error(exc: Exception):
 WRITE_ERRORS = (config_file.Stale, config_file.Absent, config_file.Invalid)
 
 
+def _validated(new: str) -> None:
+    try:
+        reload.validate(new)
+    except reload.ReloadError as exc:
+        raise config_file.Invalid(f"refusé : {exc}") from None
+
+
+async def commit(changes, base: str):
+    """Écrit dans config.toml ce que `changes(fichier lu)` rend — (sets,
+    deletes), calculés sous le verrou de l'écriture, BLOQUANT — après une
+    évaluation à blanc de chaque réglage, puis recharge. Le rechargement
+    refuse : l'ancien fichier est remis. Rend (le compte rendu, None) ou
+    (None, la réponse d'erreur)."""
+    def write():
+        try:
+            current = raw()
+        except FileNotFoundError:
+            raise config_file.Absent(f"{config.CONFIG_PATH} n'existe pas") from None
+        except tomllib.TOMLDecodeError as exc:
+            raise config_file.Invalid(f"{config.CONFIG_PATH} illisible : {exc}") from None
+        sets, deletes = changes(current)
+        return len(sets) + len(deletes), config_file.update(sets, deletes, base,
+                                                            check=_validated)
+
+    try:
+        changed, (before, new_base) = await asyncio.to_thread(write)
+    except WRITE_ERRORS as exc:
+        return None, write_error(exc)
+    try:
+        result = await reload.areload()
+    except reload.ReloadError as exc:
+        try:
+            await asyncio.to_thread(config_file.restore, before, new_base)
+            kept = "fichier remis tel quel"
+        except WRITE_ERRORS:
+            kept = "fichier modifié entre-temps, laissé tel quel"
+        return None, error_response("openai", 400, "invalid_config", f"{exc} — {kept}")
+    return {**result, "base": new_base, "changed": changed}, None
+
+
 @router.post("/ui/config/save")
 async def ui_config_save(request: Request):
     """Enregistre le TOML de la page : seules les valeurs qui changent
@@ -405,36 +427,8 @@ async def ui_config_save(request: Request):
         return error_response("openai", 400, "invalid_config",
                               f"clé(s) inconnue(s) du proxy : {', '.join(bad)}")
 
-    def check(new: str) -> None:
-        try:
-            reload.validate(new)
-        except reload.ReloadError as exc:
-            raise config_file.Invalid(f"refusé : {exc}") from None
-
-    def write():
-        try:
-            current = raw()
-        except FileNotFoundError:
-            raise config_file.Absent(f"{config.CONFIG_PATH} n'existe pas") from None
-        except tomllib.TOMLDecodeError as exc:
-            raise config_file.Invalid(f"{config.CONFIG_PATH} illisible : {exc}") from None
-        sets, deletes = config_file.diff(current, tree)
-        return len(sets) + len(deletes), config_file.update(sets, deletes, base, check=check)
-
-    try:
-        changed, (before, new_base) = await asyncio.to_thread(write)
-    except WRITE_ERRORS as exc:
-        return write_error(exc)
-    try:
-        result = await reload.areload()
-    except reload.ReloadError as exc:
-        try:
-            await asyncio.to_thread(config_file.restore, before, new_base)
-            kept = "fichier remis tel quel"
-        except WRITE_ERRORS:
-            kept = "fichier modifié entre-temps, laissé tel quel"
-        return error_response("openai", 400, "invalid_config", f"{exc} — {kept}")
-    return {**result, "base": new_base, "changed": changed}
+    result, bad = await commit(lambda current: config_file.diff(current, tree), base)
+    return bad if bad is not None else result
 
 
 @router.post("/ui/config/reload")

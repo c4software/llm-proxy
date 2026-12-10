@@ -237,7 +237,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `tools/extensions.py` | Le chargement des extensions de `[extensions].path` (un sous-dossier chacune : `<nom>.py`, `<nom>.js`), appelé par `startup.lifespan` avant les serveurs MCP : dossiers et fichiers hors d'atteinte du proxy exigés, outils et familles tous vérifiés puis enregistrés (`register`, `register_family`), une extension en faute écartée entière au journal ; `active`, `listing`, `switch` : l'interrupteur de la page ; `module_url`, `script` : le `.js` servi |
 | `prompts/` | Le catalogue des prompts ([Prompts](prompts.md)) : `tools.toml`, `page.toml`, `chat.toml`, `mcp.toml` (les textes par défaut, en anglais) ; `__init__.py` : `text(clé, **variables)`, `for_page` (les gabarits que la page remplit, `chat.prompts` de `/ui/session`), `ref`/`resolve` pour les descriptions d'un schéma, `template`, `CATEGORIES` (les catégories de la page, les essentielles montrées par défaut), le formatage restreint aux variables `{nom}`, la validation ; les modifications de l'admin dans `[prompts]` de `config.toml`, écrites par `core/config_file.py` |
 | `tools/page/` | Les déclarations des outils natifs du navigateur (`BrowserTool`) et de leurs familles (`Family`) : `page.py`, `device.py`, `sandbox.py`, dans l'ordre du menu Outils ; leur exécution est dans `ui/web/static/chat/tools/` |
-| `tools/mcp/` | Client MCP (Streamable HTTP) : outils des serveurs configurés enregistrés comme outils hébergés. Paquet : `protocol`, `link` (`Link` : une connexion, ses en-têtes et sa session), `tool` (`McpTool`), `server` (un serveur : la connexion commune, ou une par compte avec ses outils vus ; `probe`, l'essai de la page), `registry` (`SERVERS`, `reconcile` après un rechargement) |
+| `tools/mcp/` | Client MCP (Streamable HTTP) : outils des serveurs partagés enregistrés comme outils hébergés, ceux des serveurs personnels hors du registre. Paquet : `protocol` (`header_name`, `credential`), `link` (`Link` : une connexion, ses en-têtes et sa session), `tool` (`McpTool`), `server` (un serveur : la connexion commune, une par compte avec ses outils vus, ou celle d'un serveur personnel, `owner` posé ; `probe`, l'essai de l'assistant), `registry` (`SERVERS`, `reconcile` après un rechargement), `personal` (`PERSONAL` par compte, `sync` après une écriture, `watch` : la veille, `tools`/`kinds`/`find` pour `tools.enabled`, `lookup`, `kinds` et `declare`) |
 
 ### `exposure/` : les outils offerts tels quels
 
@@ -254,8 +254,9 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `storage/conversations.py` | Historique du chat de la page (`data/conversations.db`) : conversations et images par compte |
 | `storage/memories.py` | Magasin de la mémoire persistante (`data/memory.db`), par client, sous `/memories` |
 | `storage/voices.py` | Les voix clonées de la page, par compte (table à part de `conversations.db`) |
-| `storage/owned.py` | Ce que partagent les magasins par compte de `conversations.db` (webhooks, sources, backends, jetons MCP) : identifiants, noms (uniques sans casse), adresses, bornes, colonnes ajoutées |
+| `storage/owned.py` | Ce que partagent les magasins par compte de `conversations.db` (webhooks, sources, backends, jetons et serveurs MCP) : identifiants, noms (uniques sans casse), adresses, bornes, colonnes ajoutées |
 | `storage/backends.py` | Les backends de chaque compte, à soi ou partagés avec sa clé (clé gardée, jamais rendue ; table à part de `conversations.db`) |
+| `storage/mcp_servers.py` | Les serveurs MCP personnels (`[user_mcp]`) : nom, adresse, clé et en-têtes (gardés, jamais rendus ; règle d'origine à la modification), outils coupés, dernière erreur |
 | `storage/mcp_tokens.py` | Les jetons des serveurs MCP à jeton par compte (gardé, jamais rendu ; table à part de `conversations.db`), les outils coupés et la dernière erreur |
 | `storage/repos.py` | Les sources de dépôts de chaque compte (jeton gardé, jamais rendu ; table à part de `conversations.db`) et celles de `[repos.sources]` |
 | `storage/webhooks.py` | Les webhooks entrants (jeton gardé, retrouvé par son condensé) et sortants (URL Apprise et son service, exposition à l'outil) de chaque compte (tables à part de `conversations.db`) |
@@ -279,7 +280,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `ui/linux_relay.py` | Le relais réseau (Wisp) de la VM Linux : jeton signé, adresses publiques seulement, plafond d'octets et délai d'inactivité |
 | `ui/voice_routes.py` | Routes `/ui/voices` (voix clonées) |
 | `ui/repo_routes.py` | `/ui/repos` : les sources de dépôts du compte |
-| `ui/mcp_routes.py` | `/ui/mcp` : les jetons du compte pour les serveurs MCP à jeton par compte ; `POST /ui/mcp/test`, l'essai d'un serveur avant de l'enregistrer (admin) |
+| `ui/mcp_routes.py` | `/ui/mcp` : l'onglet MCP — `probe` (l'essai de l'assistant), les serveurs personnels (`/ui/mcp/servers`), les partagés écrits dans `config.toml` (`/ui/mcp/shared/<nom>`, par `config_view.commit`) et le jeton du compte (`/ui/mcp/shared/<nom>/token`) |
 | `ui/backend_routes.py` | `/ui/backends` : les backends du compte, et ceux que d'autres partagent ; `/ui/backends/{id}/models`, son catalogue entier pour cocher ses modèles exposés |
 | `ui/runtime_routes.py` | `/ui/runtime` : les bacs de l'exécuteur (les siens ; tous pour un admin) et les caches du proxy, à détruire ou vider |
 | `ui/extension_routes.py` | `/ui/extensions` : les extensions chargées et écartées, l'interrupteur à chaud (admin) ; `/ui/extensions/<nom>/<nom>.js`, le module de la page d'une extension dont un outil du navigateur est actif |

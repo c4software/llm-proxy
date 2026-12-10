@@ -88,11 +88,14 @@ async def tools_list():
 
 def _why(name: str, offer) -> str:
     """Où regarder, pour un outil absent de cet appel."""
-    tool = next((t for t in tools.REGISTRY if t.name == name), None)
+    owner = current_owner()
+    tool = tools.lookup(name, owner)
     # L'outil d'un serveur à jeton par compte que ce compte ne voit pas
     # n'existe pas pour lui : rien ne dit qu'un autre compte le voit.
-    if tool is None or not tools.shown(tool, current_owner()):
+    if tool is None or not tools.shown(tool, owner):
         return "aucun outil de ce nom"
+    if isinstance(tool, tools.mcp.McpTool) and tool.server.owner is not None:
+        return "serveur MCP du compte injoignable, ou outil coupé (Configuration → MCP)"
     if offer not in tool.offered:
         return f"offert à : {', '.join(sorted(tool.offered))}"
     if not tools.extensions.active(tool):
@@ -124,8 +127,8 @@ async def run_direct(request: Request, name: str, endpoint: str,
     hosted = tools.Hosted(offer=offer)
     owner = current_owner()
     if name not in hosted.by_name and tools.GRANTED.get() is not None \
-            and any(t.name == name and tools.active(t, offer) and tools.shown(t, owner)
-                    for t in tools.REGISTRY):
+            and (t := tools.lookup(name, owner)) is not None \
+            and tools.active(t, offer) and tools.shown(t, owner):
         return error_response(
             "openai", 403, "tool_not_permitted",
             f"outil «{name}» non permis à cette clé (ses droits se règlent "

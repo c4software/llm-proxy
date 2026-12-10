@@ -103,7 +103,8 @@ SCHEMA_DEPTH = 64
 NAME_CHARS = 64
 
 
-_NAME = re.compile(r"[A-Za-z0-9_-]{1,32}")
+# Un nom de serveur (et son préfixe).
+NAME = re.compile(r"[A-Za-z0-9_-]{1,32}")
 
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
@@ -120,14 +121,46 @@ TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")           # RFC 9110, tchar
 _PLAIN = re.compile(r"[\x21-\x7e]([\x20\x09\x21-\x7e]*[\x21-\x7e])?")
 
 
+def header_name(key) -> str:
+    """Un nom d'en-tête qu'un serveur MCP peut recevoir d'un réglage (la
+    configuration, un compte). ValueError : nom invalide, ou en-tête que
+    le proxy pose lui-même."""
+    key = str(key)
+    if not TOKEN.fullmatch(key) or len(key) > 128:
+        raise ValueError(f"nom d'en-tête invalide «{key[:80]}»")
+    if key.lower() in RESERVED or key.lower() == "user-agent" \
+            or key.lower().startswith("mcp-"):
+        raise ValueError(f"l'en-tête «{key}» est posé par le proxy, il ne se "
+                         f"configure pas")
+    return key
+
+
+def header_text(value, limit: int = 4000) -> str:
+    """Une valeur d'en-tête saisie : ASCII imprimable, espaces internes
+    permis, sans espace en bord. ValueError sinon."""
+    value = str(value if value is not None else "")
+    if len(value) > limit or not _PLAIN.fullmatch(value):
+        raise ValueError(f"valeur d'en-tête invalide : ASCII imprimable, {limit} "
+                         f"caractères au plus, sans espace en bord")
+    return value
+
+
+def credential(header: str, key: str) -> str:
+    """La valeur de l'en-tête qui porte une clé : `Bearer <clé>` pour
+    Authorization, la clé seule sinon."""
+    return f"Bearer {key}" if header.lower() == "authorization" else key
+
+
 class Failure(Exception):
     """Un échange qui n'a pas abouti. `code` : celui du contrat
     (contract.ERRORS) ; `message` : une phrase en anglais, que le modèle
-    peut lire ; `rpc` : le code de l'erreur JSON-RPC, s'il y en a une."""
+    peut lire ; `rpc` : le code de l'erreur JSON-RPC, s'il y en a une ;
+    `status` : le statut HTTP de la réponse (0 : pas de réponse)."""
 
-    def __init__(self, code: str, message: str, rpc: int | None = None):
+    def __init__(self, code: str, message: str, rpc: int | None = None,
+                 status: int = 0):
         super().__init__(message)
-        self.code, self.message, self.rpc = code, message, rpc
+        self.code, self.message, self.rpc, self.status = code, message, rpc, status
 
 
 def _clean(text, limit: int, lines: bool = False) -> str:

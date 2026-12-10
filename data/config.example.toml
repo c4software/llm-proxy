@@ -309,10 +309,11 @@ cache_entries = 64
 # Serveurs MCP distants (HTTP « Streamable » seulement, pas de stdio) dont
 # les outils deviennent des outils hébergés `<serveur>_<outil>`. Sur
 # /v1/chat/completions ({"type": "mcp"}, "mcp:<serveur>", "<serveur>_<outil>"
-# ou [chat].always) et /v1/tools ; pas sur Responses ni Messages. Seuls les
-# serveurs listés ici sont joints. Voir docs/outils-heberges.md.
+# ou [chat].always) et /v1/tools ; pas sur Responses ni Messages. Ici, les
+# serveurs PARTAGÉS (ceux des comptes : [user_mcp]). Voir docs/outils.md.
 #
-# Toute la table se recharge à chaud (SIGHUP, Configuration → Proxy).
+# Toute la table se recharge à chaud (SIGHUP, Configuration → Proxy) ; un
+# admin OIDC ajoute, modifie ou retire un serveur depuis Configuration → MCP.
 # ATTENTION : un outil exposé l'est à TOUS les clients, avec le compte des
 # en-têtes ci-dessous (sauf `per_account`), sans confirmation (filtrer ce qui
 # écrit ou supprime par `tools` / `exclude`). Descriptions et résultats sont
@@ -364,6 +365,17 @@ cache_entries = 64
 # refresh = 300
 # max_tools = 64
 # verify_ssl = true
+
+# Serveurs MCP PERSONNELS : chaque compte ajoute les siens (Configuration →
+# MCP), servis à lui seul (chat de la page, API avec ses clés, webhooks et
+# rappels). Délais et bornes : ceux de [tools.mcp]. Aucune règle d'adresse
+# (réseau interne compris) : à n'activer que pour des comptes de confiance.
+# Attend un redémarrage. Voir docs/outils.md#serveurs-mcp-personnels.
+[user_mcp]
+# false (défaut) ; true = chaque compte peut ajouter ses serveurs.
+enabled = false
+# Serveurs au plus par compte.
+max_per_user = 10
 
 
 # Exécution de code dans un BAC À SABLE, par le service `executor`

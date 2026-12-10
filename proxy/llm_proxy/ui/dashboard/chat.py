@@ -131,10 +131,10 @@ async def ui_session(request: Request):
         "reminders": tools.reminder.TOOL.enabled,
         # Les sources de dépôts du compte (Configuration → Dépôts).
         "repos": tools.repository.TOOL.enabled,
-        # Ses jetons des serveurs MCP à jeton par compte (Configuration →
-        # MCP) : un tel serveur configuré, ou un jeton qui lui reste.
-        "mcp_accounts": bool(tools.mcp.accounts()) or bool(
-            await asyncio.to_thread(mcp_tokens.listing, ui_client(request))),
+        # L'onglet Configuration → MCP : ses serveurs personnels
+        # ([user_mcp].enabled), les partagés (ou un jeton qui lui reste),
+        # et l'admin qui les gère.
+        "mcp": await mcp_session(request),
         # Les backends du compte (Configuration → Backends).
         "backends": user_backends.ENABLED,
         # L'exécuteur de code est configuré : la partie Exécution (ses bacs).
@@ -142,6 +142,20 @@ async def ui_session(request: Request):
         # None : proxy ouvert, personne n'est compté.
         "fair_share": await fair_share_state(),
     }
+
+
+async def mcp_session(request: Request) -> dict:
+    """`pending` : les serveurs partagés à jeton par compte où ce compte
+    n'a pas branché le sien (le chat les montre, grisés)."""
+    from .. import config_view          # à l'usage : config_view importe ce paquet
+
+    tokens = {r["server"] for r in await asyncio.to_thread(mcp_tokens.listing,
+                                                             ui_client(request))}
+    return {"personal": tools.mcp.personal.ENABLED,
+            "shared": bool(tools.mcp.SERVERS) or bool(tokens),
+            "admin": config_view.forbidden(request) is None,
+            "pending": [s.name for s in tools.mcp.accounts()
+                        if s.enabled and s.name not in tokens]}
 
 
 async def fair_share_state() -> dict | None:
