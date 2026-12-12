@@ -24,8 +24,9 @@
           <input type="number" v-model="form.seed" min="0" placeholder="au hasard">
         </label>
         <div class="music-actions">
-          <button type="submit" class="btn" :disabled="running || !form.prompt.trim()">Générer</button>
-          <template v-if="job">
+          <button type="submit" class="btn" :disabled="!served || running || !form.prompt.trim()">Générer</button>
+          <span class="status" v-if="!served">Modèle de musique indisponible.</span>
+          <template v-else-if="jobText">
             <span class="status" :class="{ err: job.state === 'failed' }" role="status">{{ jobText }}</span>
             <button type="button" class="btn ghost" v-if="running" @click="cancel">Annuler</button>
           </template>
@@ -50,7 +51,7 @@
           </details>
           <div class="music-actions">
             <a class="btn ghost" :href="audioUrl(t) + '?download=1'">Télécharger</a>
-            <button type="button" class="btn ghost" :disabled="running" @click="regenerate(t)">Régénérer</button>
+            <button type="button" class="btn ghost" :disabled="!served || running" @click="regenerate(t)">Régénérer</button>
             <button type="button" class="btn ghost" @click="reuse(t)">Reprendre</button>
             <button type="button" class="btn danger" @click="remove(t)">Supprimer</button>
           </div>
@@ -72,20 +73,19 @@
 */
 import * as Vue from "vue";
 import { call } from "../lib/http.js";
-import { size } from "../lib/format.js";
+import { clock, size } from "../lib/format.js";
 
 const { ref, reactive, computed, watch, onMounted, onUnmounted } = Vue;
 
 const POLL_MS = 2000;
 
-/** @param {number} s */
-const clock = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 /** @param {number} ms */
 const when = (ms) => new Date(ms).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
 
 export default {
   props: {
     active: { type: Boolean, default: false },   // la vue affichée
+    served: { type: Boolean, default: true },    // le modèle de musique est servi
   },
   emits: ["unauthorized"],
   setup(props, { emit }) {
@@ -128,11 +128,12 @@ export default {
       polling = true;
       try {
         const r = await call("GET", "/ui/music/jobs/current");
-        const was = job.value;
         job.value = r.job;
         readAt = Date.now();
-        // Finie, ou oubliée par le proxy (redémarré) : la bibliothèque a pu changer.
-        if (!r.job || (was && r.job.id === was.id && !running.value)) await load();
+        // Finie (celle-ci ou une autre du compte, lancée d'un autre onglet),
+        // ou oubliée par le proxy (redémarré) : la bibliothèque a pu changer.
+        // Une seule fois : sans génération en cours, poll ne lit plus rien.
+        if (!r.job || !running.value) await load();
       } catch (e) { fail(e); } finally { polling = false; }
     }
 
@@ -145,9 +146,10 @@ export default {
       const since = (t) => Math.max(0, Math.round((j.now - t + (tick.value - readAt)) / 1000));
       if (j.state === "queued") return "en file d'attente…";
       if (j.state === "running") return `composition en cours depuis ${since(j.started)} s…`;
-      if (j.state === "done") return "terminé : le morceau est dans la bibliothèque.";
-      if (j.state === "cancelled") return "annulée.";
-      return "échec : " + (j.error || "raison inconnue");
+      // Terminée, le morceau entre dans la bibliothèque ; annulée, la page
+      // vient de le demander : rien à dire de plus. Seul un échec se dit.
+      if (j.state === "failed") return "échec : " + (j.error || "raison inconnue");
+      return "";
     });
 
     /** @param {any} body */

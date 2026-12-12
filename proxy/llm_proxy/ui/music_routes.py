@@ -8,8 +8,8 @@ dépensent exigent un corps JSON (json_only) : une page tierce ne peut pas
 les déclencher.
 
   GET    /ui/music                     bornes, génération en cours, bibliothèque
-  POST   /ui/music/jobs                {prompt, title?, lyrics?, duration?,
-                                       seed?} → 202, la génération
+  POST   /ui/music/jobs                {prompt, title?, lyrics?, seed?} → 202,
+                                       la génération
   GET    /ui/music/jobs/current        la génération du compte (ou null)
   DELETE /ui/music/jobs/current        l'annule
   GET    /ui/music/tracks/{id}/audio   le MP3 (?download=1 : en pièce jointe)

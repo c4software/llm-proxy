@@ -317,7 +317,8 @@ export default {
         <button type="button" class="nav-item" :aria-current="view === 'usage' ? 'page' : null"
                 @click="setView('usage')" title="Usage" aria-label="Usage">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/></svg></button>
-        <!-- La musique : seulement quand son modèle est servi (session.music). -->
+        <!-- La musique (session.music) : son modèle servi, ou la bibliothèque
+             d'un compte qui a déjà des morceaux. -->
         <button type="button" class="nav-item" v-if="session.music" :aria-current="view === 'music' ? 'page' : null"
                 @click="setView('music')" title="Musique" aria-label="Musique">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></button>
@@ -419,7 +420,8 @@ export default {
               :active="view === 'usage'" @unauthorized="onUnauthorized"></usage-view>
 
   <music-view v-if="session && session.music && visited.music" v-show="view === 'music'"
-              :active="view === 'music'" @unauthorized="onUnauthorized"></music-view>
+              :active="view === 'music'" :served="session.music.served"
+              @unauthorized="onUnauthorized"></music-view>
   <div class="panel login" v-if="session && !session.music && view === 'music'">
     <p>La génération de musique n'est pas disponible sur ce proxy pour l'instant.</p></div>
 </div>

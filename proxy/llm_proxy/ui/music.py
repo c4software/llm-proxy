@@ -6,8 +6,9 @@ dans ui/music_routes.py ; ici, ce qu'elles mènent.
 
 DISPONIBLE (`available`) quand [music].model est rempli ET que son backend
 le liste dans son catalogue (catalog.fetch_models, gardé
-[proxy].catalog_ttl) : un modèle configuré mais pas encore servi ne montre
-rien. C'est la condition de l'onglet (/ui/session, `music`).
+[proxy].catalog_ttl). L'onglet (/ui/session, `music` : `offered`) se
+montre quand il l'est ; configuré mais pas servi, seulement au compte qui
+a déjà des morceaux, pour sa bibliothèque, sans génération possible.
 
 LA DURÉE. La page n'en donne pas : le modèle choisit la longueur du
 morceau d'après les paroles (YuE2 : `duration` est un MAXIMUM). Le proxy
@@ -65,20 +66,25 @@ from ..core.settings import is_exempt, log
 from ..storage import files, music as library, owned, stats
 from ..tools import ffmpeg
 from ..upstream import backends, catalog, quotas
+from ..upstream.relaying import CLIENT_CLOSED
 
 # «<backend>/<modèle>», préfixé comme tout modèle du proxy. Vide : pas
 # d'onglet.
 MODEL = config.text("music.model", "").strip()
+# Le MP3 d'un morceau au plus, et ce qu'il tient à 192 kbit/s (24 000
+# octets par seconde) : la borne de [music].max_seconds.
+MAX_MP3_BYTES = 90_000_000
+MP3_SECONDS = MAX_MP3_BYTES // 24_000
 # Durée (s) d'un morceau au plus : le plafond envoyé au modèle, qui
 # choisit la longueur d'après les paroles.
-MAX_SECONDS = config.integer("music.max_seconds", 180)
+MAX_SECONDS = config.integer("music.max_seconds", 180, minimum=1, maximum=MP3_SECONDS)
 # Délai (s) de la requête au backend : chargement du modèle, file du
 # backend et composition. Le backend tient le POST un peu moins longtemps
 # (WAIT_MARGIN), pour rendre son 202 avant que le proxy ne coupe.
 TIMEOUT = config.num("music.timeout", 900)
 WAIT_MARGIN = 15
 # Générations en file ou en cours, tous comptes confondus.
-QUEUE = config.integer("music.queue", 4)
+QUEUE = config.integer("music.queue", 4, minimum=1)
 # Octets du WAV lu du backend au plus (tenu en mémoire le temps de la
 # conversion) ; au-delà, refusé.
 MAX_WAV_BYTES = config.integer("music.max_wav_bytes", 200_000_000)
@@ -87,10 +93,6 @@ MAX_WAV_BYTES = config.integer("music.max_wav_bytes", 200_000_000)
 FFMPEG = shutil.which(config.text("music.ffmpeg", "ffmpeg").strip() or "ffmpeg") or ""
 CONVERT_TIMEOUT = config.num("music.convert_timeout", 120)
 MP3_BITRATE = "192k"
-# Le MP3 d'un morceau au plus, et ce qu'il tient à 192 kbit/s (24 000
-# octets par seconde) : la borne de [music].max_seconds.
-MAX_MP3_BYTES = 90_000_000
-MP3_SECONDS = MAX_MP3_BYTES // 24_000
 MAX_PROMPT_CHARS = 1000
 MAX_LYRICS_CHARS = 6000
 # Le titre que la page envoie, au plus (au-delà : 400) ; il est ensuite
@@ -100,14 +102,6 @@ JOB_TTL = 3600
 PATH = "/v1/audio/music"
 # L'endpoint des lignes de statistiques.
 ENDPOINT = "/ui/music/jobs"
-
-if not 0 < MAX_SECONDS <= MP3_SECONDS:
-    raise SystemExit(
-        f"{config.CONFIG_PATH} : music.max_seconds doit être entre 1 et "
-        f"{MP3_SECONDS} (reçu {MAX_SECONDS})")
-if QUEUE < 1:
-    raise SystemExit(f"{config.CONFIG_PATH} : music.queue doit être 1 au moins "
-                     f"(reçu {QUEUE})")
 
 
 class MusicError(Exception):
@@ -139,6 +133,20 @@ async def available() -> bool:
     listed = await catalog.fetch_models(backend)
     return bool(listed) and any(str(m.get("id", "")).lower() == MODEL.lower()
                                 for m in listed)
+
+
+async def offered(owner: str) -> dict | None:
+    """L'onglet pour ce compte (/ui/session, `music`) : {"served": True}
+    quand le modèle est servi ; configuré mais pas servi, {"served": False}
+    si le compte a des morceaux (sa bibliothèque reste lisible) ; None
+    sinon (pas d'onglet)."""
+    if not MODEL:
+        return None
+    if await available():
+        return {"served": True}
+    if await asyncio.to_thread(library.used, owner) > 0:
+        return {"served": False}
+    return None
 
 
 def limits() -> dict:
@@ -252,7 +260,8 @@ async def compose(req: dict) -> bytes:
               "seed": req["seed"], "response_format": "wav",
               **({"lyrics": req["lyrics"]} if req["lyrics"] else {})}
     started = time.monotonic()
-    # 504 : l'attente a été abandonnée (délai, annulation) avant la réponse.
+    # Le statut de la ligne de statistiques : celui du backend, puis celui
+    # que la génération rend (MusicError), 499 si elle est annulée.
     status = 504
     elapsed = lambda: int(time.monotonic() - started)  # noqa: E731
     try:
@@ -277,10 +286,12 @@ async def compose(req: dict) -> bytes:
         except httpx2.TimeoutException:
             raise MusicError(f"le modèle de musique n'a pas répondu en {elapsed()} s", 504)
         except httpx2.HTTPError as exc:
-            status = 502 if backend.quotas else 503
             log.warning("musique : backend %s injoignable (%s)", backend.name,
                         type(exc).__name__)
-            raise MusicError("le backend du modèle de musique est injoignable", 502)
+            # Comme les outils hébergés : 502 pour un backend à quotas
+            # (distant), 503 pour un backend local éteint.
+            raise MusicError("le backend du modèle de musique est injoignable",
+                             502 if backend.quotas else 503)
         body = bytes(body)
         if status == 202:
             # Le délai écoulé côté backend : le job tourne encore.
@@ -310,6 +321,13 @@ async def compose(req: dict) -> bytes:
                         MODEL, len(body), body[:12])
             raise MusicError("le modèle de musique n'a pas rendu d'audio lisible", 502)
         return body
+    except MusicError as exc:
+        # La ligne dit le statut que la génération rend, pas celui du backend.
+        status = exc.status
+        raise
+    except asyncio.CancelledError:
+        status = CLIENT_CLOSED
+        raise
     finally:
         try:
             stats.record(MODEL, backend.name, model, ENDPOINT, status,

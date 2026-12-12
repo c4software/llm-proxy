@@ -64,8 +64,15 @@ async def run(argv: list[str], body: bytes, limit: int, timeout: float,
         said = await asyncio.to_thread(_take, os.path.join(folder, "err"), 300)
         return code, out, said.decode("utf-8", "replace").strip()[:300]
     finally:
-        # Délai, annulation de l'appel, erreur : ffmpeg ne survit pas.
-        if proc is not None and proc.returncode is None:
-            proc.kill()
-            await asyncio.shield(proc.wait())
-        await asyncio.to_thread(shutil.rmtree, folder, True)
+        try:
+            # Délai, annulation de l'appel, erreur : ffmpeg ne survit pas.
+            if proc is not None and proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:  # sorti entre-temps
+                    pass
+                await asyncio.shield(proc.wait())
+        finally:
+            # Le dossier (l'entrée, jusqu'à des centaines de Mo) part dans
+            # tous les cas.
+            await asyncio.to_thread(shutil.rmtree, folder, True)

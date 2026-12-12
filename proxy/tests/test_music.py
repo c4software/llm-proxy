@@ -133,24 +133,32 @@ BODY = {"prompt": "indie pop, warm piano, female vocal", "lyrics": "[Verse]\nla 
 
 # ── visibilité ──────────────────────────────────────────────────────────
 
-def test_l_onglet_n_apparait_que_si_le_modele_est_configure_et_servi(env, monkeypatch):
-    """`music` de /ui/session : vrai seulement si [music].model est listé
-    par son backend. Sans [music].model, tout est fermé ; non listé, la
-    bibliothèque reste lisible mais rien ne se génère."""
+def test_l_onglet_suit_le_modele_servi_et_la_bibliotheque_du_compte(env, monkeypatch):
+    """`music` de /ui/session : {"served": true} quand [music].model est
+    listé par son backend ; configuré mais pas servi, {"served": false} si
+    le compte a déjà des morceaux (sa bibliothèque reste lisible, rien ne
+    se génère), rien sinon ; sans [music].model, rien et tout est fermé."""
+    async def state(c, model, listed):
+        monkeypatch.setattr(music, "MODEL", model)
+        env.listed = listed
+        music.catalog.forget()
+        session = (await c.get("/ui/session")).json()
+        return (session["music"], (await c.get("/ui/music")).status_code,
+                (await c.post("/ui/music/jobs", json=BODY)).status_code)
+
     async def scenario():
-        c = await logged("sk-a")
-        out = []
-        for model, listed in [("", ["yue2-3b"]), (MODEL, ["autre"]), (MODEL, ["yue2-3b"])]:
-            monkeypatch.setattr(music, "MODEL", model)
-            env.listed = listed
-            music.catalog.forget()
-            session = (await c.get("/ui/session")).json()
-            out.append((session["music"], (await c.get("/ui/music")).status_code,
-                        (await c.post("/ui/music/jobs", json=BODY)).status_code))
-            await settled(c) if out[-1][2] == 202 else None
+        a, b = await logged("sk-a"), await logged("sk-b")
+        out = [await state(a, "", ["yue2-3b"]), await state(a, MODEL, ["autre"]),
+               await state(a, MODEL, ["yue2-3b"])]
+        await settled(a)
+        # Le modèle n'est plus servi : a garde l'onglet pour sa bibliothèque,
+        # b (sans morceau) ne le voit pas.
+        out += [await state(a, MODEL, ["autre"]), await state(b, MODEL, ["autre"])]
         return out
 
-    assert asyncio.run(scenario()) == [(False, 404, 404), (False, 200, 404), (True, 200, 202)]
+    assert asyncio.run(scenario()) == [
+        (None, 404, 404), (None, 200, 404), ({"served": True}, 200, 202),
+        ({"served": False}, 200, 404), (None, 200, 404)]
 
 
 # ── génération ──────────────────────────────────────────────────────────
@@ -336,6 +344,65 @@ def test_un_refus_du_quota_ecrit_aussi_sa_ligne_de_statistiques(env, monkeypatch
     assert job["state"] == "failed" and "limite de débit" in job["error"]
     assert [line[3:5] for line in env.lines] == [("/ui/music/jobs", 429)]
     assert env.sent() == []
+
+
+def test_la_ligne_de_statistiques_dit_le_statut_reellement_rendu(env, monkeypatch):
+    """Un 200 du backend qui n'aboutit pas (WAV trop gros : 413, pas un
+    WAV : 502) s'écrit sous le statut rendu, pas sous 200 ; un backend
+    injoignable, 503 sans quotas (comme les autres outils), et l'erreur de
+    la génération porte le même ; une annulation pendant la requête, 499."""
+    async def scenario():
+        c = await logged("sk-a")
+        out = []
+        monkeypatch.setattr(music, "MAX_WAV_BYTES", 1000)
+        await c.post("/ui/music/jobs", json=BODY)
+        out.append(await settled(c))
+        monkeypatch.setattr(music, "MAX_WAV_BYTES", 200_000_000)
+        env.music = httpx2.Response(200, content=b"<html>pas un wav</html>")
+        await c.post("/ui/music/jobs", json=BODY)
+        out.append(await settled(c))
+        env.music = None
+        env.hold = asyncio.Event()
+        await c.post("/ui/music/jobs", json=BODY)
+        while len(env.sent()) < 3:
+            await asyncio.sleep(0)
+        await c.delete("/ui/music/jobs/current")
+        out.append(await settled(c))
+        return out
+
+    jobs = asyncio.run(scenario())
+    assert [j["state"] for j in jobs] == ["failed", "failed", "cancelled"]
+    assert [line[4] for line in env.lines] == [413, 502, 499]
+
+
+def test_un_backend_injoignable_s_ecrit_et_se_dit_503_sans_quotas(env, monkeypatch):
+    async def handler(request):
+        if request.url.path == "/v1/models":
+            return httpx2.Response(200, json={"data": [{"id": "yue2-3b"}]})
+        raise httpx2.ConnectError("refusé", request=request)
+
+    env.backend.client = httpx2.AsyncClient(base_url=env.backend.url,
+                                            transport=httpx2.MockTransport(handler))
+    seen = []
+    real = music.compose
+
+    async def compose(req):
+        try:
+            return await real(req)
+        except music.MusicError as exc:
+            seen.append(exc.status)
+            raise
+
+    monkeypatch.setattr(music, "compose", compose)
+
+    async def scenario():
+        c = await logged("sk-a")
+        await c.post("/ui/music/jobs", json=BODY)
+        return await settled(c)
+
+    job = asyncio.run(scenario())
+    assert job["state"] == "failed" and "injoignable" in job["error"]
+    assert seen == [503] and [line[4] for line in env.lines] == [503]
 
 
 def test_le_backend_qui_ne_repond_pas_dans_le_delai(env, monkeypatch):

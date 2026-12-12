@@ -137,9 +137,8 @@ async def ui_session(request: Request):
         "mcp": await mcp_session(request),
         # Les backends du compte (Configuration → Backends).
         "backends": user_backends.ENABLED,
-        # L'onglet Musique : [music].model configuré ET listé par son
-        # backend (ui/music.py).
-        "music": await music.available(),
+        # L'onglet Musique (ui/music.py, offered) : {"served": …} ou None.
+        "music": await music.offered(ui_client(request)),
         # L'exécuteur de code est configuré : la partie Exécution (ses bacs).
         "executor": bool(tools.code_execution.URL and tools.code_execution.TOKEN),
         # None : proxy ouvert, personne n'est compté.

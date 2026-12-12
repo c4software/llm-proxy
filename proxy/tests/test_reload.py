@@ -86,6 +86,31 @@ def test_an_invalid_value_changes_nothing(edited):
     assert anthropic_api.REASONING_AS_THINKING is True
 
 
+def test_le_lecteur_d_entier_refuse_une_valeur_hors_de_ses_bornes(monkeypatch):
+    """config.integer : `minimum` et `maximum` refusent le démarrage (et
+    donc le rechargement et la validation à blanc, qui le rejouent)."""
+    monkeypatch.setattr(config, "CONFIG", {"x": {"n": 5}})
+    monkeypatch.setattr(config, "READ", {})
+    assert config.integer("x.n", 1, minimum=5, maximum=5) == 5
+    for bound, words in [({"minimum": 6}, "6 au moins"), ({"maximum": 4}, "4 au plus")]:
+        with pytest.raises(SystemExit, match=words):
+            config.integer("x.n", 1, **bound)
+
+
+def test_la_validation_a_blanc_refuse_les_bornes_de_la_musique(edited):
+    """Configuration → Proxy valide un TOML à blanc avant de l'écrire : une
+    file de musique sous 1, ou une durée de morceau hors de 1 à 3750 s,
+    est refusée là, pas au démarrage suivant (qui échouerait)."""
+    text = open(ORIGINAL, encoding="utf-8").read()
+    for old, new in [("queue = 4\n", "queue = 0\n"), ("max_seconds = 180\n", "max_seconds = 9999\n"),
+                     ("max_seconds = 180\n", "max_seconds = 0\n")]:
+        assert old in text, old
+        with pytest.raises(reload.ReloadError, match="music"):
+            reload.validate(text.replace(old, new, 1))
+    reload.validate(text.replace("queue = 4\n", "queue = 1\n", 1)
+                    .replace("max_seconds = 180\n", "max_seconds = 3750\n", 1))
+
+
 def test_unreadable_toml_is_refused(edited):
     path = edited(("max_calls = 8\n", "max_calls = = 8\n"))
     with pytest.raises(reload.ReloadError, match="TOML invalide"):

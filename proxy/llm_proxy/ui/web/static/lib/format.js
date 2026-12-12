@@ -15,6 +15,14 @@ export const size = (n) => n >= 1e6 ? (n / 1e6).toFixed(1).replace(".", ",") + "
 // Durée en secondes : millisecondes sous la seconde.
 export const ms = (s) => (s >= 1 ? s.toFixed(1) + " s" : Math.round(s * 1000) + " ms");
 
+// Une durée de morceau, « m:ss » : les secondes arrondies d'abord (59,6 s
+// donne 1:00, pas 0:60).
+/** @param {number} s */
+export function clock(s) {
+  const t = Math.max(0, Math.round(s));
+  return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0");
+}
+
 // Une durée longue, arrondie à l'unité utile (« 3 h 05 », « 12 j »).
 export function dur(s) {
   s = Math.max(0, Math.round(s));

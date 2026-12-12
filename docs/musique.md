@@ -23,6 +23,12 @@ catalogue. Le catalogue est relu au plus toutes les
 configuré avant d'être servi fait apparaître l'onglet dès que le backend
 le publie, sans redémarrage.
 
+Quand le backend ne liste plus le modèle (éteint, modèle retiré), l'onglet
+reste visible pour un compte qui a déjà des morceaux : sa bibliothèque se
+lit, se télécharge et se supprime, mais *Générer* et *Régénérer* sont
+désactivés (« Modèle de musique indisponible. »). Un compte sans morceau
+ne voit pas l'onglet.
+
 ## Composer
 
 - **Titre** (facultatif) : coupé au mot à 80 caractères ; vide, le style
@@ -31,13 +37,13 @@ le publie, sans redémarrage.
   `[Bridge]`… ; vides : instrumental), **Graine** (facultative ; vide, le
   proxy en tire une).
 - **Générer** : le proxy mène la génération dans une tâche de fond. La page
-  peut se fermer ; le morceau arrive dans la bibliothèque. La page affiche
-  l'état : en file d'attente, en cours depuis N secondes, terminé, ou échec
-  avec sa raison (le champ refusé par le modèle, son indisponibilité, le
-  délai dépassé, la bibliothèque pleine). *Annuler* arrête la génération
+  peut se fermer ; le morceau arrive dans la bibliothèque, qui se met à
+  jour. La page affiche l'état tant que la génération court (en file
+  d'attente, en cours depuis N secondes), puis seulement un échec et sa
+  raison (le champ refusé par le modèle, son indisponibilité, le délai
+  dépassé, la bibliothèque pleine). *Annuler* arrête la génération
   côté proxy : elle n'entre pas dans la bibliothèque (sauf si
-  l'enregistrement avait déjà commencé : le morceau est alors gardé et la
-  génération dite terminée). Le backend, lui, n'en est pas prévenu : voir
+  l'enregistrement avait déjà commencé : le morceau est alors gardé). Le backend, lui, n'en est pas prévenu : voir
   [Le backend](#le-backend).
 
 Une seule génération à la fois par compte (`409`). Les générations de tous

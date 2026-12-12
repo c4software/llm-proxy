@@ -151,12 +151,16 @@ def num(path: str, default: float) -> float:
     return _typed(path, default, float, "un nombre")
 
 
-def integer(path: str, default: int, minimum: int | None = None) -> int:
-    """Un entier ; sous `minimum` (s'il est donné), le démarrage — ou le
-    rechargement à chaud — est refusé."""
+def integer(path: str, default: int, minimum: int | None = None,
+            maximum: int | None = None) -> int:
+    """Un entier ; sous `minimum` ou au-dessus de `maximum` (s'ils sont
+    donnés), le démarrage — ou le rechargement à chaud, ou la validation à
+    blanc d'un TOML proposé (reload.validate) — est refusé."""
     value = _typed(path, default, int, "un entier")
     if minimum is not None and value < minimum:
         raise SystemExit(f"{CONFIG_PATH} : {path} doit valoir {minimum} au moins (reçu {value})")
+    if maximum is not None and value > maximum:
+        raise SystemExit(f"{CONFIG_PATH} : {path} doit valoir {maximum} au plus (reçu {value})")
     return value
 
 
