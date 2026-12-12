@@ -2,7 +2,10 @@
   <div class="music">
     <p class="err" v-if="error" role="alert">{{ error }}</p>
 
-    <section class="panel">
+    <!-- Large : Composer à gauche (collant), Bibliothèque à droite ; étroit :
+         l'un sous l'autre (styles/music.css). -->
+    <div class="music-cols">
+    <section class="panel music-compose">
       <div class="panel-head"><h2>Composer</h2></div>
       <form class="music-form" @submit.prevent="generate">
         <label class="field">
@@ -32,7 +35,7 @@
       </form>
     </section>
 
-    <section class="panel">
+    <section class="panel music-library">
       <div class="panel-head"><h2>Bibliothèque</h2>
         <span class="meta" v-if="limits">{{ size(used) }} sur {{ size(limits.library_max_bytes) }}</span></div>
       <p class="music-empty" v-if="!tracks.length && !running">Aucun morceau pour l'instant.</p>
@@ -43,7 +46,7 @@
              remplace sans déplacer la suite. L'état visible bouge chaque
              seconde : il est caché aux lecteurs d'écran, qui n'entendent que
              son changement (en file, en cours). -->
-        <li class="music-ghost" v-if="running" aria-busy="true">
+        <li class="music-ghost" v-if="running" aria-busy="true" ref="ghost">
           <div class="music-track-head">
             <b>{{ job.request.title }}</b>
             <span class="music-bone music-bone-meta"></span>
@@ -79,6 +82,7 @@
         </li>
       </ul>
     </section>
+    </div>
   </div>
 </template>
 <script>
@@ -96,7 +100,7 @@ import * as Vue from "vue";
 import { call } from "../lib/http.js";
 import { clock, size } from "../lib/format.js";
 
-const { ref, reactive, computed, watch, onMounted, onUnmounted } = Vue;
+const { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } = Vue;
 
 const POLL_MS = 2000;
 
@@ -182,12 +186,28 @@ export default {
       return "";
     });
 
+    /** @type {import("vue").Ref<HTMLElement | null>} */
+    const ghost = ref(null);
+    // La carte de la génération lancée : sur une colonne, elle est sous le
+    // formulaire, hors de l'écran ; on y descend (doucement, sauf
+    // prefers-reduced-motion). Déjà visible (deux colonnes) : rien.
+    function showGhost() {
+      const el = ghost.value;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.top >= 0 && r.bottom <= window.innerHeight) return;
+      const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "nearest" });
+    }
+
     /** @param {any} body */
     async function start(body) {
       try {
         job.value = await call("POST", "/ui/music/jobs", body);
         readAt = Date.now();
         error.value = "";
+        await nextTick();
+        showGhost();
       } catch (e) { fail(e); }
     }
 
@@ -242,7 +262,7 @@ export default {
       window.removeEventListener("beforeunload", stay);
     });
 
-    return { limits, job, tracks, used, error, form, running, jobText, jobState, opened,
+    return { limits, job, tracks, used, error, form, running, jobText, jobState, opened, ghost,
              generate, regenerate, reuse, cancel, remove, audioUrl, size, clock, when };
   },
 };

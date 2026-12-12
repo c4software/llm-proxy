@@ -1,5 +1,14 @@
 /* ── Musique (music/MusicView.vue) ───────────────────────────────────── */
-.music { display: flex; flex-direction: column; gap: 16px; }
+.music { display: flex; flex-direction: column; gap: 16px; container: music / inline-size; }
+.music-cols { display: flex; flex-direction: column; gap: 16px; }
+/* Deux colonnes dès 1100 px de contenu (1440 px d'écran avec le menu) :
+   Composer (5/12, ~455 px) reste en haut quand on fait défiler, dans la
+   limite de l'écran (au-delà, il défile en lui-même) ; Bibliothèque
+   (7/12, ~640 px) montre la carte de la génération dès le clic. */
+@container music (min-width: 1100px) {
+  .music-cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start; }
+  .music-compose { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; }
+}
 .music-form { display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 18px; }
 .music .field { display: flex; flex-direction: column; gap: 5px; }
 .music-seed { max-width: 240px; }
