@@ -41,11 +41,6 @@ LE FICHIER. Le WAV (48 kHz stéréo pour YuE2 : 11,5 Mo par minute) est
 converti en MP3 à débit fixe (MP3_BITRATE : 1,4 Mo par minute) par
 tools/ffmpeg.py, format d'entrée imposé, seul protocole `file`. Sans
 ffmpeg, rien n'est demandé au backend : la génération est refusée.
-
-LES AIDES (`assist`). « Écrire les paroles » et « Proposer un style »
-demandent au modèle de chat [music].assist_model (à défaut
-[ui].chat_model) un texte que la page met dans le champ, modifiable ; les
-consignes sont dans le catalogue des prompts (music.lyrics, music.style).
 """
 
 import asyncio
@@ -59,20 +54,15 @@ from dataclasses import dataclass, field
 
 import httpx2
 
-from .. import prompts
 from ..core import config
 from ..core.settings import is_exempt, log
 from ..storage import files, music as library, owned, stats
 from ..tools import ffmpeg
 from ..upstream import backends, catalog, quotas
-from .dashboard.page import UI_CHAT_MODEL
 
 # «<backend>/<modèle>», préfixé comme tout modèle du proxy. Vide : pas
 # d'onglet.
 MODEL = config.text("music.model", "").strip()
-# Le modèle de chat des aides ; vide : [ui].chat_model ; les deux vides :
-# pas d'aide.
-ASSIST_MODEL = config.text("music.assist_model", "").strip()
 # Durée (s) d'un morceau au plus, et celle proposée par défaut.
 MAX_SECONDS = config.integer("music.max_seconds", 180)
 SECONDS = config.integer("music.seconds", 90)
@@ -90,8 +80,6 @@ MAX_WAV_BYTES = config.integer("music.max_wav_bytes", 200_000_000)
 # l'import : «» = pas de conversion, donc pas de génération.
 FFMPEG = shutil.which(config.text("music.ffmpeg", "ffmpeg").strip() or "ffmpeg") or ""
 CONVERT_TIMEOUT = config.num("music.convert_timeout", 120)
-# Délai (s) d'une aide (paroles, style) par le modèle de chat.
-ASSIST_TIMEOUT = config.num("music.assist_timeout", 120)
 MP3_BITRATE = "192k"
 # Le MP3 d'un morceau au plus, et ce qu'il tient à 192 kbit/s (24 000
 # octets par seconde) : la borne de [music].max_seconds.
@@ -99,12 +87,13 @@ MAX_MP3_BYTES = 90_000_000
 MP3_SECONDS = MAX_MP3_BYTES // 24_000
 MAX_PROMPT_CHARS = 1000
 MAX_LYRICS_CHARS = 6000
-MAX_IDEA_CHARS = 2000
+# Le titre que la page envoie, au plus (au-delà : 400) ; il est ensuite
+# coupé au mot à la borne de la bibliothèque (title_of).
+MAX_TITLE_INPUT = 1000
 JOB_TTL = 3600
 PATH = "/v1/audio/music"
-# Les endpoints des lignes de statistiques.
+# L'endpoint des lignes de statistiques.
 ENDPOINT = "/ui/music/jobs"
-ASSIST_ENDPOINT = "/ui/music/assist"
 
 if not 0 < SECONDS <= MAX_SECONDS <= MP3_SECONDS:
     raise SystemExit(
@@ -147,19 +136,13 @@ async def available() -> bool:
                                 for m in listed)
 
 
-def assist_model() -> str:
-    """Le modèle des aides, «» s'il n'y en a pas."""
-    return ASSIST_MODEL or UI_CHAT_MODEL or ""
-
-
 def limits() -> dict:
     """Les bornes que la page applique (et que le proxy revérifie)."""
     return {"max_seconds": MAX_SECONDS, "seconds": SECONDS,
             "max_prompt_chars": MAX_PROMPT_CHARS,
             "max_lyrics_chars": MAX_LYRICS_CHARS,
-            "max_idea_chars": MAX_IDEA_CHARS,
-            "library_max_bytes": library.MAX_LIBRARY_BYTES,
-            "assist": bool(assist_model())}
+            "max_title_input": MAX_TITLE_INPUT,
+            "library_max_bytes": library.MAX_LIBRARY_BYTES}
 
 
 # ── la demande ─────────────────────────────────────────────────────────
@@ -203,15 +186,15 @@ def title_of(text: str) -> str:
 
 def request_of(body) -> dict:
     """La demande de la page, vérifiée : {title, prompt, lyrics, duration,
-    seed}. Le titre est tiré de l'idée (`idea`), à défaut du style ; la
-    graine est tirée si la page n'en donne pas."""
+    seed}. Le titre est celui de la page (`title`), à défaut le style, coupé
+    au mot (title_of) ; la graine est tirée si la page n'en donne pas."""
     if not isinstance(body, dict):
-        raise MusicError("corps JSON attendu : {prompt, idea?, lyrics?, duration?, seed?}")
+        raise MusicError("corps JSON attendu : {prompt, title?, lyrics?, duration?, seed?}")
     prompt = _text(body, "prompt", MAX_PROMPT_CHARS)
     if not prompt:
         raise MusicError("le style (« prompt ») est requis")
     seed = _integer(body, "seed", 0, 2**31 - 1)
-    return {"title": title_of(_text(body, "idea", MAX_IDEA_CHARS)) or title_of(prompt),
+    return {"title": title_of(_text(body, "title", MAX_TITLE_INPUT)) or title_of(prompt),
             "prompt": prompt,
             "lyrics": _text(body, "lyrics", MAX_LYRICS_CHARS),
             "duration": _integer(body, "duration", 1, MAX_SECONDS) or SECONDS,
@@ -485,86 +468,3 @@ def cancel(owner: str) -> Job | None:
         return None
     job.task.cancel()
     return job
-
-
-# ── les aides ──────────────────────────────────────────────────────────
-
-_FENCE = re.compile(r"\A```[^\n]*\n(.*?)\n?```\s*\Z", re.S)
-
-
-def _clean(text: str) -> str:
-    """La réponse du modèle, sans bloc de code ni guillemets autour."""
-    text = text.strip()
-    m = _FENCE.match(text)
-    if m:
-        text = m.group(1).strip()
-    return text.strip('"«» ').strip()
-
-
-async def assist(kind: str, body) -> str:
-    """« lyrics » ou « style » : le texte proposé par le modèle de chat.
-    MusicError sinon."""
-    if kind not in ("lyrics", "style"):
-        raise MusicError("aide inconnue : « lyrics » ou « style »", 404)
-    if not isinstance(body, dict):
-        raise MusicError("corps JSON attendu : {idea, prompt?, lyrics?, duration?}")
-    idea = _text(body, "idea", MAX_IDEA_CHARS)
-    style = _text(body, "prompt", MAX_PROMPT_CHARS)
-    lyrics = _text(body, "lyrics", MAX_LYRICS_CHARS)
-    if not idea and not (style or lyrics):
-        raise MusicError("décrivez d'abord l'idée du morceau")
-    duration = _integer(body, "duration", 1, MAX_SECONDS) or SECONDS
-    address = assist_model()
-    routed = _route(address)
-    if routed is None:
-        raise MusicError("aucun modèle de chat pour les aides ([music].assist_model)", 503)
-    backend, model = routed
-    if kind == "lyrics":
-        content = prompts.text("music.lyrics", idea=idea or "-", style=style or "-",
-                               seconds=duration, lines=max(4, duration // 5))
-    else:
-        content = prompts.text("music.style", idea=idea or "-",
-                               lyrics_hint=prompts.text("music.style_lyrics", lyrics=lyrics)
-                               if lyrics else "")
-    started, status, usage = time.monotonic(), 504, {}
-    try:
-        if backend.quotas and not is_exempt(ASSIST_ENDPOINT):
-            try:
-                await backend.quota_state.get_limiter({"model": model}).acquire(1)
-            except quotas.QuotaWaitTooLong:
-                status = 429
-                raise MusicError("le modèle de chat a atteint sa limite de débit", 429)
-        try:
-            r = await backend.client.post(
-                "/v1/chat/completions", headers=backend.auth_headers(),
-                json={"model": model, "stream": False, "max_tokens": 2000,
-                      "messages": [{"role": "user", "content": content}]},
-                timeout=httpx2.Timeout(ASSIST_TIMEOUT, connect=backend.connect_timeout))
-        except httpx2.HTTPError as exc:
-            status = 502
-            log.warning("musique : aide, backend %s injoignable (%s)", backend.name,
-                        type(exc).__name__)
-            raise MusicError("le modèle de chat est injoignable", 502)
-        status = r.status_code
-        if status >= 400:
-            log.warning("musique : aide, %s a répondu %d : %s", backend.name, status,
-                        r.text[:300])
-            raise MusicError(f"le modèle de chat a refusé la demande (HTTP {status})",
-                             429 if status == 429 else 502)
-        try:
-            doc = r.json()
-            text = doc["choices"][0]["message"]["content"]
-            usage = doc.get("usage") or {}
-        except (ValueError, LookupError, TypeError):
-            text = None
-        if not isinstance(text, str) or not _clean(text):
-            raise MusicError("le modèle de chat n'a rien proposé", 502)
-        return _clean(text)
-    finally:
-        try:
-            stats.record(address, backend.name, model, ASSIST_ENDPOINT, status,
-                         time.monotonic() - started,
-                         int(usage.get("prompt_tokens") or 0),
-                         int(usage.get("completion_tokens") or 0), True, False)
-        except Exception:
-            log.exception("stats : aide de la musique non enregistrée")

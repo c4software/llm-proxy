@@ -7,17 +7,10 @@
         <span class="meta" v-if="limits">jusqu'à {{ limits.max_seconds }} s par morceau</span></div>
       <form class="music-form" @submit.prevent="generate">
         <label class="field">
-          <span>Idée</span>
-          <textarea v-model="form.idea" rows="2" :maxlength="limits ? limits.max_idea_chars : null"
-                    placeholder="Une chanson sur un serveur qui tourne toute la nuit…"></textarea>
+          <span>Titre <small>(facultatif ; vide : le style)</small></span>
+          <input v-model="form.title" :maxlength="limits ? limits.max_title_input : null"
+                 placeholder="Tourne la machine">
         </label>
-        <div class="music-actions" v-if="limits && limits.assist">
-          <button type="button" class="btn ghost" :disabled="!!assisting || !canAssist" @click="assist('lyrics')">
-            {{ assisting === "lyrics" ? "Écriture…" : "Écrire les paroles" }}</button>
-          <button type="button" class="btn ghost" :disabled="!!assisting || !canAssist" @click="assist('style')">
-            {{ assisting === "style" ? "Recherche…" : "Proposer un style" }}</button>
-          <span class="status">le modèle de chat propose, vous modifiez</span>
-        </div>
         <label class="field">
           <span>Style</span>
           <input v-model="form.prompt" :maxlength="limits ? limits.max_prompt_chars : null" required
@@ -76,10 +69,9 @@
 <script>
 // @ts-check
 /*
-  L'onglet MUSIQUE (/ui/music, ui/music_routes.py) : une idée, les aides du
-  modèle de chat (paroles, style) qui remplissent des champs modifiables,
-  puis la génération par le modèle de musique, menée par le proxy dans une
-  tâche de fond — la page peut se fermer, le morceau arrive dans la
+  L'onglet MUSIQUE (/ui/music, ui/music_routes.py) : un titre facultatif,
+  le style, les paroles, puis la génération par le modèle de musique, menée
+  par le proxy dans une tâche de fond — la page peut se fermer, le morceau arrive dans la
   bibliothèque du compte. La génération en cours est relue toutes les
   POLL_MS tant qu'elle n'est pas finie et que la vue est affichée.
   « Régénérer » renvoie la même entrée sans graine (le proxy en tire une),
@@ -109,17 +101,15 @@ export default {
     const tracks = ref([]);
     const used = ref(0);
     const error = ref("");
-    const assisting = ref("");
     const tick = ref(Date.now());
     // La durée : celle que le proxy propose ([music].seconds), à la première lecture.
-    const form = reactive({ idea: "", prompt: "", lyrics: "", duration: null, seed: "" });
+    const form = reactive({ title: "", prompt: "", lyrics: "", duration: null, seed: "" });
     let timer = null;
     let polling = false;
     // L'instant (horloge de la page) où l'état de la génération a été lu.
     let readAt = Date.now();
 
     const running = computed(() => !!job.value && ["queued", "running"].includes(job.value.state));
-    const canAssist = computed(() => !!(form.idea.trim() || form.prompt.trim() || form.lyrics.trim()));
 
     /** @param {any} e */
     function fail(e) {
@@ -169,19 +159,6 @@ export default {
       return "échec : " + (j.error || "raison inconnue");
     });
 
-    /** @param {"lyrics" | "style"} kind */
-    async function assist(kind) {
-      assisting.value = kind;
-      try {
-        const r = await call("POST", "/ui/music/assist/" + kind,
-                             { idea: form.idea, prompt: form.prompt, lyrics: form.lyrics,
-                               duration: form.duration || undefined });
-        if (kind === "lyrics") form.lyrics = r.text;
-        else form.prompt = r.text;
-        error.value = "";
-      } catch (e) { fail(e); } finally { assisting.value = ""; }
-    }
-
     /** @param {any} body */
     async function start(body) {
       try {
@@ -193,8 +170,8 @@ export default {
 
     function generate() {
       const seed = String(form.seed).trim();
-      // Le titre : le proxy le tire de l'idée (coupé à sa borne), sinon du style.
-      return start({ idea: form.idea,
+      // Le titre : le proxy le coupe au mot à sa borne ; vide, il prend le style.
+      return start({ title: form.title,
                      prompt: form.prompt, lyrics: form.lyrics,
                      duration: form.duration || undefined,
                      seed: seed === "" ? undefined : Number(seed) });
@@ -202,12 +179,13 @@ export default {
 
     /** @param {any} t */
     function regenerate(t) {
-      return start({ idea: t.title, prompt: t.prompt, lyrics: t.lyrics, duration: t.duration });
+      return start({ title: t.title, prompt: t.prompt, lyrics: t.lyrics, duration: t.duration });
     }
 
     /** @param {any} t */
     function reuse(t) {
-      Object.assign(form, { prompt: t.prompt, lyrics: t.lyrics, duration: t.duration, seed: String(t.seed) });
+      Object.assign(form, { title: t.title, prompt: t.prompt, lyrics: t.lyrics, duration: t.duration,
+                            seed: String(t.seed) });
     }
 
     async function cancel() {
@@ -227,8 +205,8 @@ export default {
     onMounted(() => { load(); timer = setInterval(poll, POLL_MS); });
     onUnmounted(() => clearInterval(timer));
 
-    return { limits, job, tracks, used, error, assisting, form, running, canAssist, jobText,
-             assist, generate, regenerate, reuse, cancel, remove, audioUrl, size, clock, when };
+    return { limits, job, tracks, used, error, form, running, jobText,
+             generate, regenerate, reuse, cancel, remove, audioUrl, size, clock, when };
   },
 };
 </script>

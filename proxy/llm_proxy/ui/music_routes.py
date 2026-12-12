@@ -1,16 +1,14 @@
 """
 Les routes de l'onglet MUSIQUE (ui/music.py, storage/music.py), sous /ui
 pour la session : toujours le compte connecté. Sans [music].model, toutes
-répondent 404. La génération et les aides exigent en plus que le backend
-liste le modèle (`available`) ; la bibliothèque (liste, écoute,
+répondent 404. Le lancement d'une génération exige en plus que le
+backend liste le modèle (`available`) ; la bibliothèque (liste, écoute,
 suppression) reste ouverte quand il ne répond pas. Les écritures qui
 dépensent exigent un corps JSON (json_only) : une page tierce ne peut pas
 les déclencher.
 
   GET    /ui/music                     bornes, génération en cours, bibliothèque
-  POST   /ui/music/assist/{kind}       lyrics | style : {idea, prompt?, lyrics?,
-                                       duration?} → {text}
-  POST   /ui/music/jobs                {prompt, idea?, lyrics?, duration?,
+  POST   /ui/music/jobs                {prompt, title?, lyrics?, duration?,
                                        seed?} → 202, la génération
   GET    /ui/music/jobs/current        la génération du compte (ou null)
   DELETE /ui/music/jobs/current        l'annule
@@ -59,18 +57,6 @@ async def ui_music(request: Request):
     tracks = await asyncio.to_thread(library.list_all, owner)
     return {"limits": music.limits(), "job": job.view() if job else None,
             "tracks": tracks, "used": sum(t["size"] for t in tracks)}
-
-
-@router.post("/ui/music/assist/{kind}")
-async def ui_music_assist(request: Request, kind: str):
-    if (off := await _closed()) is not None:
-        return off
-    if (bad := json_only(request)) is not None:
-        return bad
-    try:
-        return {"text": await music.assist(kind, parse_json(await request.body()))}
-    except music.MusicError as exc:
-        return _refused(exc)
 
 
 @router.post("/ui/music/jobs")

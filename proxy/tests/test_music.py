@@ -1,6 +1,6 @@
 """L'onglet Musique (ui/music.py, ui/music_routes.py, storage/music.py)
 contre un FAUX backend — httpx2.MockTransport, aucun réseau : son
-catalogue, sa route `/v1/audio/music` et son chat pour les aides. Les
+catalogue et sa route `/v1/audio/music`. Les
 requêtes passent par l'application entière (httpx.ASGITransport) dans UNE
 boucle asyncio : la génération est une tâche de fond, détachée de la
 requête qui la lance. ffmpeg est un faux (ses arguments notés), sauf dans
@@ -51,14 +51,12 @@ open(sys.argv[-1], "wb").write(b"ID3\\x04\\x00" + str(len(data)).encode() + byte
 class Backend:
     """Le faux backend « silentchuck » : son catalogue (`listed`), la
     réponse de `/v1/audio/music` (`music` : une httpx2.Response, ou None
-    pour un WAV ; `hold` : un Event qui retient la réponse), celle du chat
-    (`chat` : le texte rendu, ou une httpx2.Response), et les requêtes
-    reçues."""
+    pour un WAV ; `hold` : un Event qui retient la réponse), et les
+    requêtes reçues."""
 
     def __init__(self):
-        self.listed = ["yue2-3b", "chat"]
+        self.listed = ["yue2-3b"]
         self.music = None
-        self.chat = "[Verse]\nla la"
         self.hold = None
         self.requests = []
 
@@ -67,12 +65,6 @@ class Backend:
         path = request.url.path
         if path == "/v1/models":
             return httpx2.Response(200, json={"data": [{"id": m} for m in self.listed]})
-        if path == "/v1/chat/completions":
-            if isinstance(self.chat, httpx2.Response):
-                return self.chat
-            return httpx2.Response(200, json={
-                "choices": [{"message": {"content": self.chat}}],
-                "usage": {"prompt_tokens": 10, "completion_tokens": 5}})
         if request.method == "DELETE":
             return httpx2.Response(200, json={"deleted": True})
         if self.hold is not None:
@@ -98,7 +90,7 @@ def env(monkeypatch, tmp_path):
     faux.write_text(FAUX_FFMPEG.format(python=sys.executable, seen=str(seen)))
     faux.chmod(0o755)
     b.seen = seen
-    for name, value in {"MODEL": MODEL, "ASSIST_MODEL": "silentchuck/chat",
+    for name, value in {"MODEL": MODEL,
                         "FFMPEG": str(faux), "MAX_SECONDS": 180, "SECONDS": 90,
                         "TIMEOUT": 900, "QUEUE": 4, "JOBS": {},
                         "_GPU": asyncio.Lock()}.items():
@@ -149,7 +141,7 @@ def test_l_onglet_n_apparait_que_si_le_modele_est_configure_et_servi(env, monkey
     async def scenario():
         c = await logged("sk-a")
         out = []
-        for model, listed in [("", ["yue2-3b"]), (MODEL, ["chat"]), (MODEL, ["yue2-3b"])]:
+        for model, listed in [("", ["yue2-3b"]), (MODEL, ["autre"]), (MODEL, ["yue2-3b"])]:
             monkeypatch.setattr(music, "MODEL", model)
             env.listed = listed
             music.catalog.forget()
@@ -171,7 +163,7 @@ def test_une_generation_va_au_bout_et_entre_dans_la_bibliotheque(env):
     servi au compte sous son seul type, en ligne ou en pièce jointe."""
     async def scenario():
         c = await logged("sk-a")
-        r = await c.post("/ui/music/jobs", json={**BODY, "idea": "Essai"})
+        r = await c.post("/ui/music/jobs", json={**BODY, "title": "Essai"})
         assert r.status_code == 202, r.text
         assert r.json()["state"] in ("queued", "running")
         job = await settled(c)
@@ -203,19 +195,19 @@ def test_une_generation_va_au_bout_et_entre_dans_la_bibliotheque(env):
     assert env.lines[-1][3:5] == ("/ui/music/jobs", 200)
 
 
-LONG_IDEA = ("Une chanson pop rock sur un serveur qui ronronne la nuit pendant qu'il "
+LONG_TITLE = ("Une chanson pop rock sur un serveur qui ronronne la nuit pendant qu'il "
              "fait tourner des modèles de langage")
 
 
-def test_une_idee_longue_donne_un_titre_coupe_au_mot_et_la_generation_part(env):
-    """La première ligne de l'idée (plus de 100 caractères) dépasse la borne du
-    titre : le proxy la coupe au mot, avec une ellipse, au lieu de refuser ;
-    sans idée, le style sert de titre."""
-    assert len(LONG_IDEA) > library.MAX_TITLE + 20
+def test_un_titre_long_est_coupe_au_mot_et_la_generation_part(env):
+    """Un titre (sa première ligne : plus de 100 caractères) dépasse la borne
+    de la bibliothèque : le proxy le coupe au mot, avec une ellipse, au lieu
+    de refuser ; sans titre, le style sert de titre."""
+    assert len(LONG_TITLE) > library.MAX_TITLE + 20
 
     async def scenario():
         c = await logged("sk-a")
-        r = await c.post("/ui/music/jobs", json={**BODY, "idea": LONG_IDEA + "\nsuite"})
+        r = await c.post("/ui/music/jobs", json={**BODY, "title": LONG_TITLE + "\nsuite"})
         first = await settled(c)
         await c.post("/ui/music/jobs", json=BODY)
         return r, first, await settled(c)
@@ -224,7 +216,7 @@ def test_une_idee_longue_donne_un_titre_coupe_au_mot_et_la_generation_part(env):
     assert r.status_code == 202, r.text
     title = first["track"]["title"]
     assert len(title) <= library.MAX_TITLE and title.endswith("…"), title
-    assert LONG_IDEA.startswith(title[:-1]) and LONG_IDEA[len(title) - 1] == " ", title
+    assert LONG_TITLE.startswith(title[:-1]) and LONG_TITLE[len(title) - 1] == " ", title
     assert second["track"]["title"] == BODY["prompt"]
 
 
@@ -330,23 +322,19 @@ def test_le_wav_trop_gros_est_coupe_et_refuse(env, monkeypatch):
 
 
 def test_un_refus_du_quota_ecrit_aussi_sa_ligne_de_statistiques(env, monkeypatch):
-    """Backend à quotas épuisé : la génération et l'aide échouent (429) et
-    chacune écrit sa ligne, sans rien demander au backend."""
+    """Backend à quotas épuisé : la génération échoue (429) et écrit sa
+    ligne, sans rien demander au backend."""
     quota_limited(monkeypatch, env.backend, accepted=0)
 
     async def scenario():
         c = await logged("sk-a")
         await c.post("/ui/music/jobs", json=BODY)
-        job = await settled(c)
-        helped = await c.post("/ui/music/assist/style", json={"idea": "x"})
-        return job, helped
+        return await settled(c)
 
-    job, helped = asyncio.run(scenario())
+    job = asyncio.run(scenario())
     assert job["state"] == "failed" and "limite de débit" in job["error"]
-    assert helped.status_code == 429
-    assert [line[3:5] for line in env.lines] == [("/ui/music/jobs", 429),
-                                                 ("/ui/music/assist", 429)]
-    assert env.sent() == [] and env.sent("/v1/chat/completions") == []
+    assert [line[3:5] for line in env.lines] == [("/ui/music/jobs", 429)]
+    assert env.sent() == []
 
 
 def test_le_backend_qui_ne_repond_pas_dans_le_delai(env, monkeypatch):
@@ -371,21 +359,18 @@ def test_le_backend_qui_ne_repond_pas_dans_le_delai(env, monkeypatch):
 def test_refus_avant_de_demander_au_backend(env, monkeypatch):
     """Demande invalide (un nombre non fini compris : Infinity, NaN, 1e400
     sont du JSON pour Python), ffmpeg absent, corps non JSON : refusés à la
-    requête, sans rien envoyer au backend ; de même pour les aides."""
+    requête, sans rien envoyer au backend."""
     async def scenario():
         c = await logged("sk-a")
         out = []
         for body in [{"lyrics": "x"}, {**BODY, "duration": 181}, {**BODY, "seed": -1},
                      {**BODY, "prompt": "x" * 1001}, [1]]:
             out.append(("demande", body, (await c.post("/ui/music/jobs", json=body)).status_code))
-        # Les aides ne lisent que `duration` parmi les nombres.
-        for path, raw in [("/ui/music/jobs", '{"prompt": "x", "duration": Infinity}'),
-                          ("/ui/music/jobs", '{"prompt": "x", "seed": NaN}'),
-                          ("/ui/music/jobs", '{"prompt": "x", "duration": 1e400}'),
-                          ("/ui/music/assist/lyrics", '{"idea": "x", "duration": Infinity}'),
-                          ("/ui/music/assist/style", '{"idea": "x", "duration": 1e400}')]:
-            r = await c.post(path, content=raw, headers={"content-type": "application/json"})
-            out.append(("non fini", (path, raw), r.status_code))
+        for raw in ['{"prompt": "x", "duration": Infinity}', '{"prompt": "x", "seed": NaN}',
+                    '{"prompt": "x", "duration": 1e400}']:
+            r = await c.post("/ui/music/jobs", content=raw,
+                             headers={"content-type": "application/json"})
+            out.append(("non fini", raw, r.status_code))
         out.append(("non JSON", None, (await c.post(
             "/ui/music/jobs", content=b"{}", headers={"content-type": "text/plain"})).status_code))
         monkeypatch.setattr(music, "FFMPEG", "")
@@ -393,8 +378,8 @@ def test_refus_avant_de_demander_au_backend(env, monkeypatch):
         return out
 
     got = asyncio.run(scenario())
-    assert [s for *_, s in got] == [400] * 10 + [415, 503], got
-    assert env.sent() == [] and env.sent("/v1/chat/completions") == []
+    assert [s for *_, s in got] == [400] * 8 + [415, 503], got
+    assert env.sent() == []
 
 
 def test_la_bibliotheque_pleine_refuse_la_generation(env, monkeypatch):
@@ -491,60 +476,6 @@ def test_un_compte_ne_voit_ni_n_ecoute_ni_ne_supprime_les_morceaux_d_un_autre(en
     assert job == {"job": None}
     assert [t["id"] for t in still] == [tid]
     assert mine == {"id": tid, "deleted": True} and after["tracks"] == []
-
-
-# ── aides ───────────────────────────────────────────────────────────────
-
-def test_les_aides_demandent_au_modele_de_chat_paroles_et_style(env, monkeypatch):
-    """« Écrire les paroles » et « Proposer un style » : la consigne part au
-    modèle des aides avec l'idée, la réponse revient nettoyée (sans bloc de
-    code). Sans modèle d'aide, sans idée, ou aide inconnue : refusé."""
-    async def scenario():
-        c = await logged("sk-a")
-        out = {}
-        env.chat = "```\n[Verse]\nUn serveur qui ronronne\n```"
-        out["lyrics"] = await c.post("/ui/music/assist/lyrics",
-                                     json={"idea": "un serveur la nuit", "duration": 60})
-        env.chat = '"french pop rock, male vocal, 120 BPM"'
-        out["style"] = await c.post("/ui/music/assist/style",
-                                    json={"idea": "un serveur la nuit", "lyrics": "[Verse]\nla"})
-        out["vide"] = await c.post("/ui/music/assist/lyrics", json={"idea": " "})
-        out["inconnue"] = await c.post("/ui/music/assist/title", json={"idea": "x"})
-        monkeypatch.setattr(music, "ASSIST_MODEL", "")
-        monkeypatch.setattr(music, "UI_CHAT_MODEL", "")
-        out["sans modèle"] = await c.post("/ui/music/assist/lyrics", json={"idea": "x"})
-        out["limits"] = (await c.get("/ui/music")).json()["limits"]["assist"]
-        return out
-
-    out = asyncio.run(scenario())
-    assert out["lyrics"].json() == {"text": "[Verse]\nUn serveur qui ronronne"}
-    assert out["style"].json() == {"text": "french pop rock, male vocal, 120 BPM"}
-    asks = [json.loads(r.content) for r in env.sent("/v1/chat/completions")]
-    assert [a["model"] for a in asks] == ["chat", "chat"]
-    lyrics_ask, style_ask = (a["messages"][0]["content"] for a in asks)
-    assert "un serveur la nuit" in lyrics_ask and "60 seconds" in lyrics_ask
-    assert "[Verse]\nla" in style_ask
-    assert [out[k].status_code for k in ("vide", "inconnue", "sans modèle")] == [400, 404, 503]
-    assert out["limits"] is False
-
-
-def test_les_erreurs_du_modele_de_chat_des_aides(env):
-    """Le modèle des aides refuse ou échoue : 429 s'il est occupé, 502
-    sinon ; une réponse vide aussi."""
-    cases = [(httpx2.Response(429, json={"error": {"message": "busy"}}), 429),
-             (httpx2.Response(500, text="boom"), 502),
-             (httpx2.Response(200, json={"choices": [{"message": {"content": "  "}}]}), 502)]
-
-    async def scenario():
-        c = await logged("sk-a")
-        out = []
-        for reply, _ in cases:
-            env.chat = reply
-            out.append((await c.post("/ui/music/assist/lyrics", json={"idea": "x"})).status_code)
-        return out
-
-    got = asyncio.run(scenario())
-    assert got == [code for _, code in cases], got
 
 
 # ── conversion réelle ───────────────────────────────────────────────────

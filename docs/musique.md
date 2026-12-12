@@ -25,15 +25,8 @@ le publie, sans redémarrage.
 
 ## Composer
 
-- **Idée** : une phrase libre. Sa première ligne donne le titre du morceau,
-  coupée au mot à 80 caractères ; à défaut d'idée, le style sert de titre.
-- **Écrire les paroles** et **Proposer un style** : le modèle de chat
-  `[music].assist_model` (à défaut `[ui].chat_model`) propose des paroles
-  balisées (`[Verse]`, `[Chorus]`, `[Bridge]`…) ou une ligne de style
-  (genre, ambiance, instruments, voix, tempo, langue), placées dans les
-  champs, modifiables. Les consignes envoyées sont les prompts
-  `music.lyrics` et `music.style` ([Prompts](prompts.md)). Sans modèle
-  d'aide, les deux boutons n'apparaissent pas.
+- **Titre** (facultatif) : coupé au mot à 80 caractères ; vide, le style
+  sert de titre.
 - **Style** (requis), **Paroles** (vides : instrumental), **Durée** (1 à
   `[music].max_seconds`, `[music].seconds` par défaut), **Graine**
   (facultative ; vide, le proxy en tire une).
@@ -86,22 +79,21 @@ fin. Le proxy tient alors le GPU pour libre et envoie la génération
 suivante, qui attend dans la file du backend.
 
 Un backend à quotas compte une requête par génération. Chaque génération
-et chaque aide écrit une ligne de statistiques (endpoints `/ui/music/jobs`
-et `/ui/music/assist`), y compris quand le quota la refuse (`429`).
+écrit une ligne de statistiques (endpoint `/ui/music/jobs`), y compris
+quand le quota la refuse (`429`).
 
 ## Routes
 
 Sous la session de la page, pour le compte connecté. Sans
-`[music].model`, toutes répondent `404`. Les aides et le lancement d'une
-génération exigent en plus que le backend liste le modèle (`404` sinon) ;
+`[music].model`, toutes répondent `404`. Le lancement d'une génération
+exige en plus que le backend liste le modèle (`404` sinon) ;
 la bibliothèque reste lisible quand il ne répond pas. Les écritures qui
 dépensent exigent un corps JSON.
 
 | Route | Rôle |
 |---|---|
 | `GET /ui/music` | Bornes, génération en cours, bibliothèque et octets occupés |
-| `POST /ui/music/assist/{lyrics,style}` | `{idea, prompt?, lyrics?, duration?}` → `{text}` |
-| `POST /ui/music/jobs` | `{prompt, idea?, lyrics?, duration?, seed?}` → `202` et la génération ; le titre est tiré de `idea` (à défaut de `prompt`), coupé au mot |
+| `POST /ui/music/jobs` | `{prompt, title?, lyrics?, duration?, seed?}` → `202` et la génération ; `title` (à défaut `prompt`) est coupé au mot à 80 caractères |
 | `GET /ui/music/jobs/current` | La génération du compte, ou `null` |
 | `DELETE /ui/music/jobs/current` | L'annule ; `404` sans génération active |
 | `GET /ui/music/tracks/{id}/audio` | Le MP3, lu en ligne ; `?download=1` en pièce jointe |

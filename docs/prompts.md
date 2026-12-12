@@ -20,7 +20,7 @@ fichier TOML par domaine :
 
 | Fichier | Contenu |
 |---|---|
-| `tools.toml` | Outils du proxy (`web_fetch`, `ocr`, `code_execution`…), consigne de fin de budget d'outils, agrandissement d'image, aides de l'onglet Musique (`music.*`) |
+| `tools.toml` | Outils du proxy (`web_fetch`, `ocr`, `code_execution`…), consigne de fin de budget d'outils, agrandissement d'image |
 | `page.toml` | Outils du navigateur (`<outil>.description`, `<outil>.param.<chemin>`), consignes de leurs familles (`family.<clé>.guidance`) et état du moment d'une famille, joint au message de l'utilisateur (`family.<clé>.state…`) ; variables : les `settings` de l'outil, et pour l'état, ce que la page connaît (identifiants, noms, nombres) |
 | `chat.toml` | Textes que la page du chat ajoute aux messages : résumé d'une conversation compactée (`compact.*`), état du moment (`messages.*`), protocole de Gemini Nano (`gemini_nano.*`) |
 | `mcp.toml` | Instructions du serveur MCP exposé |
@@ -59,7 +59,6 @@ comportement du chat :
 | Consignes des familles d'outils | `family.<clé>.guidance` |
 | Gemini Nano | `gemini_nano.*` |
 | Agrandir une image | `image_generation.upscale` |
-| Musique | `music.*` : les aides *Écrire les paroles* et *Proposer un style* ([Musique](musique.md)) |
 
 *Tous les textes* ajoute les catégories *Outils du proxy*, *Outils du
 navigateur* et *Serveur MCP* : les descriptions des outils, de leurs

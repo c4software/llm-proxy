@@ -204,7 +204,6 @@ CATEGORIES = (
     ("Consignes des familles d'outils", True, lambda k, d: k.startswith("family.") and k.endswith(".guidance")),
     ("Gemini Nano", True, lambda k, d: d == "chat" and k.startswith("gemini_nano.")),
     ("Agrandir une image", True, lambda k, d: k == "image_generation.upscale"),
-    ("Musique", True, lambda k, d: k.startswith("music.")),
     ("Outils du proxy", False, lambda k, d: d == "tools"),
     ("Outils du navigateur", False, lambda k, d: d == "page"),
     ("Serveur MCP", False, lambda k, d: d == "mcp"),
