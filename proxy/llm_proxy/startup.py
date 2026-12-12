@@ -22,7 +22,7 @@ from .core import config, config_file, reload
 from .core.settings import EXEMPT_SUFFIXES, is_exempt, log
 from .storage import files, stats, webhooks
 from .surfaces import anthropic_api, chat_api, responses_api
-from .ui import reminder_turn, run_routes
+from .ui import music, reminder_turn, run_routes
 from .upstream import quotas
 from .upstream.backends import (BACKENDS, close_clients, open_clients, refresh, served,
                                 watch_quotas)
@@ -295,6 +295,17 @@ async def lifespan(app: FastAPI):
         else:
             log.info("transcribe : pas de conversion — seul l'audio en %s "
                      "est transcrit", ", ".join(tr.ACCEPTED))
+    # L'onglet Musique convertit le WAV du backend en MP3 : sans ffmpeg,
+    # aucune génération n'est lancée.
+    if music.MODEL:
+        if music.FFMPEG:
+            log.info("musique : %s, converti en MP3 par %s (onglet visible "
+                     "dès que le backend le liste)", music.MODEL, music.FFMPEG)
+        else:
+            log.warning(
+                "musique : ffmpeg introuvable — aucune génération ne sera "
+                "lancée (l'image Docker du proxy l'embarque ; hors conteneur, "
+                "l'installer ou régler [music].ffmpeg)")
 
     for b in BACKENDS.values():
         if not b.quotas:

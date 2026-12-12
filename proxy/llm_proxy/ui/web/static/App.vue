@@ -3,7 +3,7 @@
 /*
   L'application de la page : la SESSION et l'entrée, les VUES et le menu
   latéral (montée par main.js). Chaque vue est un composant dans son
-  dossier (stats/, chat/, config/, memory/) ; lib/ : appels, formats,
+  dossier (stats/, chat/, config/, memory/, music/) ; lib/ : appels, formats,
   fichiers, Markdown, thème.
 
   La page lit d'abord /ui/session : auth active sans clé valide (401), elle
@@ -32,16 +32,18 @@ const lazy = (load) => defineAsyncComponent({ loader: load, loadingComponent: Lo
 const ConfigPanel = lazy(() => import("./config/ConfigPanel.vue"));
 const StatsView = lazy(() => import("./stats/StatsView.vue"));
 const UsageView = lazy(() => import("./stats/UsageView.vue"));
+const MusicView = lazy(() => import("./music/MusicView.vue"));
 const SetupPanel = lazy(() => import("./config/SetupPanel.vue"));
 const REFRESH = 5000;
 const STORE_VIEW = "llm-proxy-view";
 
 export default {
-  components: { ConfigPanel, StatsView, UsageView, SetupPanel },
+  components: { ConfigPanel, StatsView, UsageView, MusicView, SetupPanel },
   setup() {
     // ── vues ────────────────────────────────────────────────────────────
     const views = [{ id: "stats", label: "Statistiques" }, { id: "usage", label: "Usage" },
-                   { id: "chat", label: "Chat" }, { id: "config", label: "Configuration" }];
+                   { id: "chat", label: "Chat" }, { id: "music", label: "Musique" },
+                   { id: "config", label: "Configuration" }];
     const known = (id) => views.some((v) => v.id === id);
     // L'adresse : #<vue>, et pour le chat #chat/<id de la conversation>,
     // qu'un rechargement rouvre.
@@ -315,6 +317,10 @@ export default {
         <button type="button" class="nav-item" :aria-current="view === 'usage' ? 'page' : null"
                 @click="setView('usage')" title="Usage" aria-label="Usage">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/></svg></button>
+        <!-- La musique : seulement quand son modèle est servi (session.music). -->
+        <button type="button" class="nav-item" v-if="session.music" :aria-current="view === 'music' ? 'page' : null"
+                @click="setView('music')" title="Musique" aria-label="Musique">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></button>
         <button type="button" class="nav-item" :aria-current="view === 'config' ? 'page' : null"
                 @click="setView('config')" title="Configuration" aria-label="Configuration">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M16 4v4M10 10v4M18 16v4"/></svg></button>
@@ -354,6 +360,7 @@ export default {
     <h1 v-else-if="needLogin || inactive">Connexion</h1>
     <h1 v-else-if="view === 'stats'">Statistiques d'usage</h1>
     <h1 v-else-if="view === 'usage'">Usage et limites</h1>
+    <h1 v-else-if="view === 'music'">Musique</h1>
     <h1 v-else-if="view === 'config'">Configuration</h1>
   </header>
 
@@ -410,6 +417,11 @@ export default {
 
   <usage-view v-if="session && visited.usage" v-show="view === 'usage'"
               :active="view === 'usage'" @unauthorized="onUnauthorized"></usage-view>
+
+  <music-view v-if="session && session.music && visited.music" v-show="view === 'music'"
+              :active="view === 'music'" @unauthorized="onUnauthorized"></music-view>
+  <div class="panel login" v-if="session && !session.music && view === 'music'">
+    <p>La génération de musique n'est pas disponible sur ce proxy pour l'instant.</p></div>
 </div>
 </div>
 </template>

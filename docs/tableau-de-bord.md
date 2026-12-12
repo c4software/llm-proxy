@@ -13,7 +13,8 @@ proxy, l'image la construit elle-même ([Architecture](architecture.md)).
 
 Le **menu latéral** devient un tiroir ☰ sous 760 px de large. Il affiche
 en haut *Chat* et la liste des conversations ; en bas, une ligne d'icônes
-(*Statistiques*, *Usage*, *Configuration*, le thème : auto, clair,
+(*Statistiques*, *Usage*, *Musique* quand elle est disponible
+([Musique](musique.md)), *Configuration*, le thème : auto, clair,
 sombre), la clé connectée, *Se déconnecter* et la **version** de l'image.
 Cette version est le tag ou, à défaut, `sha-xxxxxxx` ; hors image, elle
 vaut `dev`. Quand `LLM_PROXY_SOURCE` est posé (une adresse http ou

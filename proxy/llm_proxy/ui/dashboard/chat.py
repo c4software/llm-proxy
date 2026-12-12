@@ -25,7 +25,7 @@ from ...upstream.relaying import Call, forward, gate
 from ..usage_api import usage_page
 
 from .accounts import ui_login_mode
-from .. import dataurl, linux_relay, page_tools, run_routes
+from .. import dataurl, linux_relay, music, page_tools, run_routes
 from .page import UI_CHAT, UI_CHAT_MODEL, router
 
 # Tours d'outils de la page au plus, par réponse du chat (et questions à
@@ -137,6 +137,9 @@ async def ui_session(request: Request):
         "mcp": await mcp_session(request),
         # Les backends du compte (Configuration → Backends).
         "backends": user_backends.ENABLED,
+        # L'onglet Musique : [music].model configuré ET listé par son
+        # backend (ui/music.py).
+        "music": await music.available(),
         # L'exécuteur de code est configuré : la partie Exécution (ses bacs).
         "executor": bool(tools.code_execution.URL and tools.code_execution.TOKEN),
         # None : proxy ouvert, personne n'est compté.

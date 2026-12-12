@@ -122,6 +122,10 @@ réglage et outil.
   de son compte, chat si
   `[ui] chat = true`, générateurs de configuration.
   [Tableau de bord](tableau-de-bord.md), [Chat](chat.md)
+- **Musique** (`[music]`) : l'onglet *Musique* compose un morceau par le
+  modèle de musique d'un backend, avec l'aide du modèle de chat pour les
+  paroles et le style, et le garde dans la bibliothèque du compte.
+  [Musique](musique.md)
 - **Statistiques persistantes** : une ligne SQLite par requête
   (`data/stats.db`), lues par l'Usage API d'OpenAI
   (`/v1/organization/usage/completions`, `/v1/organization/usage/tools`),

@@ -21,10 +21,10 @@ CONVERSION ([tools.transcribe].convert). Un modèle de transcription ne lit
 pas tout (certains que du WAV). Ce que `formats` ne liste pas est converti
 ici en WAV 16 kHz mono par ffmpeg. ffmpeg décode alors des octets
 HOSTILES, venus du web :
-  * un sous-processus sans shell, aux arguments FIXES — rien n'y vient de
-    l'URL ni du fichier —, sans entrée standard, sans environnement que
-    PATH, dans un dossier temporaire à lui (0700), supprimé dans tous les
-    cas avec l'entrée et la sortie ;
+  * le lancement de tools/ffmpeg.py : un sous-processus sans shell, aux
+    arguments FIXES — rien n'y vient de l'URL ni du fichier —, sans entrée
+    standard, sans environnement que PATH, dans un dossier temporaire à
+    lui (0700), supprimé dans tous les cas avec l'entrée et la sortie ;
   * le format d'entrée est IMPOSÉ (`-f`, d'après les premiers octets déjà
     reconnus) : pas de sondage, donc aucun des « formats » qui ne sont
     que des listes d'autres fichiers (HLS, concat, SDP…) ; et le seul
@@ -32,9 +32,7 @@ HOSTILES, venus du web :
     tube, ni `data:` ;
   * un délai (`convert_timeout`), au-delà duquel le processus est tué, et
     une sortie bornée (`convert_max_bytes`, par `-fs`) : un fichier qui
-    la dépasse est REFUSÉ, pas coupé ;
-  * hors de la boucle asyncio (sous-processus asyncio, écritures dans un
-    fil), et tué si l'appel est annulé.
+    la dépasse est REFUSÉ, pas coupé.
 Ce que cela ne fait PAS : isoler ffmpeg du proxy. Une faille de décodeur
 s'exécuterait avec les droits du proxy — d'où `convert = false` pour qui
 préfère refuser.
@@ -43,9 +41,7 @@ dit, et un format à convertir est refusé comme sans conversion.
 """
 
 import asyncio
-import os
 import shutil
-import tempfile
 import time
 from urllib.parse import urlsplit
 
@@ -56,7 +52,7 @@ from ..core import config
 from ..core.settings import is_exempt, log
 from ..storage import stats
 from ..upstream import backends, quotas
-from . import net, provenance, webcache
+from . import ffmpeg, net, provenance, webcache
 from .contract import Call, Result, Source, Tool, ToolError, ToolName
 
 ENABLED = config.flag("tools.transcribe.enabled", False)
@@ -280,77 +276,45 @@ def _ffmpeg_args(kind: str, limit: int) -> list[str]:
             "-fs", str(limit), "-f", "wav", "out.wav"]
 
 
-def _work() -> str:
-    return tempfile.mkdtemp(prefix="llm-proxy-audio-")
-
-
-def _put(path: str, data: bytes) -> None:
-    with open(path, "wb") as fh:
-        fh.write(data)
-
-
-def _take(path: str, limit: int) -> bytes:
-    """Le fichier, lu jusqu'à `limit` + 1 octets ; b"" s'il n'existe pas."""
-    try:
-        with open(path, "rb") as fh:
-            return fh.read(limit + 1)
-    except OSError:
-        return b""
+# Le dossier de travail d'une conversion (les tests le placent).
+_work = ffmpeg.workdir
 
 
 async def convert(url: str, body: bytes, kind: str) -> bytes:
     """`body` (un fichier de format `kind`) en WAV 16 kHz mono, par ffmpeg
-    (voir l'en-tête du module). Lève ToolError : `unsupported` si ffmpeg ne le
-    décode pas ou si le WAV dépasse CONVERT_MAX_BYTES, `timeout` au-delà
-    de CONVERT_TIMEOUT."""
+    (voir l'en-tête du module, et tools/ffmpeg.py). Lève ToolError :
+    `unsupported` si ffmpeg ne le décode pas ou si le WAV dépasse
+    CONVERT_MAX_BYTES, `timeout` au-delà de CONVERT_TIMEOUT."""
     started = time.monotonic()
-    work = await asyncio.to_thread(_work)
-    proc = None
     try:
-        await asyncio.to_thread(_put, os.path.join(work, "in"), body)
-        with open(os.path.join(work, "err"), "wb") as err:
-            proc = await asyncio.create_subprocess_exec(
-                *_ffmpeg_args(kind, CONVERT_MAX_BYTES), cwd=work,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.DEVNULL, stderr=err,
-                env={"PATH": os.environ.get("PATH", os.defpath)})
-        try:
-            code = await asyncio.wait_for(proc.wait(), CONVERT_TIMEOUT)
-        except asyncio.TimeoutError:
-            raise ToolError("timeout", (
-                f"converting {url} to WAV took more than "
-                f"{int(CONVERT_TIMEOUT)} s. Do not retry with this file."))
-        wav = await asyncio.to_thread(
-            _take, os.path.join(work, "out.wav"), CONVERT_MAX_BYTES)
-        if code != 0 or len(wav) <= 44:     # 44 octets : l'en-tête seul
-            said = await asyncio.to_thread(_take, os.path.join(work, "err"), 300)
-            log.warning("transcribe : ffmpeg n'a pas converti %s (%s, code "
-                        "%s) : %s", url, kind, code,
-                        said.decode("utf-8", "replace").strip()[:300])
-            raise _refused(url, (
-                f"is {kind} audio that could not be decoded, so it cannot "
-                f"be transcribed"))
-        if len(wav) >= CONVERT_MAX_BYTES:
-            raise _refused(url, (
-                f"is too long: converted for the transcription model it "
-                f"exceeds {CONVERT_MAX_BYTES // 1_000_000} MB (about "
-                f"{CONVERT_MAX_BYTES // 1_920_000} minutes), which this "
-                f"tool does not transcribe"))
-        log.info("transcribe : %s converti en WAV par ffmpeg (%d → %d "
-                 "octets, %.1fs)", kind, len(body), len(wav),
-                 time.monotonic() - started)
-        return wav
+        code, wav, said = await ffmpeg.run(
+            _ffmpeg_args(kind, CONVERT_MAX_BYTES), body, CONVERT_MAX_BYTES,
+            CONVERT_TIMEOUT, _work)
+    except asyncio.TimeoutError:
+        raise ToolError("timeout", (
+            f"converting {url} to WAV took more than "
+            f"{int(CONVERT_TIMEOUT)} s. Do not retry with this file."))
     except OSError as exc:      # ffmpeg disparu, disque plein
         log.warning("transcribe : conversion impossible (%s)", exc)
         raise ToolError("unavailable", (
             "audio conversion failed on this proxy. Try a WAV file, or "
             "try again later."))
-    finally:
-        # Délai, annulation de l'appel, erreur : ffmpeg ne survit pas.
-        if proc is not None and proc.returncode is None:
-            proc.kill()
-            await asyncio.shield(proc.wait())
-        await asyncio.to_thread(shutil.rmtree, work, True)
+    if code != 0 or len(wav) <= 44:     # 44 octets : l'en-tête seul
+        log.warning("transcribe : ffmpeg n'a pas converti %s (%s, code "
+                    "%s) : %s", url, kind, code, said)
+        raise _refused(url, (
+            f"is {kind} audio that could not be decoded, so it cannot "
+            f"be transcribed"))
+    if len(wav) >= CONVERT_MAX_BYTES:
+        raise _refused(url, (
+            f"is too long: converted for the transcription model it "
+            f"exceeds {CONVERT_MAX_BYTES // 1_000_000} MB (about "
+            f"{CONVERT_MAX_BYTES // 1_920_000} minutes), which this "
+            f"tool does not transcribe"))
+    log.info("transcribe : %s converti en WAV par ffmpeg (%d → %d "
+             "octets, %.1fs)", kind, len(body), len(wav),
+             time.monotonic() - started)
+    return wav
 
 
 def _backend() -> tuple[backends.Backend, str]:

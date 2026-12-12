@@ -135,6 +135,7 @@ configuration d'OpenCode comme client.
 | Les modèles du proxy dans `omarchy models`, `[omarchy]` | [Omarchy](docs/omarchy.md) |
 | Recherche web, OCR, transcription, images, mémoire et MCP | [Outils hébergés](docs/outils-heberges.md) |
 | Synthèse vocale, création et clonage de voix (Qwen3-TTS) | [Voix](docs/voix.md) |
+| Onglet Musique : composition, aides aux paroles et au style, bibliothèque | [Musique](docs/musique.md) |
 | Bac à sable de `code_execution` et lecture des dépôts | [Exécution de code](docs/execution-de-code.md) |
 | Webhooks entrants et sortants par compte | [Webhooks](docs/webhooks.md) |
 | Tâches programmées par le modèle, menées par le proxy | [Rappels](docs/rappels.md) |

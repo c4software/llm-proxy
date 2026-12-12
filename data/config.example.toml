@@ -586,6 +586,44 @@ asset_max_bytes = 20000000
 history_max_bytes = 2000000000
 
 
+# ── Musique : l'onglet Musique du tableau de bord ───────────────────────
+# Composer un morceau (style, paroles) par le modèle de musique d'un backend
+# (POST /v1/audio/music, capacité expérimentale audio_generation de gufo),
+# le garder dans la bibliothèque du compte en MP3. L'onglet n'apparaît que
+# si `model` est rempli ET que son backend le liste dans /v1/models. Voir
+# docs/musique.md.
+[music]
+# Modèle PRÉFIXÉ "<backend>/<modèle>" ; vide (défaut) : pas d'onglet.
+model = ""
+# model = "silentchuck/yue2-3b"
+# Modèle de chat des aides « Écrire les paroles » et « Proposer un style »,
+# préfixé ; vide : [ui].chat_model ; les deux vides : pas d'aide.
+assist_model = ""
+# Durée (s) d'un morceau au plus (3750 au plus : le MP3 d'un morceau est
+# borné à 90 Mo), et celle proposée par défaut (1 à max_seconds).
+max_seconds = 180
+seconds = 90
+# Délai (s) de la requête au backend (chargement du modèle, file du backend,
+# composition). Le backend est prié de rendre son job 15 s avant (Prefer:
+# wait) ; le proxy en demande alors l'annulation. Abandonné par le proxy
+# sans ce retour, le job peut continuer sur le backend (docs/musique.md).
+timeout = 900
+# Générations en file ou en cours, tous comptes confondus (1 au moins) ;
+# elles passent au backend l'une après l'autre, une seule par compte.
+queue = 4
+# Octets de la bibliothèque d'un compte (MP3), au plus.
+library_max_bytes = 200000000
+# Octets du WAV rendu par le backend, au plus (tenu en mémoire le temps de
+# la conversion en MP3).
+max_wav_bytes = 200000000
+# ffmpeg, qui convertit le WAV en MP3 : un nom cherché dans PATH, ou un
+# chemin ; sans lui, aucune génération. Délai (s) de la conversion.
+ffmpeg = "ffmpeg"
+convert_timeout = 120
+# Délai (s) d'une aide (paroles, style) par le modèle de chat.
+assist_timeout = 120
+
+
 # ── Webhooks : POST /hooks/<jeton>, et l'outil `webhook` ────────────────
 # Chaque compte définit les siens (Configuration → Webhooks). ENTRANT : une
 # adresse secrète qui reçoit un message au format Slack ({"text": …}) ; le
