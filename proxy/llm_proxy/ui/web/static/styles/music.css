@@ -2,20 +2,16 @@
 .music { display: flex; flex-direction: column; gap: 16px; }
 .music-form { display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 18px; }
 .music .field { display: flex; flex-direction: column; gap: 5px; }
-/* Côte à côte (durée, graine) seulement : dans la colonne du formulaire, une
-   base de flex deviendrait une hauteur. */
-.music-row .field { flex: 1 1 160px; }
+.music-seed { max-width: 240px; }
 .music .field > span {
   font-size: 11.5px; letter-spacing: .11em; text-transform: uppercase; color: var(--muted);
 }
-.music .field small { text-transform: none; letter-spacing: 0; }
 .music input, .music textarea {
   width: 100%; font: inherit; font-size: 13.5px; line-height: 1.5; color: var(--ink); background: var(--bg);
   border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
 }
 .music textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 .music input:focus, .music textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-.music-row { display: flex; flex-wrap: wrap; gap: 12px; }
 .music-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .music .btn {
   font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; cursor: pointer;

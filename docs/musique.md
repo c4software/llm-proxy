@@ -27,9 +27,9 @@ le publie, sans redémarrage.
 
 - **Titre** (facultatif) : coupé au mot à 80 caractères ; vide, le style
   sert de titre.
-- **Style** (requis), **Paroles** (vides : instrumental), **Durée** (1 à
-  `[music].max_seconds`, `[music].seconds` par défaut), **Graine**
-  (facultative ; vide, le proxy en tire une).
+- **Style** (requis), **Paroles** (balisées `[Verse]`, `[Chorus]`,
+  `[Bridge]`… ; vides : instrumental), **Graine** (facultative ; vide, le
+  proxy en tire une).
 - **Générer** : le proxy mène la génération dans une tâche de fond. La page
   peut se fermer ; le morceau arrive dans la bibliothèque. La page affiche
   l'état : en file d'attente, en cours depuis N secondes, terminé, ou échec
@@ -45,10 +45,19 @@ les comptes passent au backend l'une après l'autre ; au plus
 `[music].queue` sont en file ou en cours (`429` au-delà). L'état d'une
 génération finie reste lisible une heure.
 
+## La durée
+
+La page ne demande pas de durée : le modèle choisit la longueur du morceau
+d'après les paroles (pour YuE2, `duration` est un maximum). Le proxy
+envoie toujours `[music].max_seconds` comme plafond : il borne le temps de
+GPU et la taille du fichier, que le modèle laissé seul pourrait porter à
+plusieurs minutes. Un modèle qui traiterait `duration` comme une durée
+exacte produirait des morceaux de `max_seconds`.
+
 ## Bibliothèque
 
-Chaque morceau garde son MP3, son style, ses paroles, la durée demandée, la
-durée réelle, sa graine et sa date. Pour chacun : un lecteur,
+Chaque morceau garde son MP3, son style, ses paroles, le plafond de durée
+envoyé, sa durée réelle, sa graine et sa date. Pour chacun : un lecteur,
 *Télécharger*, *Régénérer* (la même entrée, une autre graine), *Reprendre*
 (l'entrée remise dans le formulaire, graine comprise) et *Supprimer*.
 
@@ -61,7 +70,8 @@ un autre compte ne la voit pas. Elle est bornée par
 ## Le backend
 
 Le proxy envoie à `POST /v1/audio/music` : `model`, `prompt`, `lyrics` (si
-non vides), `duration`, `seed` et `response_format = "wav"`, avec l'en-tête
+non vides), `duration` (le plafond, voir [La durée](#la-durée)), `seed` et
+`response_format = "wav"`, avec l'en-tête
 `Prefer: wait=<s>` (`[music].timeout` moins 15 s) : le backend garde la
 requête jusqu'à la fin du morceau et rend le WAV (`200`). Le délai écoulé,
 il rend son job (`202`) ; le proxy demande alors son annulation
@@ -93,7 +103,7 @@ dépensent exigent un corps JSON.
 | Route | Rôle |
 |---|---|
 | `GET /ui/music` | Bornes, génération en cours, bibliothèque et octets occupés |
-| `POST /ui/music/jobs` | `{prompt, title?, lyrics?, duration?, seed?}` → `202` et la génération ; `title` (à défaut `prompt`) est coupé au mot à 80 caractères |
+| `POST /ui/music/jobs` | `{prompt, title?, lyrics?, seed?}` → `202` et la génération ; `title` (à défaut `prompt`) est coupé au mot à 80 caractères |
 | `GET /ui/music/jobs/current` | La génération du compte, ou `null` |
 | `DELETE /ui/music/jobs/current` | L'annule ; `404` sans génération active |
 | `GET /ui/music/tracks/{id}/audio` | Le MP3, lu en ligne ; `?download=1` en pièce jointe |

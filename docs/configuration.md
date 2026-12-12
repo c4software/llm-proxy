@@ -536,8 +536,7 @@ L'onglet *Musique* du tableau de bord. Voir [Musique](musique.md).
 | Clé | Défaut | Rôle |
 |---|---|---|
 | `model` | `""` | Modèle de musique `"<backend>/<modèle>"` (`POST /v1/audio/music`). L'onglet n'apparaît que si son backend le liste dans `/v1/models` ; vide : pas d'onglet |
-| `max_seconds` | `180` | Durée (s) d'un morceau au plus, 3750 au plus (le MP3 d'un morceau est borné à 90 Mo) ; au-delà, le proxy refuse de démarrer |
-| `seconds` | `90` | Durée (s) proposée par défaut, de 1 à `max_seconds` ; hors de ces bornes, le proxy refuse de démarrer |
+| `max_seconds` | `180` | Durée (s) d'un morceau au plus : le plafond envoyé au modèle, qui choisit la longueur d'après les paroles ([La durée](musique.md#la-durée)). De 1 à 3750 (le MP3 d'un morceau est borné à 90 Mo) ; hors de ces bornes, le proxy refuse de démarrer |
 | `timeout` | `900` | Délai (s) de la requête au backend : chargement du modèle, file du backend et composition. Le backend est prié de rendre son job 15 s avant, et le proxy en demande l'annulation ; abandonné sans ce retour, le job peut continuer sur le backend ([Le backend](musique.md#le-backend)) |
 | `queue` | `4` | Générations en file ou en cours, tous comptes confondus, 1 au moins. Au-delà : `429` |
 | `library_max_bytes` | `200000000` | Octets de la bibliothèque d'un compte (MP3). Pleine : `413`, aucune génération lancée |

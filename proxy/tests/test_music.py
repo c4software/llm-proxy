@@ -91,7 +91,7 @@ def env(monkeypatch, tmp_path):
     faux.chmod(0o755)
     b.seen = seen
     for name, value in {"MODEL": MODEL,
-                        "FFMPEG": str(faux), "MAX_SECONDS": 180, "SECONDS": 90,
+                        "FFMPEG": str(faux), "MAX_SECONDS": 180,
                         "TIMEOUT": 900, "QUEUE": 4, "JOBS": {},
                         "_GPU": asyncio.Lock()}.items():
         monkeypatch.setattr(music, name, value)
@@ -128,8 +128,7 @@ async def settled(owner_client) -> dict:
         await asyncio.sleep(0.01)
 
 
-BODY = {"prompt": "indie pop, warm piano, female vocal", "lyrics": "[Verse]\nla la",
-        "duration": 30}
+BODY = {"prompt": "indie pop, warm piano, female vocal", "lyrics": "[Verse]\nla la"}
 
 
 # ── visibilité ──────────────────────────────────────────────────────────
@@ -158,12 +157,14 @@ def test_l_onglet_n_apparait_que_si_le_modele_est_configure_et_servi(env, monkey
 
 def test_une_generation_va_au_bout_et_entre_dans_la_bibliotheque(env):
     """POST /ui/music/jobs : 202, la tâche continue sans la requête ; le
-    backend reçoit la demande (graine tirée, `Prefer: wait` sous le délai),
+    backend reçoit la demande (graine tirée, durée = le plafond
+    [music].max_seconds, celle qu'envoie la page ignorée, `Prefer: wait`
+    sous le délai),
     le WAV est converti en MP3 par ffmpeg (arguments fixes), le morceau est
     servi au compte sous son seul type, en ligne ou en pièce jointe."""
     async def scenario():
         c = await logged("sk-a")
-        r = await c.post("/ui/music/jobs", json={**BODY, "title": "Essai"})
+        r = await c.post("/ui/music/jobs", json={**BODY, "title": "Essai", "duration": 30})
         assert r.status_code == 202, r.text
         assert r.json()["state"] in ("queued", "running")
         job = await settled(c)
@@ -176,13 +177,13 @@ def test_une_generation_va_au_bout_et_entre_dans_la_bibliotheque(env):
     assert job["state"] == "done" and job["error"] is None
     track = job["track"]
     assert (track["title"], track["prompt"], track["lyrics"], track["duration"],
-            track["seconds"]) == ("Essai", BODY["prompt"], BODY["lyrics"], 30, 0.5)
+            track["seconds"]) == ("Essai", BODY["prompt"], BODY["lyrics"], 180, 0.5)
     assert lib["tracks"] == [track] and lib["used"] == track["size"]
     sent = env.sent()[0]
     fields = json.loads(sent.content)
     assert {k: v for k, v in fields.items() if k != "seed"} == {
         "model": "yue2-3b", "prompt": BODY["prompt"], "lyrics": BODY["lyrics"],
-        "duration": 30, "response_format": "wav"}
+        "duration": 180, "response_format": "wav"}
     assert isinstance(fields["seed"], int) and fields["seed"] == track["seed"]
     assert sent.headers["prefer"] == "wait=885"
     args = json.loads(env.seen.read_text())
@@ -363,11 +364,11 @@ def test_refus_avant_de_demander_au_backend(env, monkeypatch):
     async def scenario():
         c = await logged("sk-a")
         out = []
-        for body in [{"lyrics": "x"}, {**BODY, "duration": 181}, {**BODY, "seed": -1},
+        for body in [{"lyrics": "x"}, {**BODY, "seed": 2**31}, {**BODY, "seed": -1},
                      {**BODY, "prompt": "x" * 1001}, [1]]:
             out.append(("demande", body, (await c.post("/ui/music/jobs", json=body)).status_code))
-        for raw in ['{"prompt": "x", "duration": Infinity}', '{"prompt": "x", "seed": NaN}',
-                    '{"prompt": "x", "duration": 1e400}']:
+        for raw in ['{"prompt": "x", "seed": Infinity}', '{"prompt": "x", "seed": NaN}',
+                    '{"prompt": "x", "seed": 1e400}']:
             r = await c.post("/ui/music/jobs", content=raw,
                              headers={"content-type": "application/json"})
             out.append(("non fini", raw, r.status_code))

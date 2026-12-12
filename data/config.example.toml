@@ -596,10 +596,10 @@ history_max_bytes = 2000000000
 # Modèle PRÉFIXÉ "<backend>/<modèle>" ; vide (défaut) : pas d'onglet.
 model = ""
 # model = "silentchuck/yue2-3b"
-# Durée (s) d'un morceau au plus (3750 au plus : le MP3 d'un morceau est
-# borné à 90 Mo), et celle proposée par défaut (1 à max_seconds).
+# Durée (s) d'un morceau au plus, de 1 à 3750 (le MP3 d'un morceau est
+# borné à 90 Mo) : le plafond envoyé au modèle, qui choisit la longueur
+# d'après les paroles.
 max_seconds = 180
-seconds = 90
 # Délai (s) de la requête au backend (chargement du modèle, file du backend,
 # composition). Le backend est prié de rendre son job 15 s avant (Prefer:
 # wait) ; le proxy en demande alors l'annulation. Abandonné par le proxy

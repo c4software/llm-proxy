@@ -9,6 +9,12 @@ le liste dans son catalogue (catalog.fetch_models, gardé
 [proxy].catalog_ttl) : un modèle configuré mais pas encore servi ne montre
 rien. C'est la condition de l'onglet (/ui/session, `music`).
 
+LA DURÉE. La page n'en donne pas : le modèle choisit la longueur du
+morceau d'après les paroles (YuE2 : `duration` est un MAXIMUM). Le proxy
+envoie toujours [music].max_seconds comme plafond : il borne le temps de
+GPU, et la taille du WAV et du MP3 ; sans lui, le modèle prendrait sa
+propre longueur maximale.
+
 LE BACKEND. La route est celle de la capacité `audio_generation` de gufo,
 expérimentale (ses champs peuvent changer d'une version à l'autre) :
 `POST /v1/audio/music`, un JOB que `Prefer: wait=<s>` fait tenir dans la
@@ -63,9 +69,9 @@ from ..upstream import backends, catalog, quotas
 # «<backend>/<modèle>», préfixé comme tout modèle du proxy. Vide : pas
 # d'onglet.
 MODEL = config.text("music.model", "").strip()
-# Durée (s) d'un morceau au plus, et celle proposée par défaut.
+# Durée (s) d'un morceau au plus : le plafond envoyé au modèle, qui
+# choisit la longueur d'après les paroles.
 MAX_SECONDS = config.integer("music.max_seconds", 180)
-SECONDS = config.integer("music.seconds", 90)
 # Délai (s) de la requête au backend : chargement du modèle, file du
 # backend et composition. Le backend tient le POST un peu moins longtemps
 # (WAIT_MARGIN), pour rendre son 202 avant que le proxy ne coupe.
@@ -95,11 +101,10 @@ PATH = "/v1/audio/music"
 # L'endpoint des lignes de statistiques.
 ENDPOINT = "/ui/music/jobs"
 
-if not 0 < SECONDS <= MAX_SECONDS <= MP3_SECONDS:
+if not 0 < MAX_SECONDS <= MP3_SECONDS:
     raise SystemExit(
-        f"{config.CONFIG_PATH} : music.seconds doit être entre 1 et "
-        f"max_seconds, et max_seconds au plus {MP3_SECONDS} (reçu {SECONDS}, "
-        f"{MAX_SECONDS})")
+        f"{config.CONFIG_PATH} : music.max_seconds doit être entre 1 et "
+        f"{MP3_SECONDS} (reçu {MAX_SECONDS})")
 if QUEUE < 1:
     raise SystemExit(f"{config.CONFIG_PATH} : music.queue doit être 1 au moins "
                      f"(reçu {QUEUE})")
@@ -138,8 +143,7 @@ async def available() -> bool:
 
 def limits() -> dict:
     """Les bornes que la page applique (et que le proxy revérifie)."""
-    return {"max_seconds": MAX_SECONDS, "seconds": SECONDS,
-            "max_prompt_chars": MAX_PROMPT_CHARS,
+    return {"max_prompt_chars": MAX_PROMPT_CHARS,
             "max_lyrics_chars": MAX_LYRICS_CHARS,
             "max_title_input": MAX_TITLE_INPUT,
             "library_max_bytes": library.MAX_LIBRARY_BYTES}
@@ -186,10 +190,10 @@ def title_of(text: str) -> str:
 
 def request_of(body) -> dict:
     """La demande de la page, vérifiée : {title, prompt, lyrics, duration,
-    seed}. Le titre est celui de la page (`title`), à défaut le style, coupé
+    seed}, `duration` étant toujours le plafond [music].max_seconds. Le titre est celui de la page (`title`), à défaut le style, coupé
     au mot (title_of) ; la graine est tirée si la page n'en donne pas."""
     if not isinstance(body, dict):
-        raise MusicError("corps JSON attendu : {prompt, title?, lyrics?, duration?, seed?}")
+        raise MusicError("corps JSON attendu : {prompt, title?, lyrics?, seed?}")
     prompt = _text(body, "prompt", MAX_PROMPT_CHARS)
     if not prompt:
         raise MusicError("le style (« prompt ») est requis")
@@ -197,7 +201,7 @@ def request_of(body) -> dict:
     return {"title": title_of(_text(body, "title", MAX_TITLE_INPUT)) or title_of(prompt),
             "prompt": prompt,
             "lyrics": _text(body, "lyrics", MAX_LYRICS_CHARS),
-            "duration": _integer(body, "duration", 1, MAX_SECONDS) or SECONDS,
+            "duration": MAX_SECONDS,
             "seed": secrets.randbelow(2**31) if seed is None else seed}
 
 

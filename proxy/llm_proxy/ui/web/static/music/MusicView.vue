@@ -3,33 +3,26 @@
     <p class="err" v-if="error" role="alert">{{ error }}</p>
 
     <section class="panel">
-      <div class="panel-head"><h2>Composer</h2>
-        <span class="meta" v-if="limits">jusqu'à {{ limits.max_seconds }} s par morceau</span></div>
+      <div class="panel-head"><h2>Composer</h2></div>
       <form class="music-form" @submit.prevent="generate">
         <label class="field">
-          <span>Titre <small>(facultatif ; vide : le style)</small></span>
-          <input v-model="form.title" :maxlength="limits ? limits.max_title_input : null"
-                 placeholder="Tourne la machine">
+          <span>Titre</span>
+          <input v-model="form.title" :maxlength="limits ? limits.max_title_input : null">
         </label>
         <label class="field">
           <span>Style</span>
           <input v-model="form.prompt" :maxlength="limits ? limits.max_prompt_chars : null" required
-                 placeholder="indie pop, piano, voix féminine, 110 BPM, français">
+                 placeholder="pop rock, voix masculine, 120 BPM">
         </label>
         <label class="field">
-          <span>Paroles <small>([Verse], [Chorus], [Bridge]… ; vide : instrumental)</small></span>
-          <textarea v-model="form.lyrics" rows="10" :maxlength="limits ? limits.max_lyrics_chars : null"></textarea>
+          <span>Paroles</span>
+          <textarea v-model="form.lyrics" rows="10" :maxlength="limits ? limits.max_lyrics_chars : null"
+                    :placeholder="'[Verse]\n…\n\n[Chorus]\n…'"></textarea>
         </label>
-        <div class="music-row">
-          <label class="field">
-            <span>Durée (s)</span>
-            <input type="number" v-model.number="form.duration" min="1" :max="limits ? limits.max_seconds : null">
-          </label>
-          <label class="field">
-            <span>Graine <small>(facultative)</small></span>
-            <input type="number" v-model="form.seed" min="0" placeholder="au hasard">
-          </label>
-        </div>
+        <label class="field music-seed">
+          <span>Graine</span>
+          <input type="number" v-model="form.seed" min="0" placeholder="au hasard">
+        </label>
         <div class="music-actions">
           <button type="submit" class="btn" :disabled="running || !form.prompt.trim()">Générer</button>
           <template v-if="job">
@@ -102,8 +95,7 @@ export default {
     const used = ref(0);
     const error = ref("");
     const tick = ref(Date.now());
-    // La durée : celle que le proxy propose ([music].seconds), à la première lecture.
-    const form = reactive({ title: "", prompt: "", lyrics: "", duration: null, seed: "" });
+    const form = reactive({ title: "", prompt: "", lyrics: "", seed: "" });
     let timer = null;
     let polling = false;
     // L'instant (horloge de la page) où l'état de la génération a été lu.
@@ -125,7 +117,6 @@ export default {
         readAt = Date.now();
         tracks.value = r.tracks;
         used.value = r.used;
-        if (form.duration === null) form.duration = r.limits.seconds;
         error.value = "";
       } catch (e) { fail(e); }
     }
@@ -173,19 +164,17 @@ export default {
       // Le titre : le proxy le coupe au mot à sa borne ; vide, il prend le style.
       return start({ title: form.title,
                      prompt: form.prompt, lyrics: form.lyrics,
-                     duration: form.duration || undefined,
                      seed: seed === "" ? undefined : Number(seed) });
     }
 
     /** @param {any} t */
     function regenerate(t) {
-      return start({ title: t.title, prompt: t.prompt, lyrics: t.lyrics, duration: t.duration });
+      return start({ title: t.title, prompt: t.prompt, lyrics: t.lyrics });
     }
 
     /** @param {any} t */
     function reuse(t) {
-      Object.assign(form, { title: t.title, prompt: t.prompt, lyrics: t.lyrics, duration: t.duration,
-                            seed: String(t.seed) });
+      Object.assign(form, { title: t.title, prompt: t.prompt, lyrics: t.lyrics, seed: String(t.seed) });
     }
 
     async function cancel() {
