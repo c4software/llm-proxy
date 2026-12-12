@@ -26,10 +26,8 @@
         <div class="music-actions">
           <button type="submit" class="btn" :disabled="!served || running || !form.prompt.trim()">Générer</button>
           <span class="status" v-if="!served">Modèle de musique indisponible.</span>
-          <template v-else-if="jobText">
-            <span class="status" :class="{ err: job.state === 'failed' }" role="status">{{ jobText }}</span>
-            <button type="button" class="btn ghost" v-if="running" @click="cancel">Annuler</button>
-          </template>
+          <!-- En cours : la carte fantôme de la bibliothèque le montre. -->
+          <span class="status err" v-else-if="job && job.state === 'failed'" role="status">{{ jobText }}</span>
         </div>
       </form>
     </section>
@@ -37,8 +35,27 @@
     <section class="panel">
       <div class="panel-head"><h2>Bibliothèque</h2>
         <span class="meta" v-if="limits">{{ size(used) }} sur {{ size(limits.library_max_bytes) }}</span></div>
-      <p class="music-empty" v-if="!tracks.length">Aucun morceau pour l'instant.</p>
+      <p class="music-empty" v-if="!tracks.length && !running">Aucun morceau pour l'instant.</p>
       <ul class="music-list" v-else>
+        <!-- La génération en cours : une carte au gabarit d'un morceau (titre
+             et méta, lecteur, ligne du style, rangée de boutons), à sa place,
+             blocs gris (animés, sauf prefers-reduced-motion) : le morceau la
+             remplace sans déplacer la suite. L'état visible bouge chaque
+             seconde : il est caché aux lecteurs d'écran, qui n'entendent que
+             son changement (en file, en cours). -->
+        <li class="music-ghost" v-if="running" aria-busy="true">
+          <div class="music-track-head">
+            <b>{{ job.request.title }}</b>
+            <span class="music-bone music-bone-meta"></span>
+          </div>
+          <span class="music-bone music-bone-player"></span>
+          <span class="music-bone music-bone-line"></span>
+          <div class="music-actions">
+            <button type="button" class="btn ghost" @click="cancel">Annuler</button>
+            <span class="status" aria-hidden="true">{{ jobText }}</span>
+            <span class="music-sr" role="status">{{ jobState }}</span>
+          </div>
+        </li>
         <li v-for="t in tracks" :key="t.id">
           <div class="music-track-head">
             <b>{{ t.title }}</b>
@@ -134,15 +151,22 @@ export default {
       polling = true;
       try {
         const r = await call("GET", "/ui/music/jobs/current");
-        job.value = r.job;
-        readAt = Date.now();
         // Finie (celle-ci ou une autre du compte, lancée d'un autre onglet),
         // ou oubliée par le proxy (redémarré) : la bibliothèque a pu changer.
-        // Une seule fois : sans génération en cours, poll ne lit plus rien.
-        if (!r.job || !running.value) await load();
+        // load() rend l'état et la bibliothèque ensemble : la carte fantôme
+        // laisse place au morceau d'un coup, sans trou entre les deux. Une
+        // seule fois : sans génération en cours, poll ne lit plus rien.
+        if (r.job && ["queued", "running"].includes(r.job.state)) {
+          job.value = r.job;
+          readAt = Date.now();
+        } else await load();
       } catch (e) { fail(e); } finally { polling = false; }
     }
 
+    // L'état sans les secondes : ce qu'annonce un lecteur d'écran.
+    const jobState = computed(() => !job.value ? ""
+      : job.value.state === "queued" ? "en file d'attente"
+      : job.value.state === "running" ? "composition en cours" : "");
     const jobText = computed(() => {
       const j = job.value;
       if (!j) return "";
@@ -218,7 +242,7 @@ export default {
       window.removeEventListener("beforeunload", stay);
     });
 
-    return { limits, job, tracks, used, error, form, running, jobText, opened,
+    return { limits, job, tracks, used, error, form, running, jobText, jobState, opened,
              generate, regenerate, reuse, cancel, remove, audioUrl, size, clock, when };
   },
 };

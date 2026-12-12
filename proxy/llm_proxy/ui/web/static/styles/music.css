@@ -38,3 +38,31 @@
 .music-list details[open] > summary .music-style-line { display: none; }
 .music-style-full { margin: 8px 0 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .music-list pre { white-space: pre-wrap; font-size: 12.5px; margin: 8px 0 0; }
+
+/* La génération en cours (carte fantôme) : la forme d'un morceau, en blocs
+   gris ; un reflet passe dessus, sauf prefers-reduced-motion. */
+.music-bone {
+  display: block; border-radius: 8px;
+  background: linear-gradient(90deg, var(--track) 25%, color-mix(in srgb, var(--track) 55%, var(--bg)) 50%, var(--track) 75%);
+  background-size: 200% 100%;
+  animation: music-shimmer 1.6s ease-in-out infinite;
+}
+.music-bone-player { height: 54px; max-width: 560px; border-radius: 27px; }
+/* La rangée de la carte garde la hauteur de celle du morceau qui va la
+   remplacer : ses quatre boutons (Télécharger, Régénérer, Reprendre,
+   Supprimer : 381 px de large avec leurs écarts) passent sur deux lignes
+   sous 381 px de large, 2 × 34 px + 8 px d'écart. Mesuré sur la largeur
+   de la carte elle-même (requête de conteneur), pas de la fenêtre. */
+.music-ghost { container-type: inline-size; }
+@container (max-width: 380px) { .music-ghost .music-actions { min-height: 76px; } }
+/* Les hauteurs de ce qu'ils remplacent : la méta (une ligne de 19 px, ses
+   235 px de large la font passer sous le titre comme la vraie), la ligne
+   du style (20 px). */
+.music-bone-meta { width: 235px; max-width: 100%; height: 12px; margin: 3.5px 0; }
+.music-bone-line { height: 14px; margin: 3px 0; max-width: 70%; }
+@keyframes music-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .music-bone { animation: none; } }
+.music-sr {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
