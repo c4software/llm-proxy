@@ -11,8 +11,8 @@
         </label>
         <label class="field">
           <span>Style</span>
-          <input v-model="form.prompt" :maxlength="limits ? limits.max_prompt_chars : null" required
-                 placeholder="pop rock, voix masculine, 120 BPM">
+          <textarea class="music-style" v-model="form.prompt" rows="3" required
+                    placeholder="pop rock, voix masculine, 120 BPM"></textarea>
         </label>
         <label class="field">
           <span>Paroles</span>
@@ -45,8 +45,12 @@
             <span class="dim">{{ clock(t.seconds) }} · graine {{ t.seed }} · {{ when(t.created) }}</span>
           </div>
           <audio controls preload="none" :src="audioUrl(t)" :aria-label="'Écouter « ' + t.title + ' »'"></audio>
-          <details>
-            <summary>{{ t.prompt }}</summary>
+          <!-- Le style, d'une ligne replié ; déplié, la ligne n'est plus que le
+               marqueur (nommé « Style » pour un lecteur d'écran) et le style
+               s'écrit en entier dessous, avec les paroles. -->
+          <details @toggle="opened[t.id] = /** @type {HTMLDetailsElement} */ ($event.target).open">
+            <summary :aria-label="opened[t.id] ? 'Style' : undefined"><span class="music-style-line">{{ t.prompt }}</span></summary>
+            <p class="music-style-full">{{ t.prompt }}</p>
             <pre v-if="t.lyrics">{{ t.lyrics }}</pre>
           </details>
           <div class="music-actions">
@@ -95,6 +99,8 @@ export default {
     const used = ref(0);
     const error = ref("");
     const tick = ref(Date.now());
+    // Les styles dépliés dans la bibliothèque, par morceau.
+    const opened = reactive({});
     const form = reactive({ title: "", prompt: "", lyrics: "", seed: "" });
     let timer = null;
     let polling = false;
@@ -194,9 +200,25 @@ export default {
 
     watch(() => props.active, (on) => { if (on) load(); });
     onMounted(() => { load(); timer = setInterval(poll, POLL_MS); });
-    onUnmounted(() => clearInterval(timer));
+    // Quitter la page (fermer l'onglet, recharger, aller ailleurs) pendant
+    // une génération du compte : le navigateur demande confirmation, avec
+    // son propre texte. Changer de vue dans l'application, non : la
+    // génération continue côté proxy.
+    /** @param {BeforeUnloadEvent} e */
+    function stay(e) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+    watch(running, (on) => {
+      if (on) window.addEventListener("beforeunload", stay);
+      else window.removeEventListener("beforeunload", stay);
+    }, { immediate: true });
+    onUnmounted(() => {
+      clearInterval(timer);
+      window.removeEventListener("beforeunload", stay);
+    });
 
-    return { limits, job, tracks, used, error, form, running, jobText,
+    return { limits, job, tracks, used, error, form, running, jobText, opened,
              generate, regenerate, reuse, cancel, remove, audioUrl, size, clock, when };
   },
 };

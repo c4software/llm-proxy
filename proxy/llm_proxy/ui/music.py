@@ -93,7 +93,6 @@ MAX_WAV_BYTES = config.integer("music.max_wav_bytes", 200_000_000)
 FFMPEG = shutil.which(config.text("music.ffmpeg", "ffmpeg").strip() or "ffmpeg") or ""
 CONVERT_TIMEOUT = config.num("music.convert_timeout", 120)
 MP3_BITRATE = "192k"
-MAX_PROMPT_CHARS = 1000
 MAX_LYRICS_CHARS = 6000
 # Le titre que la page envoie, au plus (au-delà : 400) ; il est ensuite
 # coupé au mot à la borne de la bibliothèque (title_of).
@@ -151,21 +150,22 @@ async def offered(owner: str) -> dict | None:
 
 def limits() -> dict:
     """Les bornes que la page applique (et que le proxy revérifie)."""
-    return {"max_prompt_chars": MAX_PROMPT_CHARS,
-            "max_lyrics_chars": MAX_LYRICS_CHARS,
+    return {"max_lyrics_chars": MAX_LYRICS_CHARS,
             "max_title_input": MAX_TITLE_INPUT,
             "library_max_bytes": library.MAX_LIBRARY_BYTES}
 
 
 # ── la demande ─────────────────────────────────────────────────────────
 
-def _text(body: dict, name: str, limit: int) -> str:
+def _text(body: dict, name: str, limit: int | None) -> str:
+    """Un champ texte de la demande ; `limit` : sa longueur au plus (None :
+    seule la borne du corps de la route, music_routes.MAX_BODY)."""
     value = body.get(name)
     if value is None:
         return ""
     if not isinstance(value, str):
         raise MusicError(f"« {name} » doit être un texte")
-    if len(value) > limit:
+    if limit is not None and len(value) > limit:
         raise MusicError(f"« {name} » dépasse {limit} caractères")
     return value.strip()
 
@@ -202,7 +202,8 @@ def request_of(body) -> dict:
     au mot (title_of) ; la graine est tirée si la page n'en donne pas."""
     if not isinstance(body, dict):
         raise MusicError("corps JSON attendu : {prompt, title?, lyrics?, seed?}")
-    prompt = _text(body, "prompt", MAX_PROMPT_CHARS)
+    # Le style n'a pas de borne à lui : il part tel quel au modèle.
+    prompt = _text(body, "prompt", None)
     if not prompt:
         raise MusicError("le style (« prompt ») est requis")
     seed = _integer(body, "seed", 0, 2**31 - 1)

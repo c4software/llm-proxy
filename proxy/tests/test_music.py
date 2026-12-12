@@ -25,7 +25,7 @@ from fakes import everywhere, fake_backend, quota_limited
 from llm_proxy import app as A
 from llm_proxy.access import auth
 from llm_proxy.storage import conversations, music as library
-from llm_proxy.ui import music
+from llm_proxy.ui import music, music_routes
 
 MODEL = "silentchuck/yue2-3b"
 
@@ -206,6 +206,27 @@ def test_une_generation_va_au_bout_et_entre_dans_la_bibliotheque(env):
 
 LONG_TITLE = ("Une chanson pop rock sur un serveur qui ronronne la nuit pendant qu'il "
              "fait tourner des modèles de langage")
+
+
+def test_un_style_long_part_tel_quel_et_seul_le_corps_est_borne(env, monkeypatch):
+    """Le style n'a pas de borne à lui : 5 000 caractères partent tels
+    quels au backend et sont gardés ; seul le corps de la demande est borné
+    (music_routes.MAX_BODY, 413), sans rien envoyer au backend."""
+    style = ("indie pop, warm piano, female vocal, " * 140)[:5000].strip() + " fin"
+
+    async def scenario():
+        c = await logged("sk-a")
+        r = await c.post("/ui/music/jobs", json={**BODY, "prompt": style})
+        job = await settled(c)
+        monkeypatch.setattr(music_routes, "MAX_BODY", 1000)
+        big = await c.post("/ui/music/jobs", json={**BODY, "prompt": "x" * 2000})
+        return r, job, big
+
+    r, job, big = asyncio.run(scenario())
+    assert r.status_code == 202 and len(style) > 5000
+    assert json.loads(env.sent()[0].content)["prompt"] == style
+    assert job["track"]["prompt"] == style
+    assert big.status_code == 413 and len(env.sent()) == 1
 
 
 def test_un_titre_long_est_coupe_au_mot_et_la_generation_part(env):
@@ -432,7 +453,7 @@ def test_refus_avant_de_demander_au_backend(env, monkeypatch):
         c = await logged("sk-a")
         out = []
         for body in [{"lyrics": "x"}, {**BODY, "seed": 2**31}, {**BODY, "seed": -1},
-                     {**BODY, "prompt": "x" * 1001}, [1]]:
+                     [1]]:
             out.append(("demande", body, (await c.post("/ui/music/jobs", json=body)).status_code))
         for raw in ['{"prompt": "x", "seed": Infinity}', '{"prompt": "x", "seed": NaN}',
                     '{"prompt": "x", "seed": 1e400}']:
@@ -446,7 +467,7 @@ def test_refus_avant_de_demander_au_backend(env, monkeypatch):
         return out
 
     got = asyncio.run(scenario())
-    assert [s for *_, s in got] == [400] * 8 + [415, 503], got
+    assert [s for *_, s in got] == [400] * 7 + [415, 503], got
     assert env.sent() == []
 
 

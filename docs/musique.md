@@ -33,18 +33,21 @@ ne voit pas l'onglet.
 
 - **Titre** (facultatif) : coupé au mot à 80 caractères ; vide, le style
   sert de titre.
-- **Style** (requis), **Paroles** (balisées `[Verse]`, `[Chorus]`,
+- **Style** (requis, sur plusieurs lignes, sans longueur maximale : il
+  part tel quel au modèle), **Paroles** (balisées `[Verse]`, `[Chorus]`,
   `[Bridge]`… ; vides : instrumental), **Graine** (facultative ; vide, le
   proxy en tire une).
 - **Générer** : le proxy mène la génération dans une tâche de fond. La page
   peut se fermer ; le morceau arrive dans la bibliothèque, qui se met à
-  jour. La page affiche l'état tant que la génération court (en file
+  jour. Tant qu'elle court, fermer l'onglet, le recharger ou quitter
+  l'application demande confirmation (celle du navigateur) ; changer de
+  vue dans le tableau de bord, non. La page affiche l'état tant que la génération court (en file
   d'attente, en cours depuis N secondes), puis seulement un échec et sa
   raison (le champ refusé par le modèle, son indisponibilité, le délai
   dépassé, la bibliothèque pleine). *Annuler* arrête la génération
   côté proxy : elle n'entre pas dans la bibliothèque (sauf si
-  l'enregistrement avait déjà commencé : le morceau est alors gardé). Le backend, lui, n'en est pas prévenu : voir
-  [Le backend](#le-backend).
+  l'enregistrement avait déjà commencé : le morceau est alors gardé). Le
+  backend, lui, n'en est pas prévenu : voir [Le backend](#le-backend).
 
 Une seule génération à la fois par compte (`409`). Les générations de tous
 les comptes passent au backend l'une après l'autre ; au plus
@@ -109,7 +112,7 @@ dépensent exigent un corps JSON.
 | Route | Rôle |
 |---|---|
 | `GET /ui/music` | Bornes, génération en cours, bibliothèque et octets occupés |
-| `POST /ui/music/jobs` | `{prompt, title?, lyrics?, seed?}` → `202` et la génération ; `title` (à défaut `prompt`) est coupé au mot à 80 caractères |
+| `POST /ui/music/jobs` | `{prompt, title?, lyrics?, seed?}` → `202` et la génération ; `title` (à défaut `prompt`) est coupé au mot à 80 caractères. Corps de 1 Mo au plus (`413` au-delà) |
 | `GET /ui/music/jobs/current` | La génération du compte, ou `null` |
 | `DELETE /ui/music/jobs/current` | L'annule ; `404` sans génération active |
 | `GET /ui/music/tracks/{id}/audio` | Le MP3, lu en ligne ; `?download=1` en pièce jointe |

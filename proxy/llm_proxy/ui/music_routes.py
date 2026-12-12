@@ -29,6 +29,30 @@ from .conversation_routes import run
 
 router = APIRouter()
 
+# Le corps d'une demande de génération, au plus (413 au-delà) : la seule
+# borne du style, qui n'en a pas à lui ; les paroles et le titre ont les
+# leurs (ui/music.py).
+MAX_BODY = 1_000_000
+
+
+async def _body(request: Request) -> tuple[bytes | None, Response | None]:
+    """Le corps de la requête, lu jusqu'à MAX_BODY → (octets, None), ou
+    (None, la réponse 413) au-delà."""
+    too_large = error_response("openai", 413, "request_too_large",
+                               f"demande de plus de {MAX_BODY} octets")
+    try:
+        if int(request.headers.get("content-length") or 0) > MAX_BODY:
+            return None, too_large
+    except ValueError:
+        return None, error_response("openai", 400, "invalid_request_error",
+                                    "content-length illisible")
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_BODY:
+            return None, too_large
+    return bytes(raw), None
+
 
 def _unset() -> Response | None:
     if not music.MODEL:
@@ -66,7 +90,10 @@ async def ui_music_start(request: Request):
     if (bad := json_only(request)) is not None:
         return bad
     try:
-        job = await music.start(ui_client(request), parse_json(await request.body()))
+        raw, refused = await _body(request)
+        if refused is not None:
+            return refused
+        job = await music.start(ui_client(request), parse_json(raw))
     except music.MusicError as exc:
         return _refused(exc)
     return JSONResponse(job.view(), status_code=202)
