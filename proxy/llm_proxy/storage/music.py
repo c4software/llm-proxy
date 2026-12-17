@@ -2,7 +2,8 @@
 La BIBLIOTHÈQUE de l'onglet Musique : les morceaux générés, gardés en base
 et liés au COMPTE connecté (auth.ui_client), comme l'historique du chat.
 Chacun : son MP3, et de quoi le refaire (style, paroles, durée demandée,
-graine) — « Régénérer » repart de la même entrée avec une autre graine.
+graine, partition) — « Régénérer » repart de la même entrée avec une autre
+graine, « Partition » rejoue la sienne, modifiée.
 
 Même base que l'historique (conversations.db : sauvegardée avec lui,
 backup.py), sa table à part, et les règles communes des magasins par
@@ -21,7 +22,9 @@ from . import conversations, files, owned
 MAX_LIBRARY_BYTES = config.integer("music.library_max_bytes", 200_000_000)
 # Le titre d'un morceau : un nom affiché (owned.name), à sa borne.
 MAX_TITLE = owned.MAX_NAME
-_FIELDS = "id, title, prompt, lyrics, duration, seconds, seed, created, length(mp3)"
+# Ce qu'un morceau occupe, en octets : son MP3 et sa partition.
+_SIZE = "length(mp3) + length(CAST(score AS BLOB))"
+_FIELDS = f"id, title, prompt, lyrics, duration, seconds, seed, created, score, {_SIZE}"
 
 
 def _table(c) -> None:
@@ -30,21 +33,23 @@ def _table(c) -> None:
         prompt TEXT NOT NULL, lyrics TEXT NOT NULL, duration INTEGER NOT NULL,
         seconds REAL NOT NULL, seed INTEGER NOT NULL, created REAL NOT NULL,
         mp3 BLOB NOT NULL, PRIMARY KEY (owner, id))""")
+    # Une base d'avant les partitions : la colonne, vide (rien à modifier).
+    owned.add_columns(c, "music_tracks", {"score": "TEXT NOT NULL DEFAULT ''"})
 
 
 _run = owned.runner(_table)
 
 
 def _meta(row) -> dict:
-    tid, title, prompt, lyrics, duration, seconds, seed, created, size = row
+    tid, title, prompt, lyrics, duration, seconds, seed, created, score, size = row
     # Les dates de la page : des millisecondes.
     return {"id": tid, "title": title, "prompt": prompt, "lyrics": lyrics,
             "duration": duration, "seconds": seconds, "seed": seed,
-            "created": round(created * 1000), "size": size}
+            "created": round(created * 1000), "score": score, "size": size}
 
 
 def _used(c, owner: str) -> int:
-    n, = c.execute("SELECT coalesce(sum(length(mp3)), 0) FROM music_tracks "
+    n, = c.execute(f"SELECT coalesce(sum({_SIZE}), 0) FROM music_tracks "
                    "WHERE owner = ?", (owner,)).fetchone()
     return n
 
@@ -68,7 +73,7 @@ def list_all(owner: str) -> list[dict]:
 
 
 def add(owner: str, title: str, prompt: str, lyrics: str, duration: int,
-        seconds: float, seed: int, mp3: bytes) -> dict:
+        seconds: float, seed: int, score: str, mp3: bytes) -> dict:
     """Garde un morceau généré → ses métadonnées. OwnedError 413 si le
     compte n'a plus la place."""
     if files.sniff_audio(mp3) != "audio/mpeg":
@@ -77,15 +82,15 @@ def add(owner: str, title: str, prompt: str, lyrics: str, duration: int,
     title = owned.name(title)
 
     def q(c):
-        if _used(c, owner) + len(mp3) > MAX_LIBRARY_BYTES:
+        if _used(c, owner) + len(mp3) + len(score.encode()) > MAX_LIBRARY_BYTES:
             raise owned.OwnedError(
                 f"bibliothèque pleine ({MAX_LIBRARY_BYTES} octets au plus) : "
                 f"supprimez des morceaux", 413)
         c.execute("INSERT INTO music_tracks (owner, id, title, prompt, lyrics, "
-                  "duration, seconds, seed, created, mp3) VALUES "
-                  "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                  "duration, seconds, seed, created, score, mp3) VALUES "
+                  "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                   (owner, tid, title, prompt, lyrics, duration, seconds, seed,
-                   time.time(), mp3))
+                   time.time(), score, mp3))
         return c.execute(f"SELECT {_FIELDS} FROM music_tracks WHERE owner = ? "
                          f"AND id = ?", (owner, tid)).fetchone()
     return _meta(_run(q))

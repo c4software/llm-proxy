@@ -613,7 +613,7 @@ timeout = 900
 # Générations en file ou en cours, tous comptes confondus (1 au moins) ;
 # elles passent au backend l'une après l'autre, une seule par compte.
 queue = 4
-# Octets de la bibliothèque d'un compte (MP3), au plus.
+# Octets de la bibliothèque d'un compte (MP3 et partitions), au plus.
 library_max_bytes = 200000000
 # Octets du WAV rendu par le backend, au plus (tenu en mémoire le temps de
 # la conversion en MP3).

@@ -23,7 +23,9 @@ chemin [music].path s'il est réglé :
 réponse au POST. Fini dans le délai : 200 et le WAV ; délai écoulé : 202
 et l'objet du job (`id`), dont on demande l'annulation (`DELETE`, avec
 `model` dans le corps, pour un relais qui route sur lui ; un refus est
-journalisé). Pas de sondage du job : le POST attend la fin du morceau.
+journalisé). Pas de sondage du job : le POST attend la fin du morceau, et un relais qui
+change de modèle (llama-swap) attend la fin d'une requête ouverte, pas
+celle d'un job.
 LIMITE : le proxy ne connaît l'`id` du job que par ce 202. Une génération
 annulée par la page, ou abandonnée au délai du proxy lui-même ([music].
 timeout, si le backend ne rend pas son 202 avant), ferme seulement la
@@ -35,10 +37,14 @@ inconnu, 429 file pleine, 409 job annulé, 500 échec. La graine est
 TOUJOURS envoyée (tirée ici si la page n'en donne pas) : sans elle, YuE2
 prend toujours la même, et « Régénérer » ne changerait rien.
 
-SANS PAROLES (vides, ou des balises seules), un INSTRUMENTAL, en deux
-requêtes : la partition, puis le morceau qui la joue (_instrumental).
-Des paroles vides ne suffisent pas : YuE2 écrit quand même une mélodie
-chantée.
+EN DEUX REQUÊTES : la partition (`plan_only`, en ABC), puis le morceau
+qui la joue (`score`). La page montre ainsi l'étape en cours, et la
+bibliothèque garde la partition, que la page peut renvoyer modifiée
+(`score` de la demande : la première requête est alors sautée).
+
+SANS PAROLES (vides, ou des balises seules), un INSTRUMENTAL : la mélodie
+chantée de la partition passe à l'instrument (_plan). Des paroles vides ne
+suffisent pas : YuE2 écrit quand même une mélodie chantée.
 
 LES GÉNÉRATIONS (`Job`). Une tâche de fond par génération, détachée de la
 requête : la page peut se fermer, le morceau arrive dans la bibliothèque.
@@ -107,6 +113,10 @@ PLAN_SECTIONS = "[Intro]\n\n[Verse]\n\n[Chorus]\n\n[Outro]"
 # Le titre que la page envoie, au plus (au-delà : 400) ; il est ensuite
 # coupé au mot à la borne de la bibliothèque (title_of).
 MAX_TITLE_INPUT = 1000
+# La partition (ABC), au plus, que le modèle l'écrive ou que la page la
+# renvoie modifiée : celle d'un morceau de six minutes en fait quelques
+# milliers.
+MAX_SCORE_CHARS = 60_000
 JOB_TTL = 3600
 PATH = "/v1/audio/music"
 
@@ -176,6 +186,7 @@ async def offered(owner: str) -> dict | None:
 def limits() -> dict:
     """Les bornes que la page applique (et que le proxy revérifie)."""
     return {"max_lyrics_chars": MAX_LYRICS_CHARS,
+            "max_score_chars": MAX_SCORE_CHARS,
             "max_title_input": MAX_TITLE_INPUT,
             "library_max_bytes": library.MAX_LIBRARY_BYTES}
 
@@ -222,11 +233,13 @@ def title_of(text: str) -> str:
 
 
 def request_of(body) -> dict:
-    """La demande de la page, vérifiée : {title, prompt, lyrics, duration,
-    seed}, `duration` étant toujours le plafond [music].max_seconds. Le titre est celui de la page (`title`), à défaut le style, coupé
-    au mot (title_of) ; la graine est tirée si la page n'en donne pas."""
+    """La demande de la page, vérifiée : {title, prompt, lyrics, score,
+    duration, seed}, `duration` étant toujours le plafond
+    [music].max_seconds. Le titre est celui de la page (`title`), à défaut
+    le style, coupé au mot (title_of) ; `score` est vide si le modèle doit
+    écrire la partition ; la graine est tirée si la page n'en donne pas."""
     if not isinstance(body, dict):
-        raise MusicError("corps JSON attendu : {prompt, title?, lyrics?, seed?}")
+        raise MusicError("corps JSON attendu : {prompt, title?, lyrics?, score?, seed?}")
     # Le style n'a pas de borne à lui : il part tel quel au modèle.
     prompt = _text(body, "prompt", None)
     if not prompt:
@@ -235,6 +248,7 @@ def request_of(body) -> dict:
     return {"title": title_of(_text(body, "title", MAX_TITLE_INPUT)) or title_of(prompt),
             "prompt": prompt,
             "lyrics": _text(body, "lyrics", MAX_LYRICS_CHARS),
+            "score": _text(body, "score", MAX_SCORE_CHARS),
             "duration": MAX_SECONDS,
             "seed": secrets.randbelow(2**31) if seed is None else seed}
 
@@ -333,27 +347,28 @@ async def _ask(backend, model: str, fields: dict) -> bytes:
     return body
 
 
-async def _instrumental(backend, model: str, req: dict) -> dict:
-    """Les champs d'un morceau sans un mot à chanter : le modèle écrit
-    d'abord la partition (`plan_only`), dont la mélodie chantée passe à
-    l'instrument (music_score.py) ; c'est elle qu'il jouera."""
-    style = f"Instrumental, {req['prompt']}, no vocals, no singing, no choir, no spoken words"
+async def _plan(backend, model: str, fields: dict, sung: bool) -> str:
+    """La partition que le modèle écrit (`plan_only`) ; sans un mot à
+    chanter, sa mélodie chantée passe à l'instrument (music_score.py)."""
     plan = await _ask(backend, model, {
-        "prompt": style, "lyrics": req["lyrics"] or PLAN_SECTIONS,
-        "seed": req["seed"], "plan_only": True})
+        **fields, "lyrics": fields["lyrics"] or PLAN_SECTIONS, "plan_only": True})
     try:
-        score = music_score.instrumental(plan.decode())
+        score = plan.decode()
+        if not 0 < len(score.strip()) <= MAX_SCORE_CHARS:
+            raise ValueError(f"{len(score)} caractères")
+        return score if sung else music_score.instrumental(score)
     except ValueError as exc:       # UnicodeDecodeError comprise
         log.warning("musique : partition illisible (%s)", exc)
         raise MusicError("la partition du modèle de musique est illisible : "
                          "réessayez (une autre graine en donne une autre)", 502)
-    return {"prompt": style, "lyrics": music_score.sections(score),
-            "score": score, "score_format": "abc"}
 
 
-async def compose(req: dict) -> bytes:
-    """La demande au modèle de musique → les octets du WAV. Une ligne de
-    statistiques par morceau, quelle que soit l'issue."""
+async def compose(req: dict, step=lambda name: None) -> tuple[bytes, str]:
+    """La demande au modèle de musique → (les octets du WAV, la partition
+    jouée). Deux requêtes : le modèle écrit la partition (sauf si la
+    demande en donne une), puis la joue ; `step` reçoit l'étape qui
+    commence, « plan » ou « play ». Une ligne de statistiques par morceau,
+    quelle que soit l'issue."""
     routed = _route(MODEL)
     if routed is None:
         raise MusicError("génération de musique non configurée ([music].model)", 503)
@@ -363,18 +378,27 @@ async def compose(req: dict) -> bytes:
     # 499 si elle est annulée.
     status = 500
     try:
-        fields = {"prompt": req["prompt"], "lyrics": req["lyrics"]} \
-            if _SECTION.sub("", req["lyrics"]).strip() \
-            else await _instrumental(backend, model, req)
+        sung = bool(_SECTION.sub("", req["lyrics"]).strip())
+        fields = {"prompt": req["prompt"] if sung else
+                  f"Instrumental, {req['prompt']}, no vocals, no singing, "
+                  f"no choir, no spoken words",
+                  "lyrics": req["lyrics"], "seed": req["seed"]}
+        score = req["score"]
+        if not score:
+            step("plan")
+            score = await _plan(backend, model, fields, sung)
+        if not sung:
+            fields["lyrics"] = music_score.sections(score)
+        step("play")
         body = await _ask(backend, model, {
-            **fields, "duration": req["duration"], "seed": req["seed"],
-            "response_format": "wav"})
+            **fields, "score": score, "score_format": "abc",
+            "duration": req["duration"], "response_format": "wav"})
         if files.sniff_audio(body[:12]) != "audio/wav":
             log.warning("musique : %s n'a pas rendu un WAV (%d octets, début %r)",
                         MODEL, len(body), body[:12])
             raise MusicError("le modèle de musique n'a pas rendu d'audio lisible", 502)
         status = 200
-        return body
+        return body, score
     except MusicError as exc:
         status = exc.status
         raise
@@ -442,6 +466,7 @@ class Job:
     request: dict
     created: float = field(default_factory=time.time)
     state: str = "queued"           # queued, running, done, failed, cancelled
+    step: str = ""                  # en cours : plan (la partition), play (la musique)
     started: float | None = None
     ended: float | None = None
     error: str = ""
@@ -455,10 +480,12 @@ class Job:
     def view(self) -> dict:
         """Ce que la page en voit (dates en millisecondes)."""
         ms = lambda t: round(t * 1000) if t else None  # noqa: E731
-        return {"id": self.id, "state": self.state, "created": ms(self.created),
+        return {"id": self.id, "state": self.state, "step": self.step if self.active and self.step else None,
+                "created": ms(self.created),
                 "started": ms(self.started), "ended": ms(self.ended),
                 "now": ms(time.time()), "error": self.error or None,
-                "track": self.track, "request": self.request}
+                "track": self.track,
+                "request": {k: v for k, v in self.request.items() if k != "score"}}
 
 
 # Une génération par compte : la dernière, active ou finie depuis moins de
@@ -488,11 +515,11 @@ async def _work(job: Job) -> None:
         async with _GPU:
             job.state, job.started = "running", time.time()
             req = job.request
-            wav = await compose(req)
+            wav, score = await compose(req, lambda name: setattr(job, "step", name))
             mp3 = await to_mp3(wav)
             save = asyncio.ensure_future(asyncio.to_thread(
                 library.add, job.owner, req["title"], req["prompt"], req["lyrics"],
-                req["duration"], round(seconds_of(wav), 1), req["seed"], mp3))
+                req["duration"], round(seconds_of(wav), 1), req["seed"], score, mp3))
             job.track = await asyncio.shield(save)
             job.state = "done"
     except asyncio.CancelledError:

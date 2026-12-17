@@ -221,13 +221,15 @@ def test_une_generation_va_au_bout_et_entre_dans_la_bibliotheque(env):
     assert (track["title"], track["prompt"], track["lyrics"], track["duration"],
             track["seconds"]) == ("Essai", BODY["prompt"], BODY["lyrics"], 180, 0.5)
     assert lib["tracks"] == [track] and lib["used"] == track["size"]
-    sent = env.sent()[0]
-    fields = json.loads(sent.content)
-    assert {k: v for k, v in fields.items() if k != "seed"} == {
-        "model": "yue2-3b", "prompt": BODY["prompt"], "lyrics": BODY["lyrics"],
-        "duration": 180, "response_format": "wav"}
-    assert isinstance(fields["seed"], int) and fields["seed"] == track["seed"]
-    assert sent.headers["prefer"] == "wait=885"
+    assert track["score"] == SCORE
+    asked = {"model": "yue2-3b", "prompt": BODY["prompt"], "lyrics": BODY["lyrics"],
+             "seed": track["seed"]}
+    assert isinstance(track["seed"], int)
+    assert [json.loads(r.content) for r in env.sent()] == [
+        {**asked, "plan_only": True},
+        {**asked, "score": SCORE, "score_format": "abc", "duration": 180,
+         "response_format": "wav"}]
+    assert {r.headers["prefer"] for r in env.sent()} == {"wait=885"}
     args = json.loads(env.seen.read_text())
     assert args[args.index("-f") + 1] == "wav" and args[-3:] == ["-f", "mp3", "out.mp3"]
     assert "-protocol_whitelist" in args and args[args.index("-c:a") + 1] == "libmp3lame"
@@ -324,7 +326,7 @@ def test_une_partition_illisible_est_un_echec_dit_a_la_page(env):
     désaccord) n'est pas devinée : la génération échoue, rien n'est joué."""
     cases = [SCORE.rstrip("|\n"), "pas une partition",
              SCORE.replace("V: Ins\nZ|", "V: Ins\n"), SCORE.replace("Z2|", "[ceg]16|Z|"),
-             SCORE.replace("d8z8|", "[K:D]d8z8|")]
+             SCORE.replace("d8z8|", "[K:D]d8z8|"), "", SCORE + "% " + "x" * music.MAX_SCORE_CHARS]
 
     async def scenario():
         c = await logged("sk-a")
@@ -338,6 +340,89 @@ def test_une_partition_illisible_est_un_echec_dit_a_la_page(env):
     for score, job in zip(cases, asyncio.run(scenario())):
         assert job["state"] == "failed" and "partition" in job["error"], score
     assert all(json.loads(r.content).get("plan_only") for r in env.sent())
+
+
+def test_une_partition_modifiee_est_jouee_telle_quelle(env):
+    """`score` dans la demande : le modèle n'en écrit pas d'autre, la joue
+    telle quelle, même sans paroles (elle est déjà instrumentale), et la
+    bibliothèque la garde. La génération en cours dit son étape, sans
+    porter la partition. Trop longue : refusée."""
+    edited = SCORE.strip().replace("Q:1/4=70", "Q:1/4=96")
+    env.hold = asyncio.Event()
+
+    async def scenario():
+        c = await logged("sk-a")
+        out = []
+        for body in (BODY, {**BODY, "score": edited}, {**BODY, "lyrics": "", "score": edited}):
+            env.hold.clear()
+            seen = len(env.sent())
+            assert (await c.post("/ui/music/jobs", json=body)).status_code == 202
+            while len(env.sent()) == seen:
+                await asyncio.sleep(0)
+            running = (await c.get("/ui/music/jobs/current")).json()["job"]
+            env.hold.set()
+            out.append((running, await settled(c)))
+        long = await c.post("/ui/music/jobs", json={
+            **BODY, "score": "x" * (music.MAX_SCORE_CHARS + 1)})
+        return out, long
+
+    out, long = asyncio.run(scenario())
+    assert [running["step"] for running, _ in out] == ["plan", "play", "play"]
+    assert all("score" not in running["request"] for running, _ in out)
+    assert [job["step"] for _, job in out] == [None] * 3
+    sent = [json.loads(r.content) for r in env.sent()]
+    assert ["plan_only" in f for f in sent] == [True, False, False, False]
+    assert [f["score"] for f in sent[2:]] == [edited, edited]
+    assert [job["track"]["score"] for _, job in out] == [SCORE, edited, edited]
+    assert "no vocals" in sent[3]["prompt"] and sent[3]["lyrics"].startswith("[Intro]")
+    assert long.status_code == 400
+
+
+def test_une_base_d_avant_les_partitions_garde_ses_morceaux(env):
+    """La table sans la colonne `score` la reçoit, vide."""
+    def old(c):
+        c.execute("""CREATE TABLE music_tracks (
+            owner TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,
+            prompt TEXT NOT NULL, lyrics TEXT NOT NULL, duration INTEGER NOT NULL,
+            seconds REAL NOT NULL, seed INTEGER NOT NULL, created REAL NOT NULL,
+            mp3 BLOB NOT NULL, PRIMARY KEY (owner, id))""")
+        c.execute("INSERT INTO music_tracks VALUES ('a', 'x', 'Ancien', 'rock', '', "
+                  "180, 2.5, 7, 1.0, x'494433')")
+    conversations.run(old)
+    assert [(t["title"], t["score"], t["size"]) for t in library.list_all("a")] == [
+        ("Ancien", "", 3)]
+
+
+def test_un_morceau_se_lit_par_parties(env, monkeypatch):
+    """`Range` : une plage → 206 et ses octets, hors du morceau → 416 ;
+    une autre forme, ou aucune → le morceau entier."""
+    async def scenario():
+        c = await logged("sk-a")
+        url = "/ui/music/tracks/abc/audio"
+        whole = await c.get(url)
+        return whole, [(h, await c.get(url, headers={"range": h})) for h in cases]
+
+    cases = {"bytes=0-": (0, 1000), "bytes=3-9": (3, 10), "bytes=5-99999": (5, 1000),
+             "bytes=-4": (996, 1000), "bytes=-99999": (0, 1000),
+             "bytes=99999-": 416, "bytes=-0": 416,
+             "bytes=9-3": 200, "bytes=0-1,4-5": 200, "bytes=-": 200, "lignes=1-2": 200}
+    # Aucune partie n'y a de double.
+    mp3 = b"ID3" + b"".join(b"%d," % n for n in range(400))[:997]
+    monkeypatch.setattr(library, "audio", lambda owner, tid: ("t", mp3))
+
+    whole, got = asyncio.run(scenario())
+    assert (whole.status_code, whole.content) == (200, mp3)
+    assert whole.headers["accept-ranges"] == "bytes"
+    for header, r in got:
+        want = cases[header]
+        if isinstance(want, int):
+            assert r.status_code == want, header
+            assert want == 416 or r.content == mp3, header
+            continue
+        start, end = want
+        assert (r.status_code, r.content) == (206, mp3[start:end]), header
+        assert r.headers["content-range"] == f"bytes {start}-{end - 1}/1000", header
+        assert r.headers["content-type"] == "audio/mpeg", header
 
 
 LONG_TITLE = ("Une chanson pop rock sur un serveur qui ronronne la nuit pendant qu'il "
@@ -362,7 +447,7 @@ def test_un_style_long_part_tel_quel_et_seul_le_corps_est_borne(env, monkeypatch
     assert r.status_code == 202 and len(style) > 5000
     assert json.loads(env.sent()[0].content)["prompt"] == style
     assert job["track"]["prompt"] == style
-    assert big.status_code == 413 and len(env.sent()) == 1
+    assert big.status_code == 413 and len(env.sent()) == 2
 
 
 def test_un_titre_long_est_coupe_au_mot_et_la_generation_part(env):
@@ -418,7 +503,7 @@ def test_une_generation_a_la_fois_par_compte_et_une_file_bornee(env, monkeypatch
     assert in_flight == 1
     assert cancelled.json() == {"id": a_job["id"], "cancelled": True}
     assert a_job["state"] == "cancelled"
-    assert b_done["state"] == "done" and len(env.sent()) == 2
+    assert b_done["state"] == "done" and len(env.sent()) == 3
     assert none.status_code == 404
 
 
@@ -521,7 +606,7 @@ def test_la_ligne_de_statistiques_dit_le_statut_reellement_rendu(env, monkeypatc
         env.music = None
         env.hold = asyncio.Event()
         await c.post("/ui/music/jobs", json=BODY)
-        while len(env.sent()) < 3:
+        while len(env.sent()) < 5:
             await asyncio.sleep(0)
         await c.delete("/ui/music/jobs/current")
         out.append(await settled(c))
@@ -543,9 +628,9 @@ def test_un_backend_injoignable_s_ecrit_et_se_dit_503_sans_quotas(env, monkeypat
     seen = []
     real = music.compose
 
-    async def compose(req):
+    async def compose(*args):
         try:
-            return await real(req)
+            return await real(*args)
         except music.MusicError as exc:
             seen.append(exc.status)
             raise
@@ -618,7 +703,7 @@ def test_la_bibliotheque_pleine_refuse_la_generation(env, monkeypatch):
     first, full = asyncio.run(scenario())
     assert first["state"] == "done"
     assert full.status_code == 413 and "pleine" in full.json()["error"]["message"]
-    assert len(env.sent()) == 1
+    assert len(env.sent()) == 2
 
 
 def test_la_bibliotheque_remplie_pendant_la_generation_refuse_l_enregistrement(env, monkeypatch):

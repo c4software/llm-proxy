@@ -36,16 +36,19 @@ ne voit pas l'onglet.
 - **Titre** (facultatif) : coupé au mot à 80 caractères ; vide, le style
   sert de titre.
 - **Style** (requis, sur plusieurs lignes, sans longueur maximale : il
-  part tel quel au modèle), **Paroles** (balisées `[Verse]`, `[Chorus]`,
-  `[Bridge]`… ; vides, ou des balises seules : un
-  [instrumental](#instrumental)), **Graine** (facultative ; vide, le
-  proxy en tire une).
+  part tel quel au modèle).
+- **Chanson** ou **Instrumental**. Une chanson demande des **Paroles** ;
+  les boutons au-dessus du champ y insèrent une balise de partie
+  (`[Verse]`, `[Chorus]`…) à l'endroit du curseur. Voir
+  [Instrumental](#instrumental).
+- **Options** : la graine (facultative ; vide, le proxy en tire une).
 - **Générer** : le proxy mène la génération dans une tâche de fond. La page
   peut se fermer ; le morceau arrive dans la bibliothèque, qui se met à
   jour. Tant qu'elle court, fermer l'onglet, le recharger ou quitter
   l'application demande confirmation (celle du navigateur) ; changer de
   vue dans le tableau de bord, non. La page affiche l'état tant que la génération court (en file
-  d'attente, en cours depuis N secondes), puis seulement un échec et sa
+  d'attente, écriture de la partition, génération du son, et le temps
+  écoulé), puis seulement un échec et sa
   raison (le champ refusé par le modèle, son indisponibilité, le délai
   dépassé, la bibliothèque pleine). *Annuler* arrête la génération
   côté proxy : elle n'entre pas dans la bibliothèque (sauf si
@@ -61,19 +64,37 @@ génération finie reste lisible une heure.
 
 Sans un mot dans les paroles, le morceau est instrumental. Des paroles
 vides n'y suffisent pas : YuE2 écrit quand même une mélodie pour la voix.
-Le proxy procède en deux requêtes, selon la méthode des auteurs de YuE2 :
+Le proxy suit la méthode des auteurs de YuE2 : la mélodie du chant de la
+[partition](#la-partition) passe à l'instrument, la voix ne gardant que
+ses accords, avant que le modèle la joue. Dans une mesure chantée, elle
+remplace ce que l'instrument y jouait. Par l'API, des balises seules
+choisissent les parties ; à défaut : `[Intro]`, `[Verse]`, `[Chorus]`,
+`[Outro]`.
 
-1. le modèle écrit la partition (`plan_only`), d'après le style et les
-   balises données, à défaut `[Intro]`, `[Verse]`, `[Chorus]`, `[Outro]` ;
-2. la mélodie du chant passe à l'instrument, la voix ne gardant que ses
-   accords, et le modèle joue cette partition (`score`). Dans une mesure
-   chantée, elle remplace ce que l'instrument y jouait.
+Le proxy ajoute aussi « no vocals » au style, que la bibliothèque garde
+tel qu'il a été saisi. Le modèle peut malgré tout chanter, surtout dans un
+style qui appelle une voix (pop, rock) : *Régénérer* prend une autre
+graine. Une partition que le proxy ne sait pas lire fait échouer la
+génération ; une autre graine en donne une autre.
 
-Les deux demandent aussi « no vocals » dans le style, que la bibliothèque
-garde tel qu'il a été saisi. Le modèle peut malgré tout chanter, surtout
-dans un style qui appelle une voix (pop, rock) : *Régénérer* prend une
-autre graine. Une partition que le proxy ne sait pas lire
-fait échouer la génération ; une autre graine en donne une autre.
+## La partition
+
+Le modèle écrit d'abord la partition du morceau (deux voix, chant et
+instrument, en ABC), puis la joue. La bibliothèque la garde : *Partition*,
+dans le menu d'un morceau, l'affiche (abcjs) et la rend modifiable.
+
+- Une note se glisse vers le haut ou le bas ; au clavier, `Tab` va d'une
+  note à l'autre, les flèches la déplacent, `Entrée` valide. Elle prend la
+  hauteur de la tonalité (son altération est retirée), et une note tenue
+  bouge d'un bloc.
+- Le tempo se règle en haut ; le reste (durées, accords, notes ajoutées) se
+  change dans *Texte ABC*.
+- *Générer* fait jouer la partition modifiée : même style, mêmes paroles,
+  même graine, un nouveau morceau. *Rétablir* revient à celle du morceau.
+  Fermer la fenêtre garde les modifications tant que la page reste ouverte.
+
+Le modèle suit la partition sans la jouer à la note près. Un morceau
+enregistré avant que la bibliothèque garde les partitions n'en a pas.
 
 ## La durée
 
@@ -86,10 +107,13 @@ exacte produirait des morceaux de `max_seconds`.
 
 ## Bibliothèque
 
-Chaque morceau garde son MP3, son style, ses paroles, le plafond de durée
-envoyé, sa durée réelle, sa graine et sa date. Pour chacun : un lecteur,
-*Télécharger*, *Régénérer* (la même entrée, une autre graine), *Reprendre*
-(l'entrée remise dans le formulaire, graine comprise) et *Supprimer*.
+Chaque morceau garde son MP3, son style, ses paroles, sa partition, le
+plafond de durée envoyé, sa durée réelle, sa graine et sa date. Sur sa
+ligne : l'écoute (un morceau à la fois, la barre de lecture à la place du
+style), et un menu : *Télécharger*, *Partition*, *Régénérer* (la même
+entrée, une autre graine), *Reprendre* (l'entrée remise dans le
+formulaire, graine comprise) et *Supprimer*. Le titre déplie le style
+entier, les paroles, la date et la graine.
 
 La bibliothèque est propre au compte connecté (ou à la clé, sans comptes) :
 un autre compte ne la voit pas. Elle est bornée par
@@ -99,17 +123,20 @@ un autre compte ne la voit pas. Elle est bornée par
 
 ## Le backend
 
-Le proxy envoie à `POST /v1/audio/music` : `model`, `prompt`, `lyrics`,
-`score` et `score_format` (un [instrumental](#instrumental), dont la
-partition est d'abord demandée avec `plan_only`), `duration` (le plafond, voir [La durée](#la-durée)), `seed` et
-`response_format = "wav"`, avec l'en-tête
+Une génération fait deux requêtes `POST /v1/audio/music`, avec `model`,
+`prompt`, `lyrics` et `seed` : la partition (`plan_only`), puis le morceau
+(`score`, `score_format = "abc"`, `duration`, le plafond, voir
+[La durée](#la-durée), et `response_format = "wav"`). Une partition
+modifiée saute la première. Le modèle doit donc accepter `plan_only` et
+`score`. Les deux portent l'en-tête
 `Prefer: wait=<s>` (`[music].timeout` moins 15 s) : le backend garde la
 requête jusqu'à la fin du morceau et rend le WAV (`200`). Le délai écoulé,
 il rend son job (`202`) ; le proxy demande alors son annulation
 (`DELETE /v1/audio/music/<id>`, avec `{"model": …}` dans le corps, pour un
 relais qui route sur ce champ) et signale l'échec. Si le backend refuse
 cette annulation ou ne la reçoit pas, le proxy le note au journal, sans
-plus. Le proxy ne sonde pas le job.
+plus. Le proxy ne sonde pas le job : un llama-swap attend la fin d'une
+requête ouverte avant de changer de modèle, pas celle d'un job.
 
 `[music].path` remplace `/v1/audio/music` dans ces deux requêtes ; une
 adresse complète (avec un hôte) empêche le démarrage. Il sert
@@ -125,8 +152,8 @@ seulement la requête : le job peut continuer sur le backend jusqu'à sa
 fin. Le proxy tient alors le GPU pour libre et envoie la génération
 suivante, qui attend dans la file du backend.
 
-Un backend à quotas compte une requête par génération, deux pour un
-instrumental, chacune avec son `[music].timeout`. Chaque génération
+Un backend à quotas compte deux requêtes par génération (une avec une
+partition modifiée), chacune avec son `[music].timeout`. Chaque génération
 écrit une ligne de statistiques (endpoint `/ui/music/jobs`), y compris
 quand le quota la refuse (`429`).
 
@@ -141,8 +168,8 @@ dépensent exigent un corps JSON.
 | Route | Rôle |
 |---|---|
 | `GET /ui/music` | Bornes, génération en cours, bibliothèque et octets occupés |
-| `POST /ui/music/jobs` | `{prompt, title?, lyrics?, seed?}` → `202` et la génération ; `title` (à défaut `prompt`) est coupé au mot à 80 caractères. Corps de 1 Mo au plus (`413` au-delà) |
+| `POST /ui/music/jobs` | `{prompt, title?, lyrics?, score?, seed?}` → `202` et la génération ; `title` (à défaut `prompt`) est coupé au mot à 80 caractères. `score`, une partition à jouer, de 60 000 caractères au plus (`400` au-delà). Corps de 1 Mo au plus (`413` au-delà) |
 | `GET /ui/music/jobs/current` | La génération du compte, ou `null` |
 | `DELETE /ui/music/jobs/current` | L'annule ; `404` sans génération active |
-| `GET /ui/music/tracks/{id}/audio` | Le MP3, lu en ligne ; `?download=1` en pièce jointe |
+| `GET /ui/music/tracks/{id}/audio` | Le MP3, lu en ligne, en entier ou par partie (`Range`) ; `?download=1` en pièce jointe |
 | `DELETE /ui/music/tracks/{id}` | Supprime le morceau |

@@ -10,6 +10,8 @@
 //                       (inspect_artifact), passée à son cadre par la page
 //   highlight.js        highlight.js (BSD-3-Clause) et son thème github :
 //                       la coloration d'un artifact de code
+//   abcjs.js            abcjs (MIT) : la partition d'un morceau dessinée
+//                       (onglet Musique)
 //   typescript.js       le compilateur TypeScript 6 et ses lib.*.d.ts
 //                       (Apache-2.0) : la vérification des types
 //   xterm.js, xterm.css xterm.js (MIT) : le terminal du panneau Linux
@@ -42,7 +44,7 @@ const nodeStatic = { name: "node-statique", setup(b) {
   b.onLoad({ filter: /.*/, namespace: "vide" }, () => ({ contents: "export {}", loader: "js" }));
 } };
 
-for (const name of ["php", "sql", "pglite", "chart", "sucrase", "typescript", "xterm", "highlight"]) {
+for (const name of ["php", "sql", "pglite", "chart", "sucrase", "typescript", "xterm", "highlight", "abcjs"]) {
   await build({
     entryPoints: [`${name}.js`], outfile: `${out}/${name}.js`,
     bundle: true, format: "esm", platform: "browser", minify: true, legalComments: "eof",
@@ -71,6 +73,7 @@ await copyFile("node_modules/html-to-image/LICENSE", `${out}/LICENSE-html-to-ima
 await copyFile("node_modules/typescript/LICENSE.txt", `${out}/LICENSE-typescript`);
 await copyFile("node_modules/@xterm/xterm/LICENSE", `${out}/LICENSE-xterm`);
 await copyFile("node_modules/highlight.js/LICENSE", `${out}/LICENSE-highlight.js`);
+await copyFile("node_modules/abcjs/LICENSE.md", `${out}/LICENSE-abcjs`);
 const versions = {};
 for (const f of (await readdir(out)).sort()) {
   if (f === "versions.json" || !(await stat(`${out}/${f}`)).isFile()) continue;

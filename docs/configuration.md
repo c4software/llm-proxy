@@ -540,7 +540,7 @@ L'onglet *Musique* du tableau de bord. Voir [Musique](musique.md).
 | `max_seconds` | `180` | Durée (s) d'un morceau au plus : le plafond envoyé au modèle, qui choisit la longueur d'après les paroles ([La durée](musique.md#la-durée)). De 1 à 3750 (le MP3 d'un morceau est borné à 90 Mo) ; hors de ces bornes, le proxy refuse de démarrer |
 | `timeout` | `900` | Délai (s) de la requête au backend : chargement du modèle, file du backend et composition. Le backend est prié de rendre son job 15 s avant, et le proxy en demande l'annulation ; abandonné sans ce retour, le job peut continuer sur le backend ([Le backend](musique.md#le-backend)) |
 | `queue` | `4` | Générations en file ou en cours, tous comptes confondus, 1 au moins. Au-delà : `429` |
-| `library_max_bytes` | `200000000` | Octets de la bibliothèque d'un compte (MP3). Pleine : `413`, aucune génération lancée |
+| `library_max_bytes` | `200000000` | Octets de la bibliothèque d'un compte (MP3 et partitions). Pleine : `413`, aucune génération lancée |
 | `max_wav_bytes` | `200000000` | Octets du WAV rendu par le backend, au plus |
 | `ffmpeg` | `"ffmpeg"` | Le binaire qui convertit le WAV en MP3 : un nom cherché dans `PATH`, ou un chemin. Absent : aucune génération (`503`) |
 | `convert_timeout` | `120` | Délai (s) de la conversion en MP3 |

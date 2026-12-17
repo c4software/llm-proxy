@@ -380,12 +380,12 @@ button.link.danger { color: var(--err); }
 .voice-studio .small { font-size: 12px; }
 .studio-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .studio-head .icon { margin-left: auto; }
-.voice-studio .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.voice-studio .seg button { font: inherit; font-size: 13px; padding: 4px 12px; background: none; border: 0;
+:is(.voice-studio, .music) .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+:is(.voice-studio, .music) .seg button { font: inherit; font-size: 13px; padding: 4px 12px; background: none; border: 0;
   color: var(--ink); cursor: pointer; }
-.voice-studio .seg button + button { border-left: 1px solid var(--line); }
-.voice-studio .seg button[aria-pressed="true"] { background: var(--track); font-weight: 600; }
-.voice-studio .seg button:disabled { opacity: .45; cursor: default; }
+:is(.voice-studio, .music) .seg button + button { border-left: 1px solid var(--line); }
+:is(.voice-studio, .music) .seg button[aria-pressed="true"] { background: var(--track); font-weight: 600; }
+:is(.voice-studio, .music) .seg button:disabled { opacity: .45; cursor: default; }
 .studio-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 13px; }
 .studio-bar input[type=text] { flex: 1 1 220px; width: auto !important; }
 .studio-bar .spinner { width: 13px; height: 13px; vertical-align: -2px; }

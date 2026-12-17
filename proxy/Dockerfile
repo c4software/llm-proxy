@@ -11,7 +11,7 @@ COPY proxy/wasm/package.json proxy/wasm/package-lock.json ./
 # moments dans un build, et npm saute alors les paquets natifs optionnels
 # (le binaire de rolldown, que Vite exige).
 RUN npm ci --no-audit --no-fund --libc=glibc
-COPY proxy/wasm/build.mjs proxy/wasm/php.js proxy/wasm/sql.js proxy/wasm/pglite.js proxy/wasm/chart.js proxy/wasm/sucrase.js proxy/wasm/typescript.js proxy/wasm/xterm.js proxy/wasm/highlight.js ./
+COPY proxy/wasm/build.mjs proxy/wasm/php.js proxy/wasm/sql.js proxy/wasm/pglite.js proxy/wasm/chart.js proxy/wasm/sucrase.js proxy/wasm/typescript.js proxy/wasm/xterm.js proxy/wasm/highlight.js proxy/wasm/abcjs.js ./
 RUN node build.mjs /vendor
 
 # La PAGE (web/static, composants .vue) construite par Vite → /llm_proxy/ui/web/dist.
