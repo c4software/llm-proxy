@@ -88,7 +88,8 @@ dans le menu d'un morceau, l'affiche (abcjs) et la rend modifiable.
   hauteur de la tonalité (son altération est retirée), et une note tenue
   bouge d'un bloc.
 - Le tempo se règle en haut ; le reste (durées, accords, notes ajoutées) se
-  change dans *Texte ABC*.
+  change dans *Texte ABC*, au-dessus du dessin. Une partition écrite
+  ailleurs s'y colle à la place de celle du morceau.
 - *Générer* fait jouer la partition modifiée : même style, mêmes paroles,
   même graine, un nouveau morceau. *Rétablir* revient à celle du morceau.
   Fermer la fenêtre garde les modifications tant que la page reste ouverte.

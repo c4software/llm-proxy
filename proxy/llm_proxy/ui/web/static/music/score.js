@@ -20,7 +20,8 @@ const TEMPO = /^Q:\s*1\/4=(\d+)/m;
  * fin) sa place dans la partition. Le modèle écrit « Z4 » face à quatre
  * mesures de l'autre voix : autant de silences d'une mesure, pour que les
  * deux voix restent alignées.
- * « % verse » devient le nom de la partie, et les voix sont nommées.
+ * « % verse » devient le nom de la partie, et les voix sont nommées. Une
+ * ligne vide, qui finirait le morceau pour abcjs, est passée.
  * @param {string} score
  */
 export function drawn(score) {
@@ -39,10 +40,10 @@ export function drawn(score) {
   };
   /** @param {number} to */
   const copy = (to) => { for (let i = last; i < to; i++) at.push(i); text += score.slice(last, to); };
-  for (const m of score.matchAll(/^% *(\S.*)$|(?<=^|\|)Z(\d{0,2})(?=\|)|name="[^"\n]*"|snm="[^"\n]*"/gm)) {
+  for (const m of score.matchAll(/(?<![^\n])[ \t]*\n|^% *(\S.*)$|(?<=^|\|)Z(\d{0,2})(?=\|)|name="[^"\n]*"|snm="[^"\n]*"/gm)) {
     copy(m.index);
     const line = score.slice(score.lastIndexOf("\n", m.index) + 1, m.index);
-    const by = m[1] ? `P:${m[1]}` : m[2] !== undefined ? Array(Number(m[2]) || 1).fill(rest(m.index)).join("|")
+    const by = m[0].endsWith("\n") ? "" : m[1] ? `P:${m[1]}` : m[2] !== undefined ? Array(Number(m[2]) || 1).fill(rest(m.index)).join("|")
       : `${m[0].slice(0, m[0].indexOf("="))}="${/^V: *Vocal/.test(line) ? "Chant" : "Instr."}"`;
     for (let i = 0; i < by.length; i++) at.push(m.index);
     text += by;

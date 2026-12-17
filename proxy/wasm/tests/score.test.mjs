@@ -42,6 +42,16 @@ test("drawn : un silence dure la mesure en vigueur", () => {
   assert.ok(drawn("V: Ins\nZ2|\n").text.endsWith("\nZ|Z|\n"));
 });
 
+test("drawn : une ligne vide est passée, les places suivent", () => {
+  const score = "K:C\n\nV: Vocal\nC4|\n \n% verse\nD4|\n";
+  const { text, at } = drawn(score);
+  assert.equal(text, "K:C\nV: Vocal\nC4|\nP:verse\nD4|\n");
+  assert.equal(at.length, text.length + 1);
+  const crlf = "X:1\r\nK:C\r\nC4|\r\n";
+  assert.equal(drawn(crlf).text, crlf);
+  for (const bit of ["C4", "D4"]) assert.equal(at[text.indexOf(bit)], score.indexOf(bit), bit);
+});
+
 test("moved : la note change de degré, sans altération, octaves comprises", () => {
   const cases = [["^F4", 1, "G4"], ["^F4", -1, "E4"], ["B4", 1, "c4"], ["c4", -1, "B4"],
                  ["B,8", 1, "C8"], ["B,8", -7, "B,,8"], ["C8", -1, "B,8"], ["c4", 7, "c'4"]];

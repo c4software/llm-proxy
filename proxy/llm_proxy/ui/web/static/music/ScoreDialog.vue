@@ -19,13 +19,13 @@
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
     <div class="music-score-body">
-      <p class="err" v-if="error" role="alert">{{ error }}</p>
-      <div class="music-paper"><div class="music-sheet" ref="sheet" @keydown.up="lift"></div></div>
       <details class="music-abc">
         <summary>Texte ABC</summary>
         <textarea rows="16" spellcheck="false" aria-label="Partition, texte ABC" :maxlength="max"
                   :value="draft" @input="$emit('edit', /** @type {HTMLTextAreaElement} */ ($event.target).value)"></textarea>
       </details>
+      <p class="err" v-if="error" role="alert">{{ error }}</p>
+      <div class="music-paper"><div class="music-sheet" ref="sheet" @keydown.up="lift"></div></div>
     </div>
   </dialog>
 </template>
