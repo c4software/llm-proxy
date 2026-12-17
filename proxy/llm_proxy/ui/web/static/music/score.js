@@ -7,6 +7,7 @@
     drawn(partition)          ce que la page donne à dessiner
     moved(partition, i, end, n)   la note écrite dans [i, end[, n degrés plus haut
     tempo(partition), withTempo(partition, bpm)
+    sung(paroles)             une chanson, ou un instrumental
 */
 
 const STEPS = "CDEFGAB";
@@ -108,6 +109,9 @@ export function moved(score, i, end, steps) {
     score = score.slice(0, n.start) + written(n.degree + steps) + n.rest + score.slice(n.end);
   return score;
 }
+
+/** Des paroles à chanter, au-delà des balises. @param {string} lyrics */
+export const sung = (lyrics) => !!lyrics.replace(/\[[^\]\n]*\]/g, "").trim();
 
 /** Le tempo (noires par minute), ou null. @param {string} score */
 export function tempo(score) {

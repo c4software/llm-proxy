@@ -261,6 +261,16 @@ def request_of(body) -> dict:
             "seed": secrets.randbelow(2**31) if seed is None else seed}
 
 
+def checked(body) -> dict:
+    """Une partition écrite hors du modèle, contrôlée avant de la jouer
+    (music_score.check) : {score : au format du modèle, ou null ;
+    problems}. `sung` faux : pour un instrumental."""
+    if not isinstance(body, dict) or not isinstance(body.get("sung"), bool):
+        raise MusicError("corps JSON attendu : {score, sung: true|false}")
+    score, problems = music_score.check(_text(body, "score", MAX_SCORE_CHARS), body["sung"])
+    return {"score": score, "problems": problems}
+
+
 # ── le backend ─────────────────────────────────────────────────────────
 
 def _field(body: bytes, *path: str):

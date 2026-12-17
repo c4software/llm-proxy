@@ -29,6 +29,14 @@
           <textarea id="music-lyrics" ref="lyrics" v-model="form.lyrics" rows="10"
                     :maxlength="limits ? limits.max_lyrics_chars : null"></textarea>
         </div>
+        <div class="music-actions">
+          <button type="button" class="btn ghost" @click="scored = NEW">Partition</button>
+          <template v-if="form.score.trim()">
+            <span class="status">fournie : le modèle la jouera</span>
+            <button type="button" class="btn ghost" @click="form.score = ''">Retirer</button>
+          </template>
+          <span class="status" v-else>écrite par le modèle de musique</span>
+        </div>
         <details class="music-options">
           <summary>Options</summary>
           <label class="field music-seed">
@@ -105,9 +113,13 @@
     <!-- Un seul lecteur : écouter un morceau arrête le précédent. -->
     <audio ref="player" @timeupdate="playing.at = player.currentTime" @play="playing.on = true"
            @pause="playing.on = false" @error="unplayable"></audio>
-    <ScoreDialog v-if="scored" :key="scored.id" :track="scored" :draft="drafts[scored.id] ?? scored.score"
-                 :ready="ready" :max="limits ? limits.max_score_chars : null"
-                 @edit="drafts[scored.id] = $event" @play="rescore(scored)" @close="scored = null" />
+    <ScoreDialog v-if="scored === NEW" :track="{ title: form.title || 'Nouvelle partition', prompt: form.prompt, lyrics: form.lyrics, score: '' }"
+                 :draft="form.score" :sung="!form.instrumental" fresh :chat="chat" :max="limits ? limits.max_score_chars : null"
+                 @edit="form.score = $event" @close="scored = null" @unauthorized="$emit('unauthorized')" />
+    <ScoreDialog v-else-if="scored" :key="scored.id" :track="scored" :draft="drafts[scored.id] ?? scored.score"
+                 :sung="sung(scored.lyrics)" :chat="chat" :ready="ready" :max="limits ? limits.max_score_chars : null"
+                 @edit="drafts[scored.id] = $event" @play="rescore(scored)" @close="scored = null"
+                 @unauthorized="$emit('unauthorized')" />
   </div>
 </template>
 <script>
@@ -119,21 +131,24 @@
   bibliothèque du compte. La génération en cours est relue toutes les
   POLL_MS tant qu'elle n'est pas finie et que la vue est affichée.
   « Régénérer » renvoie la même entrée sans graine (le proxy en tire une),
-  « Reprendre » la remet dans le formulaire, « Partition » (ScoreDialog.vue)
-  la rejoue, même graine, sur une partition modifiée.
+  « Reprendre » la remet dans le formulaire, partition comprise,
+  « Partition » (ScoreDialog.vue) la rejoue, même graine, sur une partition
+  modifiée. Celle du formulaire, facultative, remplace celle que le modèle
+  écrirait.
 */
 import * as Vue from "vue";
 import { call } from "../lib/http.js";
 import { clock, size } from "../lib/format.js";
+import { sung } from "./score.js";
 import ScoreDialog from "./ScoreDialog.vue";
 
-const { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } = Vue;
+const { ref, shallowRef, reactive, computed, watch, onMounted, onUnmounted, nextTick } = Vue;
 
 const POLL_MS = 2000;
 // Les parties d'une chanson, telles que le modèle les lit.
 const SECTIONS = ["Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Outro"];
-/** Des paroles à chanter, au-delà des balises. @param {string} lyrics */
-const sung = (lyrics) => !!lyrics.replace(/\[[^\]\n]*\]/g, "").trim();
+// La partition du morceau à créer, à la place de celle d'un morceau.
+const NEW = {};
 
 /** @param {number} ms */
 const when = (ms) => new Date(ms).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
@@ -143,6 +158,7 @@ export default {
   props: {
     active: { type: Boolean, default: false },   // la vue affichée
     served: { type: Boolean, default: true },    // le modèle de musique est servi
+    chat: { type: Boolean, default: false },     // le chat de la page est ouvert
   },
   emits: ["unauthorized"],
   setup(props, { emit }) {
@@ -154,9 +170,9 @@ export default {
     const tick = ref(Date.now());
     // Les morceaux dépliés dans la bibliothèque.
     const opened = reactive({});
-    const form = reactive({ title: "", prompt: "", lyrics: "", seed: "", instrumental: false });
+    const form = reactive({ title: "", prompt: "", lyrics: "", seed: "", score: "", instrumental: false });
     // Le morceau dont la partition est ouverte, et les partitions modifiées.
-    const scored = ref(null);
+    const scored = shallowRef(null);
     const drafts = reactive({});
     // Le morceau écouté, sa position (s), et s'il joue.
     const playing = reactive({ id: "", at: 0, on: false });
@@ -265,7 +281,7 @@ export default {
       // Le titre : le proxy le coupe au mot à sa borne ; vide, il prend le style.
       return start({ title: form.title,
                      prompt: form.prompt, lyrics: form.instrumental ? "" : form.lyrics,
-                     seed: seed === "" ? undefined : Number(seed) });
+                     score: form.score, seed: seed === "" ? undefined : Number(seed) });
     }
 
     /** @param {any} t */
@@ -276,7 +292,7 @@ export default {
     /** @param {any} t */
     function reuse(t) {
       Object.assign(form, { title: t.title, prompt: t.prompt, lyrics: t.lyrics, seed: String(t.seed),
-                            instrumental: !sung(t.lyrics) });
+                            score: t.score, instrumental: !sung(t.lyrics) });
       show(composer.value, "start");
     }
 
@@ -364,7 +380,7 @@ export default {
     });
 
     return { limits, job, tracks, used, error, form, ready, words, running, jobText, jobState, opened, ghost,
-             composer, lyrics, scored, drafts, playing, player, SECTIONS,
+             composer, lyrics, scored, drafts, playing, player, SECTIONS, NEW, sung,
              generate, regenerate, reuse, rescore, cancel, remove, insert, listen, sounding, seek, unplayable,
              closeMenu, audioUrl, size, clock, when };
   },

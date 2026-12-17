@@ -420,7 +420,7 @@ export default {
               :active="view === 'usage'" @unauthorized="onUnauthorized"></usage-view>
 
   <music-view v-if="session && session.music && visited.music" v-show="view === 'music'"
-              :active="view === 'music'" :served="session.music.served"
+              :active="view === 'music'" :served="session.music.served" :chat="!!(session.chat && session.chat.enabled)"
               @unauthorized="onUnauthorized"></music-view>
   <div class="panel login" v-if="session && !session.music && view === 'music'">
     <p>La génération de musique n'est pas disponible sur ce proxy pour l'instant.</p></div>

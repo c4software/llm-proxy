@@ -11,6 +11,8 @@ les déclencher.
   POST   /ui/music/jobs                {prompt, title?, lyrics?, score?,
                                        seed?} → 202,
                                        la génération
+  POST   /ui/music/score               {score, sung} → la partition au format
+                                       du modèle, et ce qui gêne
   GET    /ui/music/jobs/current        la génération du compte (ou null)
   DELETE /ui/music/jobs/current        l'annule
   GET    /ui/music/tracks/{id}/audio   le MP3 (?download=1 : en pièce jointe),
@@ -100,6 +102,21 @@ async def ui_music_start(request: Request):
     except music.MusicError as exc:
         return _refused(exc)
     return JSONResponse(job.view(), status_code=202)
+
+
+@router.post("/ui/music/score")
+async def ui_music_score(request: Request):
+    if (off := _unset()) is not None:
+        return off
+    if (bad := json_only(request)) is not None:
+        return bad
+    raw, refused = await _body(request)
+    if refused is not None:
+        return refused
+    try:
+        return await asyncio.to_thread(music.checked, parse_json(raw))
+    except music.MusicError as exc:
+        return _refused(exc)
 
 
 @router.get("/ui/music/jobs/current")

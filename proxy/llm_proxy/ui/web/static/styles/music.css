@@ -111,6 +111,15 @@ button.music-title:hover { color: var(--accent); }
 .music .music-tempo input { width: 72px; padding: 5px 8px; }
 @media (max-width: 600px) { .music-score-head > :not(h2, .music-icon) { order: 1; } }
 .music-score-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 20px; }
+.music-writer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0 10px; position: sticky; left: 0; }
+.music .music-writer input { flex: 2 1 220px; width: auto; }
+.music-writer select {
+  flex: 1 1 160px; min-width: 0; max-width: 100%; font: inherit; font-size: 13px; padding: 7px 8px; color: var(--ink);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+}
+.music-problems { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; padding: 10px 0; font-size: 13px; }
+.music-problems ul { flex: 1 1 260px; margin: 0; padding-left: 18px; color: var(--muted); }
+.music-problems li.err { color: var(--err); }
 /* Étroit : la partition garde une taille lisible et défile de côté. */
 .music-paper { min-width: 720px; }
 .music-sheet .abcjs-note { cursor: ns-resize; touch-action: none; }

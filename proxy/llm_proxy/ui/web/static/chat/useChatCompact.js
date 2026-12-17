@@ -5,7 +5,7 @@
 import { ref, computed, nextTick } from "vue";
 import { useLocalStorage } from "@vueuse/core";
 import { inline } from "./history.js";
-import { readStream } from "./stream.js";
+import { ask } from "./ask.js";
 import { modelCaps } from "./browser.js";
 import { num } from "../lib/format.js";
 import * as Compact from "./compact.js";
@@ -17,7 +17,7 @@ const COMMANDS = [{
 }];
 
 export function useChatCompact({
-  API, current, genMode, modelEntry, requested, streaming, status, draft,
+  current, genMode, modelEntry, requested, streaming, status, draft,
   input, uid, startRun, clearController, respond, onUnauthorized,
 }) {
   const autoCompact = useLocalStorage("llm-proxy-auto-compact", true);
@@ -84,24 +84,16 @@ export function useChatCompact({
           await entry.answer(list, s, ctrl.signal, (t) => { status.value = t; });
           return;
         }
-        const body = { model: conv.model, stream: true, stream_options: { include_usage: true }, messages: list };
+        /** @type {any} */
+        const body = { model: conv.model, messages: list };
         if (modelCaps(entry).reasoning) body.chat_template_kwargs = { enable_thinking: false };
-        const r = await fetch(API, {
-          method: "POST", signal: ctrl.signal,
-          headers: {
-            "content-type": "application/json", accept: "text/event-stream",
-            ...(conv.incognito ? { "x-incognito": "1" } : {}),
-          },
-          body: JSON.stringify(body),
-        });
-        if (r.status === 401) { onUnauthorized(); throw new Error("session expirée"); }
-        if (!r.ok) {
-          let j = null;
-          try { j = await r.json(); } catch { /* corps illisible */ }
-          throw new Error((j && j.error && (j.error.message || j.error)) || `HTTP ${r.status}`);
+        try {
+          await ask(body, s, { signal: ctrl.signal, incognito: conv.incognito });
+        } catch (e) {
+          if (e.status !== 401) throw e;
+          onUnauthorized();
+          throw new Error("session expirée");
         }
-        if ((r.headers.get("content-type") || "").includes("event-stream")) await readStream(r.body, s);
-        else { const j = await r.json(); s.content = (((j.choices || [])[0] || {}).message || {}).content || ""; s.usage = j.usage || null; }
       };
       try {
         await once(Compact.request(msgs, focus));

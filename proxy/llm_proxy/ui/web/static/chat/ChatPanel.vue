@@ -864,7 +864,7 @@ const ChatPanel = {
       contextTitle, tooLong, compact, compactNow, uncompact, retryCompacted,
       commandHints, useCommand,
     } = useChatCompact({
-      API, current, genMode, modelEntry, requested, streaming, status, draft,
+      current, genMode, modelEntry, requested, streaming, status, draft,
       input, uid, startRun, clearController: () => { controller = null; },
       respond, onUnauthorized: () => emit("unauthorized"),
     });

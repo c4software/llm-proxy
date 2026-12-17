@@ -21,7 +21,7 @@ import httpx
 import httpx2
 import pytest
 
-from fakes import everywhere, fake_backend, quota_limited
+from fakes import SCORE, everywhere, fake_backend, quota_limited
 from llm_proxy import app as A
 from llm_proxy.access import auth
 from llm_proxy.storage import conversations, music as library
@@ -38,35 +38,6 @@ def wav(seconds: float = 0.5, rate: int = 8000) -> bytes:
             + b"data" + struct.pack("<I", len(data)) + data)
 
 
-# Une partition au format de YuE2. Le chant commence sur une note que
-# l'instrument tenait (`d2-`), et finit sur une autre (`^f16-`), dont la
-# suite perdrait son dièse ; le dernier groupe change de mesure.
-SCORE = """X:1
-T:
-M:4/4
-L:1/16
-Q:1/4=70
-V: Vocal clef=treble name="Vocal Melody" snm="Vocal"
-V: Ins clef=treble name="Ins Melody" snm="Inst."
-K:Bb
-% intro
-V: Vocal
-"Bb"z16|z16|
-V: Ins
-Z|f6f2f2a2c'2d2-|
-% pre-chorus
-V: Vocal
-"Gm"z3Bb2aa-"F/A"a2^ff3=dg-|"Eb"g3z12z|Z2|
-V: Ins
-d8z8|^f16-|f8f8|_B,16|
-% outro
-V: Vocal
-M:3/4
-"Bb"z12|
-V: Ins
-M:3/4
-b12|
-"""
 
 
 # Un faux ffmpeg : note ses arguments, et écrit en sortie (dernier argument)
