@@ -38,6 +38,37 @@ def wav(seconds: float = 0.5, rate: int = 8000) -> bytes:
             + b"data" + struct.pack("<I", len(data)) + data)
 
 
+# Une partition au format de YuE2. Le chant commence sur une note que
+# l'instrument tenait (`d2-`), et finit sur une autre (`^f16-`), dont la
+# suite perdrait son dièse ; le dernier groupe change de mesure.
+SCORE = """X:1
+T:
+M:4/4
+L:1/16
+Q:1/4=70
+V: Vocal clef=treble name="Vocal Melody" snm="Vocal"
+V: Ins clef=treble name="Ins Melody" snm="Inst."
+K:Bb
+% intro
+V: Vocal
+"Bb"z16|z16|
+V: Ins
+Z|f6f2f2a2c'2d2-|
+% pre-chorus
+V: Vocal
+"Gm"z3Bb2aa-"F/A"a2^ff3=dg-|"Eb"g3z12z|Z2|
+V: Ins
+d8z8|^f16-|f8f8|_B,16|
+% outro
+V: Vocal
+M:3/4
+"Bb"z12|
+V: Ins
+M:3/4
+b12|
+"""
+
+
 # Un faux ffmpeg : note ses arguments, et écrit en sortie (dernier argument)
 # un « MP3 » (en-tête ID3) qui porte la taille de l'entrée.
 FAUX_FFMPEG = """#!{python}
@@ -51,12 +82,13 @@ open(sys.argv[-1], "wb").write(b"ID3\\x04\\x00" + str(len(data)).encode() + byte
 class Backend:
     """Le faux backend « silentchuck » : son catalogue (`listed`), la
     réponse de `/v1/audio/music` (`music` : une httpx2.Response, ou None
-    pour un WAV ; `hold` : un Event qui retient la réponse), et les
+    pour un WAV ; `score` : la partition d'un `plan_only` ; `hold` : un Event qui retient la réponse), et les
     requêtes reçues."""
 
     def __init__(self):
         self.listed = ["yue2-3b"]
         self.music = None
+        self.score = SCORE
         self.hold = None
         self.requests = []
 
@@ -69,6 +101,8 @@ class Backend:
             return httpx2.Response(200, json={"deleted": True})
         if self.hold is not None:
             await self.hold.wait()
+        if json.loads(request.content).get("plan_only"):
+            return httpx2.Response(200, text=self.score)
         return self.music or httpx2.Response(200, content=wav(),
                                              headers={"content-type": "audio/wav"})
 
@@ -234,6 +268,76 @@ def test_un_chemin_de_generation_mal_forme_empeche_le_demarrage(monkeypatch):
         with pytest.raises(SystemExit):
             music.backend_path()
             pytest.fail(path)
+
+
+# ── instrumental ────────────────────────────────────────────────────────
+
+def test_sans_un_mot_a_chanter_la_melodie_passe_a_l_instrument(env):
+    """Paroles vides, ou des balises seules : le proxy demande d'abord la
+    partition, donne la mélodie chantée à l'instrument (le chant ne garde
+    que ses accords et des silences de même durée), puis la fait jouer,
+    même graine, sans un mot dans les paroles. La bibliothèque garde la
+    demande telle que la page l'a faite ; une seule ligne de statistiques."""
+    cases = [("", "[Intro]\n\n[Verse]\n\n[Chorus]\n\n[Outro]"), ("[Solo]\n ", "[Solo]")]
+
+    async def scenario():
+        c = await logged("sk-a")
+        out = []
+        for lyrics, _ in cases:
+            await c.post("/ui/music/jobs", json={**BODY, "lyrics": lyrics, "seed": 7})
+            out.append(await settled(c))
+        return out
+
+    jobs = asyncio.run(scenario())
+    sent = [json.loads(r.content) for r in env.sent()]
+    assert len(sent) == 4 and len(env.lines) == 2
+    for (lyrics, planned), job, plan, song in zip(cases, jobs, sent[::2], sent[1::2]):
+        assert job["state"] == "done", job
+        assert (job["track"]["prompt"], job["track"]["lyrics"]) == (BODY["prompt"], lyrics.strip())
+        assert plan["plan_only"] is True and plan["lyrics"] == planned, lyrics
+        assert song["prompt"] == plan["prompt"] and BODY["prompt"] in song["prompt"]
+        assert "no vocals" in song["prompt"]
+        assert (plan["seed"], song["seed"], song["duration"]) == (7, 7, 180)
+        assert song["lyrics"] == "[Intro]\n\n[Pre-Chorus]\n\n[Outro]"
+        assert song["score_format"] == "abc"
+        assert song["score"].splitlines()[8:] == """% intro
+V: Vocal
+"Bb"z16|z16|
+V: Ins
+Z|f6f2f2a2c'2d2|
+% pre-chorus
+V: Vocal
+"Gm"z3zz2zz"F/A"z2zz3zz|"Eb"z3z12z|Z|Z|
+V: Ins
+z3Bb2aa-a2^ff3=dg-|g3z12z|z8f8|_B,16|
+% outro
+V: Vocal
+M:3/4
+"Bb"z12|
+V: Ins
+M:3/4
+b12|""".splitlines()
+
+
+def test_une_partition_illisible_est_un_echec_dit_a_la_page(env):
+    """Une partition d'une autre forme (coupée, une voix, des mesures en
+    désaccord) n'est pas devinée : la génération échoue, rien n'est joué."""
+    cases = [SCORE.rstrip("|\n"), "pas une partition",
+             SCORE.replace("V: Ins\nZ|", "V: Ins\n"), SCORE.replace("Z2|", "[ceg]16|Z|"),
+             SCORE.replace("d8z8|", "[K:D]d8z8|")]
+
+    async def scenario():
+        c = await logged("sk-a")
+        out = []
+        for score in cases:
+            env.score = score
+            await c.post("/ui/music/jobs", json={**BODY, "lyrics": ""})
+            out.append(await settled(c))
+        return out
+
+    for score, job in zip(cases, asyncio.run(scenario())):
+        assert job["state"] == "failed" and "partition" in job["error"], score
+    assert all(json.loads(r.content).get("plan_only") for r in env.sent())
 
 
 LONG_TITLE = ("Une chanson pop rock sur un serveur qui ronronne la nuit pendant qu'il "

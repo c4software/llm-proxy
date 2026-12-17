@@ -282,6 +282,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `ui/linux_relay.py` | Le relais réseau (Wisp) de la VM Linux : jeton signé, adresses publiques seulement, plafond d'octets et délai d'inactivité |
 | `ui/voice_routes.py` | Routes `/ui/voices` (voix clonées) |
 | `ui/music.py` | L'onglet Musique : disponibilité (`available` : `[music].model` listé par son backend), la requête au backend (`compose`, `Prefer: wait`), la conversion en MP3 (`to_mp3`), les générations (`Job` : tâche de fond, une par compte, file globale, l'une après l'autre) |
+| `ui/music_score.py` | La partition d'un instrumental : la mélodie chantée passée à l'instrument (`instrumental`), ses parties en balises (`sections`) |
 | `ui/music_routes.py` | `/ui/music` : l'onglet Musique — bornes, génération en cours, bibliothèque, lancement et annulation, MP3 servi au compte |
 | `ui/repo_routes.py` | `/ui/repos` : les sources de dépôts du compte |
 | `ui/mcp_routes.py` | `/ui/mcp` : l'onglet MCP — `probe` (l'essai de l'assistant), les serveurs personnels (`/ui/mcp/servers`), les partagés écrits dans `config.toml` (`/ui/mcp/shared/<nom>`, par `config_view.commit`) et le jeton du compte (`/ui/mcp/shared/<nom>/token`) |

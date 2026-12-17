@@ -37,7 +37,8 @@ ne voit pas l'onglet.
   sert de titre.
 - **Style** (requis, sur plusieurs lignes, sans longueur maximale : il
   part tel quel au modèle), **Paroles** (balisées `[Verse]`, `[Chorus]`,
-  `[Bridge]`… ; vides : instrumental), **Graine** (facultative ; vide, le
+  `[Bridge]`… ; vides, ou des balises seules : un
+  [instrumental](#instrumental)), **Graine** (facultative ; vide, le
   proxy en tire une).
 - **Générer** : le proxy mène la génération dans une tâche de fond. La page
   peut se fermer ; le morceau arrive dans la bibliothèque, qui se met à
@@ -55,6 +56,24 @@ Une seule génération à la fois par compte (`409`). Les générations de tous
 les comptes passent au backend l'une après l'autre ; au plus
 `[music].queue` sont en file ou en cours (`429` au-delà). L'état d'une
 génération finie reste lisible une heure.
+
+## Instrumental
+
+Sans un mot dans les paroles, le morceau est instrumental. Des paroles
+vides n'y suffisent pas : YuE2 écrit quand même une mélodie pour la voix.
+Le proxy procède en deux requêtes, selon la méthode des auteurs de YuE2 :
+
+1. le modèle écrit la partition (`plan_only`), d'après le style et les
+   balises données, à défaut `[Intro]`, `[Verse]`, `[Chorus]`, `[Outro]` ;
+2. la mélodie du chant passe à l'instrument, la voix ne gardant que ses
+   accords, et le modèle joue cette partition (`score`). Dans une mesure
+   chantée, elle remplace ce que l'instrument y jouait.
+
+Les deux demandent aussi « no vocals » dans le style, que la bibliothèque
+garde tel qu'il a été saisi. Le modèle peut malgré tout chanter, surtout
+dans un style qui appelle une voix (pop, rock) : *Régénérer* prend une
+autre graine. Une partition que le proxy ne sait pas lire
+fait échouer la génération ; une autre graine en donne une autre.
 
 ## La durée
 
@@ -80,8 +99,9 @@ un autre compte ne la voit pas. Elle est bornée par
 
 ## Le backend
 
-Le proxy envoie à `POST /v1/audio/music` : `model`, `prompt`, `lyrics` (si
-non vides), `duration` (le plafond, voir [La durée](#la-durée)), `seed` et
+Le proxy envoie à `POST /v1/audio/music` : `model`, `prompt`, `lyrics`,
+`score` et `score_format` (un [instrumental](#instrumental), dont la
+partition est d'abord demandée avec `plan_only`), `duration` (le plafond, voir [La durée](#la-durée)), `seed` et
 `response_format = "wav"`, avec l'en-tête
 `Prefer: wait=<s>` (`[music].timeout` moins 15 s) : le backend garde la
 requête jusqu'à la fin du morceau et rend le WAV (`200`). Le délai écoulé,
@@ -105,7 +125,8 @@ seulement la requête : le job peut continuer sur le backend jusqu'à sa
 fin. Le proxy tient alors le GPU pour libre et envoie la génération
 suivante, qui attend dans la file du backend.
 
-Un backend à quotas compte une requête par génération. Chaque génération
+Un backend à quotas compte une requête par génération, deux pour un
+instrumental, chacune avec son `[music].timeout`. Chaque génération
 écrit une ligne de statistiques (endpoint `/ui/music/jobs`), y compris
 quand le quota la refuse (`429`).
 

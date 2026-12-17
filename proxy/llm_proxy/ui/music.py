@@ -35,6 +35,11 @@ inconnu, 429 file pleine, 409 job annulé, 500 échec. La graine est
 TOUJOURS envoyée (tirée ici si la page n'en donne pas) : sans elle, YuE2
 prend toujours la même, et « Régénérer » ne changerait rien.
 
+SANS PAROLES (vides, ou des balises seules), un INSTRUMENTAL, en deux
+requêtes : la partition, puis le morceau qui la joue (_instrumental).
+Des paroles vides ne suffisent pas : YuE2 écrit quand même une mélodie
+chantée.
+
 LES GÉNÉRATIONS (`Job`). Une tâche de fond par génération, détachée de la
 requête : la page peut se fermer, le morceau arrive dans la bibliothèque.
 Une à la fois par compte (409), et toutes passent l'une après l'autre au
@@ -67,6 +72,7 @@ from ..storage import files, music as library, owned, stats
 from ..tools import ffmpeg
 from ..upstream import backends, catalog, quotas
 from ..upstream.relaying import CLIENT_CLOSED
+from . import music_score
 
 # «<backend>/<modèle>», préfixé comme tout modèle du proxy. Vide : pas
 # d'onglet.
@@ -94,6 +100,10 @@ FFMPEG = shutil.which(config.text("music.ffmpeg", "ffmpeg").strip() or "ffmpeg")
 CONVERT_TIMEOUT = config.num("music.convert_timeout", 120)
 MP3_BITRATE = "192k"
 MAX_LYRICS_CHARS = 6000
+# Une balise de paroles ([Verse]) ; des paroles qui n'ont qu'elles, ou
+# rien : un instrumental, dont voici les parties par défaut.
+_SECTION = re.compile(r"\[[^\]\n]*\]")
+PLAN_SECTIONS = "[Intro]\n\n[Verse]\n\n[Chorus]\n\n[Outro]"
 # Le titre que la page envoie, au plus (au-delà : 400) ; il est ensuite
 # coupé au mot à la borne de la bibliothèque (title_of).
 MAX_TITLE_INPUT = 1000
@@ -263,82 +273,109 @@ async def _cancel_job(backend, model: str, job_id) -> None:
                     r.status_code, r.text[:200])
 
 
+async def _ask(backend, model: str, fields: dict) -> bytes:
+    """Une requête au modèle de musique, tenue jusqu'à la fin de son job →
+    le corps de la réponse (le WAV, ou la partition). MusicError sinon ;
+    le corps d'une erreur du backend va au journal, la page n'en a que le
+    statut et le champ refusé."""
+    started = time.monotonic()
+    elapsed = lambda: int(time.monotonic() - started)  # noqa: E731
+    if backend.quotas and not is_exempt(PATH):
+        try:    # une requête, coût 1 : un morceau n'est pas des tokens
+            await backend.quota_state.get_limiter({"model": model}).acquire(1)
+        except quotas.QuotaWaitTooLong:
+            raise MusicError("le modèle de musique a atteint sa limite de débit", 429)
+    body = bytearray()
+    try:
+        async with backend.client.stream(
+                "POST", BACKEND_PATH, json={"model": model, **fields},
+                headers={**backend.auth_headers(),
+                         "Prefer": f"wait={max(int(TIMEOUT) - WAIT_MARGIN, 1)}"},
+                timeout=httpx2.Timeout(TIMEOUT, connect=backend.connect_timeout)) as r:
+            status = r.status_code
+            async for chunk in r.aiter_bytes():
+                body += chunk
+                if len(body) > MAX_WAV_BYTES:
+                    break
+    except httpx2.TimeoutException:
+        raise MusicError(f"le modèle de musique n'a pas répondu en {elapsed()} s", 504)
+    except httpx2.HTTPError as exc:
+        log.warning("musique : backend %s injoignable (%s)", backend.name,
+                    type(exc).__name__)
+        # Comme les outils hébergés : 502 pour un backend à quotas
+        # (distant), 503 pour un backend local éteint.
+        raise MusicError("le backend du modèle de musique est injoignable",
+                         502 if backend.quotas else 503)
+    body = bytes(body)
+    if status == 202:
+        # Le délai écoulé côté backend : le job tourne encore.
+        await _cancel_job(backend, model, _field(body, "id"))
+        raise MusicError(f"morceau pas prêt après {elapsed()} s : annulation "
+                         f"demandée au backend", 504)
+    if status >= 400:
+        log.warning("musique : %s a répondu %d : %s", backend.name, status,
+                    body[:300].decode("utf-8", "replace"))
+        if status == 429:
+            raise MusicError("le modèle de musique est occupé (file pleine) : "
+                             "réessayez plus tard", 429)
+        if status == 404:
+            raise MusicError("le modèle de musique n'est pas servi par son backend", 503)
+        if status == 409:
+            raise MusicError("la génération a été annulée par le backend", 409)
+        if status in (400, 413, 415, 422):
+            param = _field(body, "error", "param")
+            named = f" (champ « {param} »)" if isinstance(param, str) \
+                and re.fullmatch(r"[a-z_]{1,40}", param) else ""
+            raise MusicError(f"demande refusée par le modèle de musique{named}", 400)
+        raise MusicError(f"le modèle de musique a échoué (HTTP {status})", 502)
+    if len(body) > MAX_WAV_BYTES:
+        raise MusicError(f"morceau trop long (plus de {MAX_WAV_BYTES} octets en WAV)", 413)
+    return body
+
+
+async def _instrumental(backend, model: str, req: dict) -> dict:
+    """Les champs d'un morceau sans un mot à chanter : le modèle écrit
+    d'abord la partition (`plan_only`), dont la mélodie chantée passe à
+    l'instrument (music_score.py) ; c'est elle qu'il jouera."""
+    style = f"Instrumental, {req['prompt']}, no vocals, no singing, no choir, no spoken words"
+    plan = await _ask(backend, model, {
+        "prompt": style, "lyrics": req["lyrics"] or PLAN_SECTIONS,
+        "seed": req["seed"], "plan_only": True})
+    try:
+        score = music_score.instrumental(plan.decode())
+    except ValueError as exc:       # UnicodeDecodeError comprise
+        log.warning("musique : partition illisible (%s)", exc)
+        raise MusicError("la partition du modèle de musique est illisible : "
+                         "réessayez (une autre graine en donne une autre)", 502)
+    return {"prompt": style, "lyrics": music_score.sections(score),
+            "score": score, "score_format": "abc"}
+
+
 async def compose(req: dict) -> bytes:
-    """La demande au modèle de musique → les octets du WAV. Le limiteur
-    d'un backend à quotas, puis une ligne de statistiques, quelle que
-    soit l'issue. Le corps d'une erreur du backend va au journal ; la
-    page n'en a que le statut et le champ refusé."""
+    """La demande au modèle de musique → les octets du WAV. Une ligne de
+    statistiques par morceau, quelle que soit l'issue."""
     routed = _route(MODEL)
     if routed is None:
         raise MusicError("génération de musique non configurée ([music].model)", 503)
     backend, model = routed
-    fields = {"model": model, "prompt": req["prompt"], "duration": req["duration"],
-              "seed": req["seed"], "response_format": "wav",
-              **({"lyrics": req["lyrics"]} if req["lyrics"] else {})}
     started = time.monotonic()
-    # Le statut de la ligne de statistiques : celui du backend, puis celui
-    # que la génération rend (MusicError), 499 si elle est annulée.
-    status = 504
-    elapsed = lambda: int(time.monotonic() - started)  # noqa: E731
+    # Le statut de la ligne de statistiques : celui que la génération rend,
+    # 499 si elle est annulée.
+    status = 500
     try:
-        if backend.quotas and not is_exempt(PATH):
-            try:    # une requête, coût 1 : un morceau n'est pas des tokens
-                await backend.quota_state.get_limiter({"model": model}).acquire(1)
-            except quotas.QuotaWaitTooLong:
-                status = 429
-                raise MusicError("le modèle de musique a atteint sa limite de débit", 429)
-        body = bytearray()
-        try:
-            async with backend.client.stream(
-                    "POST", BACKEND_PATH, json=fields,
-                    headers={**backend.auth_headers(),
-                             "Prefer": f"wait={max(int(TIMEOUT) - WAIT_MARGIN, 1)}"},
-                    timeout=httpx2.Timeout(TIMEOUT, connect=backend.connect_timeout)) as r:
-                status = r.status_code
-                async for chunk in r.aiter_bytes():
-                    body += chunk
-                    if len(body) > MAX_WAV_BYTES:
-                        break
-        except httpx2.TimeoutException:
-            raise MusicError(f"le modèle de musique n'a pas répondu en {elapsed()} s", 504)
-        except httpx2.HTTPError as exc:
-            log.warning("musique : backend %s injoignable (%s)", backend.name,
-                        type(exc).__name__)
-            # Comme les outils hébergés : 502 pour un backend à quotas
-            # (distant), 503 pour un backend local éteint.
-            raise MusicError("le backend du modèle de musique est injoignable",
-                             502 if backend.quotas else 503)
-        body = bytes(body)
-        if status == 202:
-            # Le délai écoulé côté backend : le job tourne encore.
-            await _cancel_job(backend, model, _field(body, "id"))
-            raise MusicError(f"morceau pas prêt après {elapsed()} s : annulation "
-                             f"demandée au backend", 504)
-        if status >= 400:
-            log.warning("musique : %s a répondu %d : %s", backend.name, status,
-                        body[:300].decode("utf-8", "replace"))
-            if status == 429:
-                raise MusicError("le modèle de musique est occupé (file pleine) : "
-                                 "réessayez plus tard", 429)
-            if status == 404:
-                raise MusicError("le modèle de musique n'est pas servi par son backend", 503)
-            if status == 409:
-                raise MusicError("la génération a été annulée par le backend", 409)
-            if status in (400, 413, 415, 422):
-                param = _field(body, "error", "param")
-                named = f" (champ « {param} »)" if isinstance(param, str) \
-                    and re.fullmatch(r"[a-z_]{1,40}", param) else ""
-                raise MusicError(f"demande refusée par le modèle de musique{named}", 400)
-            raise MusicError(f"le modèle de musique a échoué (HTTP {status})", 502)
-        if len(body) > MAX_WAV_BYTES:
-            raise MusicError(f"morceau trop long (plus de {MAX_WAV_BYTES} octets en WAV)", 413)
+        fields = {"prompt": req["prompt"], "lyrics": req["lyrics"]} \
+            if _SECTION.sub("", req["lyrics"]).strip() \
+            else await _instrumental(backend, model, req)
+        body = await _ask(backend, model, {
+            **fields, "duration": req["duration"], "seed": req["seed"],
+            "response_format": "wav"})
         if files.sniff_audio(body[:12]) != "audio/wav":
             log.warning("musique : %s n'a pas rendu un WAV (%d octets, début %r)",
                         MODEL, len(body), body[:12])
             raise MusicError("le modèle de musique n'a pas rendu d'audio lisible", 502)
+        status = 200
         return body
     except MusicError as exc:
-        # La ligne dit le statut que la génération rend, pas celui du backend.
         status = exc.status
         raise
     except asyncio.CancelledError:

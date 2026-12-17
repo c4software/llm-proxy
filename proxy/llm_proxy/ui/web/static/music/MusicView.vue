@@ -20,7 +20,7 @@
         <label class="field">
           <span>Paroles</span>
           <textarea v-model="form.lyrics" rows="10" :maxlength="limits ? limits.max_lyrics_chars : null"
-                    :placeholder="'[Verse]\n…\n\n[Chorus]\n…'"></textarea>
+                    :placeholder="'[Verse]\n…\n\n[Chorus]\n…\n\nVide : instrumental'"></textarea>
         </label>
         <label class="field music-seed">
           <span>Graine</span>
