@@ -9,7 +9,9 @@ compte connecté.
 
 1. Un backend qui sert `POST /v1/audio/music` : la capacité
    `audio_generation` de gufo (expérimentale), par exemple derrière
-   llama-swap. Le modèle doit figurer dans le `/v1/models` du backend.
+   llama-swap (régler alors `[music].path`, voir
+   [Le backend](#le-backend)). Le modèle doit figurer dans le `/v1/models`
+   du backend.
 2. `[music].model = "<backend>/<modèle>"` dans `data/config.toml`
    (réglages : [`[music]`](configuration.md#music)), puis redémarrer.
 3. ffmpeg, qui convertit le WAV du backend en MP3. L'image Docker du proxy
@@ -84,11 +86,17 @@ non vides), `duration` (le plafond, voir [La durée](#la-durée)), `seed` et
 `Prefer: wait=<s>` (`[music].timeout` moins 15 s) : le backend garde la
 requête jusqu'à la fin du morceau et rend le WAV (`200`). Le délai écoulé,
 il rend son job (`202`) ; le proxy demande alors son annulation
-(`DELETE /v1/audio/music/<id>`, avec `{"model": …}` dans le corps, sur
-lequel llama-swap route) et signale l'échec. Si le backend refuse cette
-annulation ou ne la reçoit pas, le proxy le note au journal, sans plus. Le
-proxy ne sonde pas le job : derrière llama-swap, une requête sans `model`
-dans le corps n'atteint pas son serveur.
+(`DELETE /v1/audio/music/<id>`, avec `{"model": …}` dans le corps, pour un
+relais qui route sur ce champ) et signale l'échec. Si le backend refuse
+cette annulation ou ne la reçoit pas, le proxy le note au journal, sans
+plus. Le proxy ne sonde pas le job.
+
+`[music].path` remplace `/v1/audio/music` dans ces deux requêtes ; une
+adresse complète (avec un hôte) empêche le démarrage. Il sert
+derrière un llama-swap qui ne relaie pas cette route : seul
+`/upstream/<modèle>/v1/audio/music` atteint alors le modèle. Ne pas mettre
+`/upstream/<modèle>` dans l'`url` du backend : chaque lecture du catalogue
+chargerait le modèle de musique, à la place de celui qui sert.
 
 Limite : le proxy ne connaît l'identifiant du job que par ce `202`. Une
 génération annulée depuis la page, ou abandonnée au `[music].timeout` du

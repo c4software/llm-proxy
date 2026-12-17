@@ -536,6 +536,7 @@ L'onglet *Musique* du tableau de bord. Voir [Musique](musique.md).
 | Clé | Défaut | Rôle |
 |---|---|---|
 | `model` | `""` | Modèle de musique `"<backend>/<modèle>"` (`POST /v1/audio/music`). L'onglet n'apparaît que si son backend le liste dans `/v1/models` ; vide : pas d'onglet |
+| `path` | `""` | Chemin de la génération chez le backend ; vide : `/v1/audio/music`. Derrière un llama-swap qui ne relaie pas cette route : `/upstream/<modèle>/v1/audio/music` ([Le backend](musique.md#le-backend)). Une adresse complète, ou des paramètres : le proxy refuse de démarrer |
 | `max_seconds` | `180` | Durée (s) d'un morceau au plus : le plafond envoyé au modèle, qui choisit la longueur d'après les paroles ([La durée](musique.md#la-durée)). De 1 à 3750 (le MP3 d'un morceau est borné à 90 Mo) ; hors de ces bornes, le proxy refuse de démarrer |
 | `timeout` | `900` | Délai (s) de la requête au backend : chargement du modèle, file du backend et composition. Le backend est prié de rendre son job 15 s avant, et le proxy en demande l'annulation ; abandonné sans ce retour, le job peut continuer sur le backend ([Le backend](musique.md#le-backend)) |
 | `queue` | `4` | Générations en file ou en cours, tous comptes confondus, 1 au moins. Au-delà : `429` |

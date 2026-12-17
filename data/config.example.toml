@@ -596,6 +596,11 @@ history_max_bytes = 2000000000
 # Modèle PRÉFIXÉ "<backend>/<modèle>" ; vide (défaut) : pas d'onglet.
 model = ""
 # model = "silentchuck/yue2-3b"
+# Chemin de la génération chez le backend ; vide (défaut) : /v1/audio/music.
+# Derrière un llama-swap qui ne relaie pas cette route, passer par
+# /upstream/<modèle>.
+path = ""
+# path = "/upstream/yue2-3b/v1/audio/music"
 # Durée (s) d'un morceau au plus, de 1 à 3750 (le MP3 d'un morceau est
 # borné à 90 Mo) : le plafond envoyé au modèle, qui choisit la longueur
 # d'après les paroles.

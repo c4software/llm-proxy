@@ -1156,6 +1156,7 @@ def test_type_d_un_modele_sans_type_au_catalogue():
         ({"id": "qwen3.8-flash-next"}, "text-generation"),
         ({"id": "Qwen-Image-2.1-heretic"}, "text-to-image"),
         ({"id": "qwen3-tts-12hz-1.7b-voice-design"}, "text-to-speech"),
+        ({"id": "yue2-3b"}, "text-to-audio"),
         ({"id": "qwen3-asr-1.7b"}, "automatic-speech-recognition"),
         ({"id": "bge-m3"}, "text-embeddings-inference"),
         # « imagine » n'est pas « image » : un mot entier, pas une sous-chaîne.

@@ -17,13 +17,13 @@ GPU, et la taille du WAV et du MP3 ; sans lui, le modèle prendrait sa
 propre longueur maximale.
 
 LE BACKEND. La route est celle de la capacité `audio_generation` de gufo,
-expérimentale (ses champs peuvent changer d'une version à l'autre) :
+expérimentale (ses champs peuvent changer d'une version à l'autre), au
+chemin [music].path s'il est réglé :
 `POST /v1/audio/music`, un JOB que `Prefer: wait=<s>` fait tenir dans la
 réponse au POST. Fini dans le délai : 200 et le WAV ; délai écoulé : 202
 et l'objet du job (`id`), dont on demande l'annulation (`DELETE`, avec
-`model` dans le corps pour llama-swap qui route sur lui ; un refus est
-journalisé). Pas de sondage du job : derrière llama-swap, un GET sans
-`model` dans le corps ne trouve pas son serveur ; le POST qui attend, si.
+`model` dans le corps, pour un relais qui route sur lui ; un refus est
+journalisé). Pas de sondage du job : le POST attend la fin du morceau.
 LIMITE : le proxy ne connaît l'`id` du job que par ce 202. Une génération
 annulée par la page, ou abandonnée au délai du proxy lui-même ([music].
 timeout, si le backend ne rend pas son 202 avant), ferme seulement la
@@ -99,6 +99,21 @@ MAX_LYRICS_CHARS = 6000
 MAX_TITLE_INPUT = 1000
 JOB_TTL = 3600
 PATH = "/v1/audio/music"
+
+
+def backend_path() -> str:
+    """Le chemin demandé au backend : [music].path, à défaut PATH.
+    llama-swap ne relaie pas cette route, seul /upstream/<modèle>/…
+    l'atteint. Une adresse complète est refusée au démarrage : la requête,
+    et la clé du backend, partiraient vers un autre hôte que le sien."""
+    path = config.text("music.path", "").strip() or PATH
+    if not re.fullmatch(r"(/[A-Za-z0-9._~:%-]+)+", path):
+        raise SystemExit(f"{config.CONFIG_PATH} : music.path doit être un chemin "
+                         f"« /… », sans hôte ni paramètres (reçu {path!r})")
+    return path
+
+
+BACKEND_PATH = backend_path()
 # L'endpoint des lignes de statistiques.
 ENDPOINT = "/ui/music/jobs"
 
@@ -230,14 +245,14 @@ def _field(body: bytes, *path: str):
 
 async def _cancel_job(backend, model: str, job_id) -> None:
     """Demande l'annulation d'un job que le délai a abandonné, au mieux :
-    il occupe le GPU pour rien. `model` part dans le corps : llama-swap
-    route sur lui. Un refus est journalisé, rien de plus."""
+    il occupe le GPU pour rien. `model` part dans le corps, pour un
+    relais qui route sur lui. Un refus est journalisé, rien de plus."""
     if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", job_id):
         log.warning("musique : job abandonné sans identifiant lisible, non annulé")
         return
     try:
         r = await backend.client.request(
-            "DELETE", f"{PATH}/{job_id}", json={"model": model},
+            "DELETE", f"{BACKEND_PATH}/{job_id}", json={"model": model},
             headers=backend.auth_headers(),
             timeout=httpx2.Timeout(10, connect=backend.connect_timeout))
     except httpx2.HTTPError as exc:
@@ -275,7 +290,7 @@ async def compose(req: dict) -> bytes:
         body = bytearray()
         try:
             async with backend.client.stream(
-                    "POST", PATH, json=fields,
+                    "POST", BACKEND_PATH, json=fields,
                     headers={**backend.auth_headers(),
                              "Prefer": f"wait={max(int(TIMEOUT) - WAIT_MARGIN, 1)}"},
                     timeout=httpx2.Timeout(TIMEOUT, connect=backend.connect_timeout)) as r:

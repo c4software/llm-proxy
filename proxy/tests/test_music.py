@@ -204,6 +204,38 @@ def test_une_generation_va_au_bout_et_entre_dans_la_bibliotheque(env):
     assert env.lines[-1][3:5] == ("/ui/music/jobs", 200)
 
 
+def test_la_generation_et_son_annulation_passent_par_le_chemin_regle(env, monkeypatch):
+    """[music].path : la génération et l'annulation du job abandonné vont à
+    ce chemin ; la disponibilité se lit toujours au catalogue du backend,
+    jamais sous ce chemin (il chargerait le modèle derrière llama-swap)."""
+    path = "/upstream/yue2-3b/v1/audio/music"
+    monkeypatch.setitem(music.config.CONFIG, "music", {"path": path})
+    monkeypatch.setattr(music, "BACKEND_PATH", music.backend_path())
+    env.music = httpx2.Response(202, json={"id": "audio_abc", "status": "in_progress"})
+
+    async def scenario():
+        c = await logged("sk-a")
+        assert (await c.post("/ui/music/jobs", json=BODY)).status_code == 202
+        return await settled(c)
+
+    assert asyncio.run(scenario())["state"] == "failed"
+    assert {(r.method, r.url.path) for r in env.requests} == {
+        ("GET", "/v1/models"), ("POST", path), ("DELETE", path + "/audio_abc")}
+
+
+def test_un_chemin_de_generation_mal_forme_empeche_le_demarrage(monkeypatch):
+    """[music].path : vide, la route de gufo ; une adresse complète (la clé
+    du backend partirait chez un autre hôte) ou des paramètres, refusés."""
+    monkeypatch.setitem(music.config.CONFIG, "music", {"path": ""})
+    assert music.backend_path() == "/v1/audio/music"
+    for path in ("http://autre/v1/audio/music", "//autre/v1/audio/music",
+                 "upstream/x", "/v1/audio/music?a=1", "/v1/audio/music/"):
+        monkeypatch.setitem(music.config.CONFIG, "music", {"path": path})
+        with pytest.raises(SystemExit):
+            music.backend_path()
+            pytest.fail(path)
+
+
 LONG_TITLE = ("Une chanson pop rock sur un serveur qui ronronne la nuit pendant qu'il "
              "fait tourner des modèles de langage")
 
@@ -333,7 +365,7 @@ def test_les_erreurs_du_backend_deviennent_une_raison_lisible(env):
         assert (job["state"], words in job["error"]) == ("failed", True), (reply.status_code, job)
     assert tracks == []
     deleted = env.sent("/v1/audio/music/audio_abc", "DELETE")
-    # `model` dans le corps : llama-swap route sur lui.
+    # `model` dans le corps : un relais peut router sur lui.
     assert [json.loads(r.content) for r in deleted] == [{"model": "yue2-3b"}]
 
 
