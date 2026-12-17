@@ -112,8 +112,8 @@ button.music-title:hover { color: var(--accent); }
 @media (max-width: 600px) { .music-score-head > :not(h2, .music-icon) { order: 1; } }
 .music-score-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 20px; }
 /* Étroit : la partition garde une taille lisible et défile de côté. */
-.music-sheet { min-width: 720px; }
-.music-sheet .abcjs-note { cursor: ns-resize; }
+.music-paper { min-width: 720px; }
+.music-sheet .abcjs-note { cursor: ns-resize; touch-action: none; }
 .music-sheet g:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
 .music-abc { position: sticky; left: 0; }
 .music-abc textarea { margin-top: 8px; }

@@ -216,7 +216,8 @@ export default {
     const jobState = computed(() => !job.value ? ""
       : job.value.state === "queued" ? "en file d'attente"
       : job.value.state !== "running" ? ""
-      : job.value.step === "plan" ? "écriture de la partition" : "génération du son");
+      : job.value.step === "plan" ? "écriture de la partition"
+      : job.value.step === "render" ? "rendu du son" : "composition");
     const jobText = computed(() => {
       const j = job.value;
       if (!j) return "";
@@ -225,7 +226,8 @@ export default {
       // écart d'horloge entre les deux n'entre dans le calcul.
       const since = (t) => Math.max(0, Math.round((j.now - t + (tick.value - readAt)) / 1000));
       if (j.state === "queued") return "en file d'attente…";
-      if (j.state === "running") return `${jobState.value} · ${since(j.started)} s`;
+      if (j.state === "running") return [
+        jobState.value, j.progress != null && `${j.progress} %`, `${since(j.started)} s`].filter(Boolean).join(" · ");
       // Terminée, le morceau entre dans la bibliothèque ; annulée, la page
       // vient de le demander : rien à dire de plus. Seul un échec se dit.
       if (j.state === "failed") return "échec : " + (j.error || "raison inconnue");
@@ -282,8 +284,9 @@ export default {
      * refuse. @param {any} t */
     async function rescore(t) {
       scored.value = null;
+      const score = drafts[t.id];
       if (await start({ title: t.title, prompt: t.prompt, lyrics: t.lyrics, seed: t.seed,
-                        score: drafts[t.id] })) delete drafts[t.id];
+                        score }) && drafts[t.id] === score) delete drafts[t.id];
     }
 
     /** Une balise à l'endroit du curseur (avant le texte sélectionné), sur

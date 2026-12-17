@@ -23,15 +23,16 @@ chemin [music].path s'il est réglé :
 réponse au POST. Fini dans le délai : 200 et le WAV ; délai écoulé : 202
 et l'objet du job (`id`), dont on demande l'annulation (`DELETE`, avec
 `model` dans le corps, pour un relais qui route sur lui ; un refus est
-journalisé). Pas de sondage du job : le POST attend la fin du morceau, et un relais qui
-change de modèle (llama-swap) attend la fin d'une requête ouverte, pas
-celle d'un job.
-LIMITE : le proxy ne connaît l'`id` du job que par ce 202. Une génération
-annulée par la page, ou abandonnée au délai du proxy lui-même ([music].
-timeout, si le backend ne rend pas son 202 avant), ferme seulement la
-requête : le job peut continuer sur le backend, et le proxy tient alors
-le GPU pour libre (la génération suivante attend dans la file du
-backend). Erreurs : 400 avant
+journalisé). Le POST reste ouvert jusqu'à la fin du morceau : un relais
+qui change de modèle (llama-swap) attend la fin d'une requête ouverte,
+pas celle d'un job.
+Le proxy CHOISIT l'identifiant du job (en-tête JOB_HEADER) : le POST encore
+ouvert, il lit son avancement (_follow) et l'annule (_cancel_job). Un gufo
+qui ignore l'en-tête répond 404 à ces deux demandes : la génération va au
+bout sans pourcentage, et une annulation ferme seulement la requête (le job
+peut continuer, la génération suivante attend dans la file du backend). De
+même au délai du proxy lui-même ([music].timeout, si le backend ne rend pas
+son 202 avant). Erreurs : 400 avant
 tout calcul (le champ refusé est nommé dans `error.param`), 404 modèle
 inconnu, 429 file pleine, 409 job annulé, 500 échec. La graine est
 TOUJOURS envoyée (tirée ici si la page n'en donne pas) : sans elle, YuE2
@@ -118,6 +119,13 @@ MAX_TITLE_INPUT = 1000
 # milliers.
 MAX_SCORE_CHARS = 60_000
 JOB_TTL = 3600
+# L'en-tête du POST qui choisit l'identifiant du job (24 chiffres hexa),
+# ce que gufo met devant, et le temps (s) entre deux lectures du job.
+JOB_HEADER = "X-Gufo-Job-ID"
+JOB_PREFIX = "audio_"
+FOLLOW_EVERY = 2
+# Les phases du job (YuE2) → l'étape montrée par la page.
+STEPS = {"semantic": "play", "acoustic": "render", "decode": "render"}
 PATH = "/v1/audio/music"
 
 
@@ -268,8 +276,8 @@ def _field(body: bytes, *path: str):
 
 
 async def _cancel_job(backend, model: str, job_id) -> None:
-    """Demande l'annulation d'un job que le délai a abandonné, au mieux :
-    il occupe le GPU pour rien. `model` part dans le corps, pour un
+    """Demande l'annulation d'un job que la page ou le délai abandonne, au
+    mieux : il occupe le GPU pour rien. `model` part dans le corps, pour un
     relais qui route sur lui. Un refus est journalisé, rien de plus."""
     if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", job_id):
         log.warning("musique : job abandonné sans identifiant lisible, non annulé")
@@ -287,9 +295,37 @@ async def _cancel_job(backend, model: str, job_id) -> None:
                     r.status_code, r.text[:200])
 
 
-async def _ask(backend, model: str, fields: dict) -> bytes:
+async def _follow(backend, job_id: str, seen) -> None:
+    """Lit un job dont le POST est tenu ouvert, jusqu'à être annulée :
+    `seen(phase, pourcentage)`. Trois 404 de suite : le backend ne connaît
+    pas cet identifiant (_ask), rien de plus à lire."""
+    unknown = 0
+    while unknown < 3:
+        await asyncio.sleep(FOLLOW_EVERY)
+        try:    # en attente, comme le POST, tant que le modèle se charge
+            r = await backend.client.request(
+                "GET", f"{BACKEND_PATH}/{job_id}", headers=backend.auth_headers(),
+                timeout=httpx2.Timeout(TIMEOUT, connect=backend.connect_timeout))
+        except httpx2.HTTPError:
+            return
+        if r.status_code == 404:
+            unknown += 1
+            continue
+        if r.status_code != 200:
+            return
+        unknown = 0
+        total, done = _field(r.content, "gufo", "total"), _field(r.content, "progress")
+        seen(_field(r.content, "gufo", "phase"),
+             int(done) if total and isinstance(done, (int, float)) else None)
+
+
+async def _ask(backend, model: str, fields: dict, seen=None) -> bytes:
     """Une requête au modèle de musique, tenue jusqu'à la fin de son job →
-    le corps de la réponse (le WAV, ou la partition). MusicError sinon ;
+    le corps de la réponse (le WAV, ou la partition) ; `seen` : son
+    avancement (_follow), sauf chez un backend à quotas, où chaque lecture
+    compterait. Annulée, elle annule le job AVANT de lâcher le POST : sans
+    requête ouverte, llama-swap peut avoir changé de modèle, et le DELETE
+    rechargerait celui-ci. MusicError sinon ;
     le corps d'une erreur du backend va au journal, la page n'en a que le
     statut et le champ refusé."""
     started = time.monotonic()
@@ -299,18 +335,38 @@ async def _ask(backend, model: str, fields: dict) -> bytes:
             await backend.quota_state.get_limiter({"model": model}).acquire(1)
         except quotas.QuotaWaitTooLong:
             raise MusicError("le modèle de musique a atteint sa limite de débit", 429)
-    body = bytearray()
+    digits = secrets.token_hex(12)
+
+    async def post() -> tuple[int, bytes]:
+        body = bytearray()
+        try:
+            async with backend.client.stream(
+                    "POST", BACKEND_PATH, json={"model": model, **fields},
+                    headers={**backend.auth_headers(),
+                             JOB_HEADER: digits,
+                             "Prefer": f"wait={max(int(TIMEOUT) - WAIT_MARGIN, 1)}"},
+                    timeout=httpx2.Timeout(TIMEOUT, connect=backend.connect_timeout)) as r:
+                async for chunk in r.aiter_bytes():
+                    body += chunk
+                    if len(body) > MAX_WAV_BYTES:
+                        break
+                stop()
+                return r.status_code, bytes(body)
+        finally:
+            stop()
+
+    # Aucune lecture du job après le POST (fini ou en erreur), pour la même raison.
+    stop = lambda: [task.cancel() for task in tasks[1:]]  # noqa: E731
+    tasks = [asyncio.ensure_future(post())]
+    if seen is not None and not backend.quotas:
+        tasks.append(asyncio.ensure_future(_follow(backend, JOB_PREFIX + digits, seen)))
     try:
-        async with backend.client.stream(
-                "POST", BACKEND_PATH, json={"model": model, **fields},
-                headers={**backend.auth_headers(),
-                         "Prefer": f"wait={max(int(TIMEOUT) - WAIT_MARGIN, 1)}"},
-                timeout=httpx2.Timeout(TIMEOUT, connect=backend.connect_timeout)) as r:
-            status = r.status_code
-            async for chunk in r.aiter_bytes():
-                body += chunk
-                if len(body) > MAX_WAV_BYTES:
-                    break
+        status, body = await asyncio.shield(tasks[0])
+    except asyncio.CancelledError:
+        stop()
+        if not tasks[0].done():
+            await _cancel_job(backend, model, JOB_PREFIX + digits)
+        raise
     except httpx2.TimeoutException:
         raise MusicError(f"le modèle de musique n'a pas répondu en {elapsed()} s", 504)
     except httpx2.HTTPError as exc:
@@ -320,7 +376,10 @@ async def _ask(backend, model: str, fields: dict) -> bytes:
         # (distant), 503 pour un backend local éteint.
         raise MusicError("le backend du modèle de musique est injoignable",
                          502 if backend.quotas else 503)
-    body = bytes(body)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     if status == 202:
         # Le délai écoulé côté backend : le job tourne encore.
         await _cancel_job(backend, model, _field(body, "id"))
@@ -363,11 +422,11 @@ async def _plan(backend, model: str, fields: dict, sung: bool) -> str:
                          "réessayez (une autre graine en donne une autre)", 502)
 
 
-async def compose(req: dict, step=lambda name: None) -> tuple[bytes, str]:
+async def compose(req: dict, step=lambda name, percent=None: None) -> tuple[bytes, str]:
     """La demande au modèle de musique → (les octets du WAV, la partition
     jouée). Deux requêtes : le modèle écrit la partition (sauf si la
-    demande en donne une), puis la joue ; `step` reçoit l'étape qui
-    commence, « plan » ou « play ». Une ligne de statistiques par morceau,
+    demande en donne une), puis la joue ; `step` reçoit l'étape en cours
+    (« plan », « play », « render ») et son pourcentage s'il est connu. Une ligne de statistiques par morceau,
     quelle que soit l'issue."""
     routed = _route(MODEL)
     if routed is None:
@@ -392,7 +451,8 @@ async def compose(req: dict, step=lambda name: None) -> tuple[bytes, str]:
         step("play")
         body = await _ask(backend, model, {
             **fields, "score": score, "score_format": "abc",
-            "duration": req["duration"], "response_format": "wav"})
+            "duration": req["duration"], "response_format": "wav"},
+            lambda phase, percent: phase in STEPS and step(STEPS[phase], percent))
         if files.sniff_audio(body[:12]) != "audio/wav":
             log.warning("musique : %s n'a pas rendu un WAV (%d octets, début %r)",
                         MODEL, len(body), body[:12])
@@ -466,7 +526,8 @@ class Job:
     request: dict
     created: float = field(default_factory=time.time)
     state: str = "queued"           # queued, running, done, failed, cancelled
-    step: str = ""                  # en cours : plan (la partition), play (la musique)
+    step: str = ""                  # plan (la partition), play (la musique), render (le son)
+    progress: int | None = None     # de cette étape, en %, si le backend le dit
     started: float | None = None
     ended: float | None = None
     error: str = ""
@@ -477,10 +538,18 @@ class Job:
     def active(self) -> bool:
         return self.state in ("queued", "running")
 
+    def at(self, step: str, percent: int | None = None) -> None:
+        """L'étape en cours ; dans une étape, l'avancement ne recule pas
+        (deux phases du backend peuvent en faire une seule)."""
+        if step == self.step and self.progress is not None:
+            percent = max(percent or 0, self.progress)
+        self.step, self.progress = step, percent
+
     def view(self) -> dict:
         """Ce que la page en voit (dates en millisecondes)."""
         ms = lambda t: round(t * 1000) if t else None  # noqa: E731
         return {"id": self.id, "state": self.state, "step": self.step if self.active and self.step else None,
+                "progress": self.progress if self.active else None,
                 "created": ms(self.created),
                 "started": ms(self.started), "ended": ms(self.ended),
                 "now": ms(time.time()), "error": self.error or None,
@@ -515,7 +584,7 @@ async def _work(job: Job) -> None:
         async with _GPU:
             job.state, job.started = "running", time.time()
             req = job.request
-            wav, score = await compose(req, lambda name: setattr(job, "step", name))
+            wav, score = await compose(req, job.at)
             mp3 = await to_mp3(wav)
             save = asyncio.ensure_future(asyncio.to_thread(
                 library.add, job.owner, req["title"], req["prompt"], req["lyrics"],
@@ -568,5 +637,6 @@ def cancel(owner: str) -> Job | None:
     job = current(owner)
     if job is None or not job.active or job.task is None:
         return None
-    job.task.cancel()
+    if not job.task.cancelling():   # une seconde demande couperait le DELETE
+        job.task.cancel()
     return job

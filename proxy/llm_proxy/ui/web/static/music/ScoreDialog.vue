@@ -10,7 +10,7 @@
     <header class="music-score-head">
       <h2 id="music-score-title" tabindex="-1" autofocus>{{ track.title }}</h2>
       <label class="music-tempo" v-if="bpm !== null"><span>Tempo</span>
-        <input type="number" min="30" max="300" :value="bpm" @change="setTempo"></label>
+        <input type="number" min="30" max="300" :value="bpm" @input="setTempo" @change="setTempo"></label>
       <button type="button" class="btn ghost" :disabled="draft === track.score"
               @click="$emit('edit', track.score)">Rétablir</button>
       <button type="button" class="btn" :disabled="!ready || draft === track.score || !draft.trim()"
@@ -20,7 +20,7 @@
     </header>
     <div class="music-score-body">
       <p class="err" v-if="error" role="alert">{{ error }}</p>
-      <div class="music-sheet" ref="sheet"></div>
+      <div class="music-paper"><div class="music-sheet" ref="sheet" @keydown.up="lift"></div></div>
       <details class="music-abc">
         <summary>Texte ABC</summary>
         <textarea rows="16" spellcheck="false" aria-label="Partition, texte ABC" :maxlength="max"
@@ -67,41 +67,56 @@ export default {
     const bpm = computed(() => tempo(props.draft));
     let timer = null;
     let gone = false;
+    /** @type {any} */
+    let engraver = null;
 
-    /** @param {number} [focus] la note à garder sous le clavier */
-    async function draw(focus) {
+    /** Dessine la partition ; la note sous le clavier y reste. */
+    async function draw() {
       clearTimeout(timer);
       try {
         const abcjs = await library();
         if (gone) return;
-        const { text, at } = drawn(props.draft);
+        const source = props.draft;
+        const { text, at } = drawn(source);
+        const held = /** @type {HTMLElement} */ (document.activeElement);
+        const focus = sheet.value.contains(held) ? Number(held.dataset.index) : -1;
         const [tune] = abcjs.renderAbc(sheet.value, text, {
           responsive: "resize", staffwidth: 900, add_classes: true, foregroundColor: "currentColor",
           selectionColor: "var(--accent)", dragColor: "var(--accent)", dragging: true, selectTypes: ["note"],
-          // Glissée : `drag.step` degrés vers le BAS.
+          // Glissée : `drag.step` degrés vers le BAS. Le texte a changé
+          // depuis ce dessin : les places n'y valent plus, il va se refaire.
           clickListener: (el, _n, _classes, _analysis, drag) => {
-            if (!drag?.step || el.startChar === undefined) return;
-            emit("edit", moved(props.draft, at[el.startChar], at[el.endChar], -drag.step));
-            Vue.nextTick(() => draw(drag.index));
+            if (!drag?.step || el.startChar === undefined || props.draft !== source) return;
+            emit("edit", moved(source, at[el.startChar], at[el.endChar], -drag.step));
+            Vue.nextTick(draw);
           },
         });
         error.value = "";
-        if (focus !== undefined) tune.engraver?.selectables?.[focus]?.svgEl?.focus({ preventScroll: true });
-      } catch (e) { error.value = `Partition non affichée : ${e.message}`; }
+        engraver = tune.engraver;
+        engraver?.selectables?.[focus]?.svgEl?.focus({ preventScroll: true });
+      } catch (e) {
+        if (gone) return;
+        sheet.value.innerHTML = "";
+        error.value = `Partition non affichée : ${e.message}`;
+      }
     }
 
-    /** @param {Event} e */
+    /** abcjs 6.7.3 oublie que Flèche haut est un geste au clavier : sans
+     * cela, Tab perdrait le déplacement. */
+    function lift() { if (engraver) engraver.dragMechanism = "keyboard"; }
+
+    /** @param {Event} e à chaque frappe ; une valeur refusée n'est remplacée qu'à la sortie */
     function setTempo(e) {
       const input = /** @type {HTMLInputElement} */ (e.target);
       if (input.value && input.checkValidity()) emit("edit", withTempo(props.draft, Math.round(input.valueAsNumber)));
-      else input.value = String(bpm.value);
+      else if (e.type === "change") input.value = String(bpm.value);
     }
 
     watch(() => props.draft, () => { clearTimeout(timer); timer = setTimeout(draw, DRAW_MS); });
     onMounted(() => { dialog.value.showModal(); draw(); });
     onUnmounted(() => { gone = true; clearTimeout(timer); });
 
-    return { dialog, sheet, error, bpm, setTempo };
+    return { dialog, sheet, error, bpm, setTempo, lift };
   },
 };
 </script>

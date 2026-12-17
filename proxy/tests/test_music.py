@@ -90,6 +90,7 @@ class Backend:
         self.music = None
         self.score = SCORE
         self.hold = None
+        self.jobs = []          # les états lus du job, dans l'ordre
         self.requests = []
 
     async def handler(self, request: httpx2.Request) -> httpx2.Response:
@@ -99,6 +100,10 @@ class Backend:
             return httpx2.Response(200, json={"data": [{"id": m} for m in self.listed]})
         if request.method == "DELETE":
             return httpx2.Response(200, json={"deleted": True})
+        if request.method == "GET":
+            # Un gufo qui ignore X-Gufo-Job-ID ne connaît pas ce job.
+            return httpx2.Response(200, json=self.jobs.pop(0)) if self.jobs \
+                else httpx2.Response(404, json={"error": {"code": "job_not_found"}})
         if self.hold is not None:
             await self.hold.wait()
         if json.loads(request.content).get("plan_only"):
@@ -423,6 +428,144 @@ def test_un_morceau_se_lit_par_parties(env, monkeypatch):
         assert (r.status_code, r.content) == (206, mp3[start:end]), header
         assert r.headers["content-range"] == f"bytes {start}-{end - 1}/1000", header
         assert r.headers["content-type"] == "audio/mpeg", header
+
+
+def test_l_avancement_se_lit_sur_le_job_dont_le_post_est_ouvert(env, monkeypatch):
+    """Le proxy choisit l'identifiant du job et lit son état pendant que le
+    POST attend : l'étape et son pourcentage, qui ne recule pas d'une phase
+    à l'autre d'une même étape ; une phase inconnue ne change rien. Un
+    backend qui ne connaît pas le job (404) n'est plus interrogé après
+    trois fois, et le morceau arrive."""
+    monkeypatch.setattr(music, "FOLLOW_EVERY", 0.001)
+    states = [("queued", 0, 0, None), ("semantic", 0, 0, ("play", None)),
+              ("acoustic", 64, 40, ("render", 40)), ("decode", 10, 5, ("render", 40)),
+              ("autre", 10, 90, ("render", 40)), ("decode", 10, 99, ("render", 99))]
+    seen = []
+    real = music.Job.at
+
+    def at(job, *args):
+        real(job, *args)
+        seen.append((job.view()["step"], job.view()["progress"]))
+
+    monkeypatch.setattr(music.Job, "at", at)
+
+    async def scenario():
+        c = await logged("sk-a")
+        env.hold = asyncio.Event()
+        env.jobs = [{"status": "in_progress", "progress": percent,
+                     "gufo": {"phase": phase, "total": total}}
+                    for phase, total, percent, _ in states]
+        await c.post("/ui/music/jobs", json={**BODY, "score": SCORE})
+        gets = lambda: [r for r in env.requests if r.method == "GET"  # noqa: E731
+                        and r.url.path != "/v1/models"]
+        while len(gets()) < len(states) + 3:
+            await asyncio.sleep(0.001)
+        # Le suivi s'arrête de lui-même, le POST encore ouvert.
+        while any(t.get_coro().__name__ == "_follow" for t in asyncio.all_tasks()):
+            await asyncio.sleep(0)
+        env.hold.set()
+        return gets(), await settled(c)
+
+    gets, job = asyncio.run(scenario())
+    digits = env.sent()[0].headers["x-gufo-job-id"]
+    assert len(digits) == 24 and set(digits) <= set("0123456789abcdef")
+    assert {r.url.path for r in gets} == {f"/v1/audio/music/audio_{digits}"}
+    assert len(gets) == len(states) + 3
+    assert seen == [("play", None)] + [want for *_, want in states[1:4]] + [("render", 99)]
+    assert (job["state"], job["step"], job["progress"]) == ("done", None, None)
+
+
+STATE = {"status": "in_progress", "progress": 40,
+         "gufo": {"phase": "acoustic", "total": 64}}
+
+
+def traced(env) -> list:
+    """Les requêtes du job, dans l'ordre, « POST fini » compris ; le DELETE
+    laisse tourner la boucle avant de répondre."""
+    order = []
+    real = env.handler
+
+    async def handler(request):
+        if request.url.path != "/v1/models":
+            order.append(request.method)
+        if request.method == "POST":
+            try:
+                return await real(request)
+            finally:
+                order.append("POST fini")
+        if request.method == "DELETE":
+            for _ in range(50):
+                await asyncio.sleep(0)
+            order.append("DELETE fini")
+        return await real(request)
+
+    env.backend.client = httpx2.AsyncClient(base_url=env.backend.url,
+                                            transport=httpx2.MockTransport(handler))
+    return order
+
+
+@pytest.mark.parametrize("score", ["", SCORE], ids=["partition", "morceau"])
+def test_annuler_annule_le_job_avant_de_lacher_le_post(env, monkeypatch, score):
+    """Le DELETE part pendant que le POST est encore ouvert, et le suivi
+    s'arrête avant lui : après, un llama-swap aurait pu changer de modèle et
+    le rechargerait. Une seconde annulation ne coupe pas la première."""
+    monkeypatch.setattr(music, "FOLLOW_EVERY", 0)
+    order = traced(env)
+    env.hold = asyncio.Event()
+    env.jobs = [STATE] * 10_000
+
+    async def scenario():
+        c = await logged("sk-a")
+        await c.post("/ui/music/jobs", json={**BODY, "score": score})
+        while len(order) < (3 if score else 1):
+            await asyncio.sleep(0)
+        await c.delete("/ui/music/jobs/current")
+        while "DELETE" not in order:
+            await asyncio.sleep(0)
+        assert "DELETE fini" not in order
+        await c.delete("/ui/music/jobs/current")
+        return await settled(c)
+
+    assert asyncio.run(scenario())["state"] == "cancelled"
+    digits = env.sent()[0].headers["x-gufo-job-id"]
+    assert len(env.sent(f"/v1/audio/music/audio_{digits}", "DELETE")) == 1
+    assert order[order.index("DELETE"):] == ["DELETE", "DELETE fini", "POST fini"]
+    assert ("GET" in order) == bool(score)
+
+
+def test_le_suivi_finit_avec_le_post(env, monkeypatch):
+    """Aucune lecture du job après son POST, même si le backend y
+    répondrait encore."""
+    monkeypatch.setattr(music, "FOLLOW_EVERY", 0)
+    order = traced(env)
+    env.hold = asyncio.Event()
+    env.jobs = [STATE] * 10_000
+
+    async def scenario():
+        c = await logged("sk-a")
+        await c.post("/ui/music/jobs", json={**BODY, "score": SCORE})
+        while order.count("GET") < 3:
+            await asyncio.sleep(0)
+        env.hold.set()
+        return await settled(c)
+
+    assert asyncio.run(scenario())["state"] == "done"
+    assert order[0] == "POST" and order[-1] == "POST fini"
+
+
+def test_un_backend_a_quotas_n_est_pas_suivi(env, monkeypatch):
+    """Chaque lecture du job y compterait comme une requête."""
+    quota_limited(monkeypatch, env.backend, accepted=1)
+    followed = []
+    monkeypatch.setattr(music, "_follow", lambda *a: followed.append(a))
+
+    async def scenario():
+        c = await logged("sk-a")
+        await c.post("/ui/music/jobs", json={**BODY, "score": SCORE})
+        return await settled(c)
+
+    assert asyncio.run(scenario())["state"] == "done"
+    assert followed == []
 
 
 LONG_TITLE = ("Une chanson pop rock sur un serveur qui ronronne la nuit pendant qu'il "

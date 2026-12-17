@@ -47,13 +47,13 @@ ne voit pas l'onglet.
   jour. Tant qu'elle court, fermer l'onglet, le recharger ou quitter
   l'application demande confirmation (celle du navigateur) ; changer de
   vue dans le tableau de bord, non. La page affiche l'état tant que la génération court (en file
-  d'attente, écriture de la partition, génération du son, et le temps
-  écoulé), puis seulement un échec et sa
+  d'attente, écriture de la partition, composition, rendu du son avec son
+  pourcentage, et le temps écoulé), puis seulement un échec et sa
   raison (le champ refusé par le modèle, son indisponibilité, le délai
   dépassé, la bibliothèque pleine). *Annuler* arrête la génération
-  côté proxy : elle n'entre pas dans la bibliothèque (sauf si
-  l'enregistrement avait déjà commencé : le morceau est alors gardé). Le
-  backend, lui, n'en est pas prévenu : voir [Le backend](#le-backend).
+  et son job chez le backend (s'il le permet, voir
+  [Le backend](#le-backend)) : elle n'entre pas dans la bibliothèque, sauf
+  si l'enregistrement avait déjà commencé.
 
 Une seule génération à la fois par compte (`409`). Les générations de tous
 les comptes passent au backend l'une après l'autre ; au plus
@@ -135,22 +135,28 @@ il rend son job (`202`) ; le proxy demande alors son annulation
 (`DELETE /v1/audio/music/<id>`, avec `{"model": …}` dans le corps, pour un
 relais qui route sur ce champ) et signale l'échec. Si le backend refuse
 cette annulation ou ne la reçoit pas, le proxy le note au journal, sans
-plus. Le proxy ne sonde pas le job : un llama-swap attend la fin d'une
-requête ouverte avant de changer de modèle, pas celle d'un job.
+plus.
 
-`[music].path` remplace `/v1/audio/music` dans ces deux requêtes ; une
+Le `POST` reste ouvert jusqu'à la fin du morceau : un llama-swap attend la
+fin d'une requête avant de changer de modèle, pas celle d'un job. Le proxy
+choisit l'identifiant du job par l'en-tête `X-Gufo-Job-ID` (24 chiffres
+hexadécimaux), ce qui lui permet, pendant ce temps, de lire son avancement
+(`GET …/audio_<id>`, toutes les 2 s, jamais chez un backend à quotas) et
+de l'annuler (`DELETE`).
+
+`[music].path` remplace `/v1/audio/music` dans ces requêtes ; une
 adresse complète (avec un hôte) empêche le démarrage. Il sert
 derrière un llama-swap qui ne relaie pas cette route : seul
 `/upstream/<modèle>/v1/audio/music` atteint alors le modèle. Ne pas mettre
 `/upstream/<modèle>` dans l'`url` du backend : chaque lecture du catalogue
 chargerait le modèle de musique, à la place de celui qui sert.
 
-Limite : le proxy ne connaît l'identifiant du job que par ce `202`. Une
-génération annulée depuis la page, ou abandonnée au `[music].timeout` du
-proxy lui-même (un backend qui ne rend pas son `202` à temps), ferme
-seulement la requête : le job peut continuer sur le backend jusqu'à sa
-fin. Le proxy tient alors le GPU pour libre et envoie la génération
-suivante, qui attend dans la file du backend.
+Un backend qui ignore cet en-tête répond `404` à ces deux demandes : la
+génération va au bout sans pourcentage, et une annulation ferme seulement
+la requête. Le job peut alors continuer sur le backend jusqu'à sa fin, et
+la génération suivante attend dans sa file. Il en va de même quand le
+proxy abandonne à son propre `[music].timeout`, le backend n'ayant pas
+rendu son `202` à temps.
 
 Un backend à quotas compte deux requêtes par génération (une avec une
 partition modifiée), chacune avec son `[music].timeout`. Chaque génération

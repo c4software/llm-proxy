@@ -67,6 +67,16 @@ test("moved : sans note à cet endroit, rien ne change", () => {
   }
 });
 
+test("moved : ornements, commentaires et reprises ne sont pas des notes", () => {
+  const score = "K:C\n!fermata!C4{g}D4+accent+E4|b8-% bridge\nb8|\nc:|\n";
+  for (const [bit, from, to] of [["!fermata!C4", "C4", "D4"], ["{g}D4", "D4", "E4"], ["+accent+E4", "E4", "F4"], ["c:|", "c:|", "d:|"]]) {
+    const i = score.indexOf(bit);
+    assert.equal(moved(score, i, i + bit.length, 1), score.replace(from, to), bit);
+  }
+  const i = score.indexOf("b8-");
+  assert.equal(moved(score, i, i + 3, -1), score.replace("b8-", "a8-").replace("\nb8", "\na8"));
+});
+
 test("tempo : lu et réécrit, absent sans erreur", () => {
   assert.equal(tempo(SCORE), 70);
   assert.equal(withTempo(SCORE, 96), SCORE.replace("=70", "=96"));

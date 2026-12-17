@@ -10,9 +10,9 @@
 */
 
 const STEPS = "CDEFGAB";
-// Un accord ou un champ, à passer ; une note (altération, lettre, octave,
+// Un accord, un champ, un ornement ou un commentaire, à passer ; une note (altération, lettre, octave,
 // durée, liaison) ; le reste, un signe à la fois.
-const PARTS = /"[^"\n]*"|\[[A-Za-z]:[^\]\n]*\]|(?<acc>\^\^|__|\^|_|=)?(?<letter>[A-Ga-g])(?<octave>[,']*)(?<length>[0-9/]*)(?<tie>-?)|[^\n]/g;
+const PARTS = /"[^"\n]*"|\[[A-Za-z]:[^\]\n]*\]|![^!\n]*!|\+[^+\n]*\+|\{[^}\n]*\}|%[^\n]*|(?<acc>\^\^|__|\^|_|=)?(?<letter>[A-Ga-g])(?<octave>[,']*)(?<length>[0-9/]*)(?<tie>-?)|[^\n]/g;
 const TEMPO = /^Q:\s*1\/4=(\d+)/m;
 
 /**
@@ -74,7 +74,7 @@ function notes(score) {
   const out = [];
   let voice = "", from = 0;
   for (const line of score.split("\n")) {
-    const field = /^([A-Za-z]):\s*(\S*)/.exec(line);
+    const field = /^([A-Za-z]):(?![|:])\s*(\S*)/.exec(line);
     if (field?.[1] === "V") voice = field[2];
     if (!field && !line.startsWith("%")) {
       for (const m of line.matchAll(PARTS)) {
@@ -91,7 +91,7 @@ function notes(score) {
 /**
  * La partition, la note écrite dans [i, end[ (avec son accord éventuel)
  * montée de `steps` degrés (baissée s'il est négatif). Elle perd son
- * altération : c'est la note de la tonalité. Une note tenue bouge d'un
+ * altération et prend celle en vigueur à sa place (tonalité, mesure). Une note tenue bouge d'un
  * bloc, d'une mesure à l'autre. Sans note à cet endroit : inchangée.
  * @param {string} score @param {number} i @param {number} end @param {number} steps
  */
