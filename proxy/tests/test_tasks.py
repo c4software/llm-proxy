@@ -82,6 +82,15 @@ def finish(outcome="done", summary="f() écrite et testée.", before=""):
         "tool_calls", 10, 3)
 
 
+def calls(*names):
+    """Une réponse qui appelle ces outils d'un coup (finish_task : « done »)."""
+    args = {"finish_task": json.dumps({"outcome": "done", "summary": "Fait."})}
+    return chat_doc({"role": "assistant", "content": "", "tool_calls": [
+        {"id": f"call_{i}", "type": "function",
+         "function": {"name": n, "arguments": args.get(n, "{}")}}
+        for i, n in enumerate(names)]}, "tool_calls", 10, 3)
+
+
 def replies(*bodies):
     return [b if isinstance(b, tuple) else FakeUpstream(b) for b in bodies]
 
@@ -203,6 +212,28 @@ def test_code_execution_reserve_aux_taches_n_est_offert_qu_a_leurs_tours(loop, m
         assert len(loop.sent) == 4 and all(
             ("code_execution" in {d["function"]["name"] for d in sent["tools"]}) is offered
             for sent in loop.sent), rights
+
+
+def test_un_budget_d_outils_epuise_renvoie_au_tour_suivant(loop, monkeypatch):
+    """Dans un tour, le plafond d'appels atteint : un appel de trop lit
+    que le budget revient au tour suivant ; un budget épuisé sans refus
+    retire tous les outils, finish_task compris, et le dit ; un
+    finish_task qui épuise les outils n'est suivi d'aucune autre
+    consigne que la sienne."""
+    everywhere(monkeypatch, tools, "MAX_CALLS", 1)
+    save_conv(A)
+    loop.replies = replies(calls("clock", "clock"), text("Point 1."),
+                           calls("clock"), text("Point 2."),
+                           calls("clock", "finish_task"), text("Fini."),
+                           finish(summary="Vérifiée."), text("Ok."))
+    t = new()
+    loop.run(t)
+    assert tasks.get(A, t["id"])["status"] == "done"
+    refused, spent, recorded = (loop.sent[i]["messages"][-1]["content"] for i in (1, 3, 5))
+    assert refused.endswith(prompts.text("tool_loop.round_over")), refused
+    assert spent.endswith(prompts.text("tool_loop.budget_spent_task")), spent
+    assert recorded == prompts.text("finish_task.recorded"), recorded
+    assert all("tools" not in loop.sent[i] for i in (1, 3, 5))
 
 
 def test_echeance_et_plafond_de_tours_clos_la_tache_incomplete(loop, monkeypatch):

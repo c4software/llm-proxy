@@ -35,6 +35,7 @@ import re
 import time
 from collections import OrderedDict
 
+from .. import prompts
 from ..access import auth
 from ..access.accounts import GRANTED
 from ..core import config
@@ -444,6 +445,11 @@ class Hosted:
         if used >= cap:
             counted = f"{tool.name} calls" if self.own(tool.name) \
                 else f"{tool.family} tool calls".lstrip()
+            # Dans un tour de tâche, le budget revient au tour suivant.
+            if finish_task.CURRENT.get() is not None:
+                return failure("limit", f"the limit of {cap} {counted} for this "
+                                        f"round is reached. "
+                                        + prompts.text("tool_loop.round_over"))
             return failure("limit", (
                 f"the limit of {cap} {counted} for one "
                 f"answer is reached. Answer now with what you already have."))

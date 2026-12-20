@@ -93,7 +93,7 @@ description = "Returns the current date and time: in UTC, and in `timezone` if g
 deadline = "Task deadline: {deadline} ({left} left)."
 
 [finish_task]
-description = "Ends the long task you are running: call it once the task is complete and you have checked the result (\"done\"), or when you cannot go further without the user (\"blocked\": missing access, a decision only they can make). Do not call it to report progress: until then, keep working, the proxy gives you another turn."
+description = "Ends the long task you are running: call it once the task is complete and you have checked the result (\"done\"), or when you cannot go further without the user (\"blocked\": missing access, a decision only they can make). Do not call it to report progress, and never with \"done\" while a requested part is not done: until then, keep working, the proxy gives you another turn."
 "param.outcome" = "\"done\": the task is complete and verified; \"blocked\": it cannot be completed without the user."
 "param.summary" = "For the user, who was not watching: what was done, the result, and what is left or blocking, in a few lines."
 recorded = "Recorded. End your turn now with a short final answer for the user; do not call any other tool."
@@ -118,3 +118,6 @@ description = "Post a message to one of the user's outgoing webhooks (a Slack, M
 
 [tool_loop]
 budget_spent = "[No more tool calls are available for this answer: the budget is used up. Do not call any tool. Write your final answer now, with what you already have.]"
+# Dans un tour de tâche longue : le budget revient au tour suivant.
+budget_spent_task = "[No more tool calls are available for this round: the budget is used up. Do not call any tool. End this round with a short status: what is done, what is left. The next round gives you a new budget to go on; do not present unfinished work as complete.]"
+round_over = "End this round with a short status of what is done and what is left: the next round of the task gives you a new budget."

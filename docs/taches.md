@@ -50,6 +50,11 @@ outils de plus :
 - `finish_task` : la tâche est finie (`done`) ou bloquée sans
   l'utilisateur (`blocked`), avec un résumé.
 
+Les plafonds d'appels d'outils (`[tools].max_calls` et celui de chaque
+outil) valent par tour. Atteints, le modèle est prié de clore le tour par
+un point d'étape, pas de conclure la tâche : le tour suivant repart avec
+un budget plein.
+
 Avec [`[tools.code_execution].tasks_only`](configuration.md#toolscode_execution),
 `code_execution` s'y ajoute d'office : l'outil n'est offert qu'aux tâches,
 jamais aux clients d'API ni au chat de la page.

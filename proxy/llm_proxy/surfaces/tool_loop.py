@@ -14,7 +14,7 @@ import httpx2
 from fastapi import Request, Response
 
 from .. import prompts, tools
-from ..tools import provenance
+from ..tools import finish_task, provenance
 from ..access.auth import request_owner
 from ..core.httputil import parse_json
 from ..core import settings
@@ -103,20 +103,28 @@ async def _settled(task: asyncio.Future, ping: bytes | None) -> bool:
     return bool(done)
 
 
-def _drop_exhausted(chat_payload: dict, names) -> bool:
+def _drop_exhausted(chat_payload: dict, names, refused: bool) -> bool:
     """Retire du corps du tour suivant les fonctions hébergées `names`,
     dont le budget d'appels est épuisé : sinon le modèle les rappelle, ne
     reçoit que des refus, et la limite dure close la réponse sans qu'il
     ait écrit. Plus aucun outil : `tools` et `tool_choice` partent, le
-    tour ne peut qu'être une réponse. Rend vrai si quelque chose a été
-    retiré."""
+    tour ne peut qu'être une réponse. Dans un tour de tâche longue,
+    `finish_task` seul restant part aussi : le tour se clôt sur un point
+    d'étape, la tâche se finira au tour suivant. `refused` : le dernier
+    résultat est un refus par limite, que le modèle a lu. Rend vrai si
+    quelque chose a été retiré."""
     tools_ = chat_payload.get("tools")
     if not isinstance(tools_, list):
         return False
     names = set(names)
-    kept = [t for t in tools_ if not (
-        isinstance(t, dict) and isinstance(t.get("function"), dict)
-        and t["function"].get("name") in names)]
+
+    def name(t) -> str | None:
+        return t["function"].get("name") if isinstance(t, dict) \
+            and isinstance(t.get("function"), dict) else None
+    kept = [t for t in tools_ if name(t) not in names]
+    if finish_task.CURRENT.get() is not None \
+            and {name(t) for t in kept} == {finish_task.NAME}:
+        kept = []
     if len(kept) == len(tools_):
         return False
     if kept:
@@ -128,32 +136,37 @@ def _drop_exhausted(chat_payload: dict, names) -> bool:
     else:
         for field in ("tools", "tool_choice", "parallel_tool_calls"):
             chat_payload.pop(field, None)
-        _tell_budget_spent(chat_payload)
+        _tell_budget_spent(chat_payload, refused)
     return True
 
 
-def _tell_budget_spent(chat_payload: dict) -> None:
-    """Plus AUCUN outil au tour suivant : tool_loop.budget_spent (prompts)
-    — ce que lit le modèle quand ses outils lui sont retirés. Sans lui, un
+def _tell_budget_spent(chat_payload: dict, refused: bool) -> None:
+    """Plus AUCUN outil au tour suivant : tool_loop.budget_spent (prompts ;
+    budget_spent_task dans un tour de tâche longue, où le budget revient au
+    tour suivant) — ce que lit le modèle quand ses outils lui sont retirés. Sans lui, un
     budget épuisé par un appel RÉUSSI (aucun refus «Answer now» lu) laisse
     le modèle chercher l'outil disparu : il écrit l'appel en texte
     (`<tool_call>…`), que le backend, sans outils déclarés, ne reconnaît
-    pas. Ajouté à la suite du DERNIER résultat d'outil du corps, s'il n'est pas déjà un refus — une
+    pas. Ajouté à la suite du DERNIER résultat d'outil du corps — une
     copie du message : celui de l'historique du robinet reste intact (la
     mémoire des échanges cachés le range tel quel). Le début de la
-    conversation ne change pas : le cache de préfixe du backend sert."""
+    conversation ne change pas : le cache de préfixe du backend sert.
+    Rien quand le modèle le sait déjà : le dernier résultat est un refus
+    par limite (`refused`, son code d'erreur), ou finish_task vient de
+    noter l'issue de la tâche (finish_task.recorded lui dit de conclure)."""
+    task = finish_task.CURRENT.get()
+    if refused or (task is not None and task.outcome is not None):
+        return
     messages = chat_payload.get("messages")
     if not isinstance(messages, list):
         return
     for i in range(len(messages) - 1, -1, -1):
         msg = messages[i]
         if isinstance(msg, dict) and msg.get("role") == "tool":
-            # Déjà un refus par limite («Answer now») : le modèle le sait.
-            if isinstance(msg.get("content"), str) \
-                    and "is reached. Answer now" not in msg["content"]:
-                messages[i] = {**msg, "content":
-                               msg["content"] + "\n\n"
-                               + prompts.text("tool_loop.budget_spent")}
+            if isinstance(msg.get("content"), str):
+                spent = prompts.text("tool_loop.budget_spent_task") \
+                    if task is not None else prompts.text("tool_loop.budget_spent")
+                messages[i] = {**msg, "content": msg["content"] + "\n\n" + spent}
             return
 
 
@@ -244,6 +257,7 @@ async def hosted_loop(call: Call, request: Request, hosted, robinet, upstream,
             if not robinet.pending:
                 return      # tour sans appel hébergé : le robinet a clos
             handback = robinet.client_calls > 0
+            refused = False
             for pending in list(robinet.pending):
                 name = pending["name"]
                 count, cap = used, limit
@@ -276,6 +290,7 @@ async def hosted_loop(call: Call, request: Request, hosted, robinet, upstream,
                 while not await _settled(task, ping):
                     yield ping
                 result, task = task.result(), None
+                refused = result.error == "limit"
                 if known is not None:
                     provenance.learn(known, result, name)
                 ran += 1
@@ -317,7 +332,7 @@ async def hosted_loop(call: Call, request: Request, hosted, robinet, upstream,
                         >= hosted.cap(limits.get(name))
                 return used >= hosted.cap(limit)
             spent_out = [n for n in hosted.by_name if exhausted(n)]
-            if spent_out and _drop_exhausted(chat_payload, spent_out):
+            if spent_out and _drop_exhausted(chat_payload, spent_out, refused):
                 log.info("%s : limite d'appels atteinte, tour suivant sans "
                          "%s (model=%s)", call.endpoint, ", ".join(spent_out),
                          call.model_key)
