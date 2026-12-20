@@ -16,6 +16,8 @@ export function useChatCards({
     return {
       conv, live, ws: folders.get(conv.id) || null,
       vision: !!(modelEntry(conv.model) || {}).vision, download, signal,
+      running: () => streaming.value && !!current.value && current.value.id === conv.id,
+      latest: () => (current.value && current.value.id === conv.id ? current.value : conv),
     };
   }
 

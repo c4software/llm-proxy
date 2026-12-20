@@ -11,7 +11,7 @@
 */
 import { TOOL, FAMILY, PageTool, defineFamily, failure, refused, REFUSE, reasonOf, oneLine } from "../contract.js";
 import { hasMedia, imageName } from "./media.js";
-import { session, sharing, start, end, look, float } from "./screenshare.js";
+import { session, sharing, start, end, look, float, follow } from "./screenshare.js";
 import GuideCard from "./GuideCard.vue";
 import GuidePanel from "./GuidePanel.vue";
 
@@ -81,6 +81,7 @@ class ScreenLook extends PageTool {
     w.note = "";
     try {
       await start(ctx.conv.id);   // pendant le clic : le sélecteur part avant toute attente
+      follow(ctx);
     } catch (e) {
       w.note = e.name === "NotAllowedError" || e.name === "AbortError" ? "partage refusé ou annulé." : e.message;
       return null;
@@ -132,7 +133,9 @@ class ScreenGuide extends PageTool {
     const stopped = { result: `${lead} Mais ${NOT_SHARING}` };
     if (!sharing(ctx.conv && ctx.conv.id)) return stopped;
     try {
-      return await seen(lead, this.settings.max_side);
+      const got = await seen(lead, this.settings.max_side);
+      follow(ctx, w.instruction, action === "stuck");   // la réponse reprend d'ici
+      return got;
     } catch (e) {
       if (!sharing(ctx.conv && ctx.conv.id)) return stopped;   // coupé pendant la prise
       throw e;

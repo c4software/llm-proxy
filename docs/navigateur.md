@@ -247,7 +247,10 @@ cliquer ou de taper dans une autre application.
   l'étape s'affiche aussi dans une petite fenêtre qui reste au-dessus des
   autres applications, avec les mêmes boutons. Elle s'ouvre par le bouton
   *Ouvrir la fenêtre flottante* de la carte de l'étape, le navigateur
-  exigeant un clic ; fermée, elle se rouvre de même. Sur un partage de
+  exigeant un clic ; fermée, elle se rouvre de même. Entre deux étapes,
+  elle suit la réponse du modèle : l'étape faite, ce qu'il fait (il
+  réfléchit, regarde l'écran, utilise un outil), la fin du texte qu'il
+  écrit depuis l'étape, puis sa réponse quand il a fini. Sur un partage de
   l'écran entier, elle figure dans les images.
 - Si l'onglet du chat est en arrière-plan et que les notifications du chat
   sont activées, la consigne de chaque étape arrive aussi en notification.

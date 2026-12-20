@@ -146,6 +146,11 @@ export const FAMILY = Object.freeze(/** @type {const} */ ({
  * @property {AbortSignal} [signal]  levé quand l'utilisateur arrête la réponse : un
  *                              outil long s'arrête (les bacs suppriment leur cadre) ;
  *                              tools.run cesse de l'attendre de toute façon
+ * @property {() => boolean} [running]  une réponse du modèle est-elle en cours dans
+ *                              cette conversation (`conv`) ? (lue à tout moment, pas figée)
+ * @property {() => any} [latest]   cette conversation telle qu'elle est maintenant : celle
+ *                              qui a remplacé `conv` dans le magasin après une
+ *                              resynchronisation, si elle est affichée ; sinon `conv`
  */
 
 /** Le résultat d'un `run` : le texte pour le modèle, ou ce texte et ses

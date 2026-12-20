@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 
 const tools = await import("../../llm_proxy/ui/web/static/chat/tools/index.js");
 const { setWaker } = await import("../../llm_proxy/ui/web/static/chat/tools/device/notifications.js");
+const { activity } = await import("../../llm_proxy/ui/web/static/chat/tools/device/screenshare.js");
 
 const fn = (name, description) => ({ type: "function", function: { name, description,
   parameters: { type: "object", properties: {} } } });
@@ -257,6 +258,51 @@ withScreen("guidage : une étape répondue après la fin du partage le dit, sans
   const got = await tools.act(w, "done", ctxOf("g1"));
   assert.match(got.result, /partage d'écran est arrêté/);
   assert.equal(got.image, undefined);
+});
+
+withScreen("guidage : entre deux étapes, la fenêtre suit la réponse depuis l'étape faite, puis sa fin", async () => {
+  const m = { id: "a1", role: "assistant", content: "Avant. ", reasoning: "Pensée d'avant. ", tools: [] };
+  const conv = { id: "g1", messages: [{ role: "user", content: "aide-moi" }, m] };
+  let running = false;
+  const ctx = { conv, live: m, running: () => running };
+  await tools.act({ id: "call", name: "screen_look", args: {} }, "share", ctx);
+  running = true;
+  await tools.act(await step("g1", {}), "done", ctx);
+  assert.deepEqual(activity("reasoning"), { label: "Le modèle réfléchit…", text: "", busy: true,
+                                            last: "Cliquez ici", stuck: false }, "rien d'écrit depuis l'étape");
+  m.reasoning += "Le menu est ouvert.";
+  assert.equal(activity("reasoning").text, "Le menu est ouvert.", "la réflexion depuis l'étape seulement");
+  m.tools.push({ id: "t", name: "screen_look", status: "running" });
+  assert.equal(activity("reasoning").label, "Le modèle regarde l'écran…");
+  m.tools[0].status = "done";
+  m.content += "Voilà, c'est réglé.";
+  assert.equal(activity("content").text, "Voilà, c'est réglé.");
+  running = false;
+  m.final = "Voilà, c'est réglé.";
+  assert.deepEqual(activity("content"), { label: "Le modèle a terminé.", text: "Voilà, c'est réglé.", busy: false,
+                                          last: "Cliquez ici", stuck: false }, "fini : la réponse du dernier tour");
+  // Un nouveau message : sa réponse se suit depuis son début, sans l'étape d'avant.
+  running = true;
+  conv.messages.push({ role: "user", content: "et ensuite ?" },
+                     { id: "a2", role: "assistant", content: "", reasoning: "Je regarde.", tools: [] });
+  assert.deepEqual(activity("reasoning"), { label: "Le modèle réfléchit…", text: "Je regarde.", busy: true,
+                                            last: "", stuck: false });
+});
+
+withScreen("guidage : la fin d'une réponse est dite telle qu'elle est (bloqué, carte, interruption, rien de neuf)", async () => {
+  const m = { id: "a1", role: "assistant", content: "Avant.", reasoning: "", tools: [] };
+  const ctx = { conv: { id: "g1", messages: [m] }, live: m, running: () => false };
+  await tools.act({ id: "call", name: "screen_look", args: {} }, "share", ctx);
+  await tools.act(await step("g1", {}), "stuck", ctx);
+  for (const [fin, label, text, cas] of [
+    [{ waiting: { id: "q" } }, "Le modèle attend votre réponse dans le chat.", "", "une carte l'attend"],
+    [{ error: "Connexion interrompue : x" }, "La réponse s'est interrompue.", "Connexion interrompue : x", "erreur"],
+    [{ cut: "stream" }, "La réponse s'est interrompue.", "", "flux coupé"],
+    [{ final: "" }, "Le modèle a terminé.", "", "dernier tour sans texte : pas le texte d'avant"],
+  ]) {
+    Object.assign(m, { waiting: null, error: "", cut: "", final: undefined }, fin);
+    assert.deepEqual(activity("content"), { label, text, busy: false, last: "Cliquez ici", stuck: true }, cas);
+  }
 });
 
 // ── les fichiers produits par un bac (sandbox/files.js) ─────────────────
