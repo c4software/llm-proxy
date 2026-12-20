@@ -26,6 +26,13 @@ Le même tour sert aux RAPPELS (ui/reminder_turn.py) : `scheduled`, avec
 leur Origin (le marqueur des messages, où garder la conversation dédiée,
 le texte présenté au modèle).
 
+Un tour dans une conversation EXISTANTE (Origin.history : une tâche
+longue, un rappel qui y écrit) lit la réponse en flux et en range
+l'avancement dans la réponse « en cours » toutes les PROGRESS_SECONDS :
+texte, raisonnement et appels d'outils hébergés, à la forme de ceux de
+la page (Live) ; la page, qui relit une conversation changée, le montre
+au fil du tour.
+
 Deux messages d'un même webhook « toujours la même conversation » sont
 rangés l'un après l'autre. Les enregistrements suivent la révision de la
 conversation (conversations.py) : un autre onglet qui l'a changée
@@ -38,7 +45,8 @@ import contextlib
 from contextlib import asynccontextmanager
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import NamedTuple
 
@@ -68,6 +76,7 @@ _conv_locks: dict[tuple[str, str], list] = {}
 STREAM_WAIT = 600.0           # s : une réponse du navigateur attendue, au plus
 STREAM_POLL = 10.0            # s : entre deux regards
 STOPPED = "arrêtée"
+PROGRESS_SECONDS = 4.0        # s : l'avancement d'un tour rangé, au plus souvent
 
 
 class Origin(NamedTuple):
@@ -165,16 +174,149 @@ def _request(body: bytes) -> Request:
     return Request(scope, receive)
 
 
-async def complete(owner: str, hook: dict, body: dict) -> dict:
+@dataclass
+class Live:
+    """Une réponse lue au fil du flux de la page (SSE de
+    /ui/chat/completions), à la forme d'un message de la page : ce que
+    font chat/stream.js (take) et chat/turn.js (hostedCut). `tools` :
+    les appels d'outils hébergés (`x_hosted_tool`) ; `cuts` : où le texte
+    s'interrompt pour eux."""
+    content: str = ""
+    reasoning: str = ""
+    tools: list = field(default_factory=list)
+    cuts: list = field(default_factory=list)
+    sources: list = field(default_factory=list)
+    usage: dict | None = None
+    finish: str = ""
+    error: str = ""
+    status: int | None = None
+    changed: bool = False         # ce qui s'affiche a changé depuis le dernier avancement
+
+    def take(self, doc: dict) -> None:
+        err = doc.get("error")
+        if err:
+            self.error = err if isinstance(err, str) else \
+                str((err.get("message") if isinstance(err, dict) else "") or "erreur du proxy")
+            code = err.get("code") if isinstance(err, dict) else None
+            self.status = code if isinstance(code, int) and not isinstance(code, bool) else 0
+            return
+        if isinstance(doc.get("usage"), dict):
+            self.usage = doc["usage"]
+        for choice in doc.get("choices") or []:
+            d = choice.get("delta") if isinstance(choice, dict) else None
+            if not isinstance(d, dict):
+                continue
+            if isinstance(d.get("content"), str) and d["content"]:
+                self.content += d["content"]
+                self.changed = True
+            thought = d.get("reasoning_content") or d.get("reasoning")
+            if isinstance(thought, str) and thought:
+                self.reasoning += thought
+                self.changed = True
+            ev = d.get("x_hosted_tool")
+            if isinstance(ev, dict):
+                self.changed = True
+                known = next((t for t in self.tools if t.get("id") == ev.get("id")), None)
+                if known is not None:
+                    known.update(ev)
+                else:
+                    self.tools.append(dict(ev))
+                    self._cut()
+            for a in d.get("annotations") or []:
+                cite = a.get("url_citation") if isinstance(a, dict) else None
+                if isinstance(cite, dict) and cite.get("url") \
+                        and not any(s["url"] == cite["url"] for s in self.sources):
+                    self.sources.append({"url": cite["url"], "title": cite.get("title") or cite["url"]})
+                    self.changed = True
+            if choice.get("finish_reason"):
+                self.finish = choice["finish_reason"]
+
+    def _cut(self) -> None:
+        """Un appel de plus : la coupure du texte avant lui (hostedCut),
+        en unités UTF-16 comme les longueurs de la page."""
+        here = {"reasoningEnd": _js_len(self.reasoning), "contentEnd": _js_len(self.content),
+                "toolsEnd": len(self.tools)}
+        last = self.cuts[-1] if self.cuts else None
+        if last and last["reasoningEnd"] == here["reasoningEnd"] \
+                and last["contentEnd"] == here["contentEnd"] \
+                and last["toolsEnd"] == here["toolsEnd"] - 1:
+            last["toolsEnd"] = here["toolsEnd"]
+        else:
+            self.cuts.append(here)
+
+    def shown(self) -> dict:
+        """Ce qu'un message de la page en garde."""
+        return {"content": self.content, "reasoning": self.reasoning,
+                "tools": self.tools, "cuts": self.cuts, "sources": self.sources}
+
+
+def _js_len(text: str) -> int:
+    """La longueur d'un texte pour la page (String.length : unités UTF-16)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+async def _read(response: StreamingResponse,
+                progress: Callable[[Live], Awaitable[bool]] | None) -> dict:
+    """Le flux de la page lu jusqu'au bout ; `progress(live)` au plus
+    toutes les PROGRESS_SECONDS, quand ce qui s'affiche a changé. Un corps
+    qui n'est pas un flux (un backend qui ignore `stream`) : lu comme une
+    réponse entière."""
+    live, buf, raw = Live(), b"", bytearray()
+    seen = False
+    last = time.monotonic()
+
+    def lines(text: bytes) -> None:
+        nonlocal seen
+        for line in text.split(b"\n"):
+            line = line.strip()
+            if not line.startswith(b"data:"):
+                continue
+            seen = True
+            try:
+                doc = json.loads(line[5:])
+            except ValueError:            # [DONE], ou un morceau illisible
+                continue
+            if isinstance(doc, dict):
+                live.take(doc)
+
+    async for chunk in response.body_iterator:
+        chunk = chunk if isinstance(chunk, bytes) else chunk.encode()
+        if not seen:
+            raw += chunk
+        buf += chunk
+        head, _, buf = buf.rpartition(b"\n")
+        lines(head)
+        if progress is not None and live.changed and time.monotonic() - last >= PROGRESS_SECONDS:
+            last = time.monotonic()
+            if await progress(live):
+                live.changed = False
+    lines(buf)
+    if response.background is not None:
+        await response.background()
+    if not seen:
+        return _whole(response.status_code, bytes(raw))
+    if live.error:
+        return {"error": live.error, "status": live.status, **live.shown()}
+    return {**live.shown(), "whole": live.content, "usage": live.usage,
+            "cut": "length" if live.finish == "length" else "", "error": ""}
+
+
+async def complete(owner: str, hook: dict, body: dict,
+                   progress: Callable[[Live], Awaitable[bool]] | None = None) -> dict:
     """Le corps chat/completions envoyé comme par la page, au nom du
     créateur (_act_as, posé avant) → {content, whole, reasoning, usage,
     sources, cut, error, status} ; `status` : celui d'un échec (0 :
-    panne)."""
+    panne). En flux (`body["stream"]`), aussi `tools` et `cuts` (Live),
+    et `progress(live)` reçoit l'avancement en route (→ vrai s'il est
+    rangé ; sinon il sera redonné)."""
     # Le tour est mené sans navigateur : l'outil `reminder` n'y programme rien.
     reminder.HEADLESS.set(True)
     request = _request(json.dumps(body, ensure_ascii=False).encode())
     request.state.owner = owner
     response = await chat(request, page=True)
+    if body.get("stream") and isinstance(response, StreamingResponse) \
+            and response.status_code < 400:
+        return await _read(response, progress)
     if isinstance(response, StreamingResponse):
         raw = b"".join([c if isinstance(c, bytes) else c.encode()
                         async for c in response.body_iterator])
@@ -182,15 +324,19 @@ async def complete(owner: str, hook: dict, body: dict) -> dict:
         raw = bytes(response.body or b"")
     if response.background is not None:
         await response.background()
+    return _whole(response.status_code, raw)
+
+
+def _whole(status: int, raw: bytes) -> dict:
+    """Une réponse entière (hors flux) de la page → le dict de complete."""
     try:
         j = json.loads(raw)
     except ValueError:
         j = None
-    if response.status_code >= 400 or not isinstance(j, dict) or "choices" not in j:
+    if status >= 400 or not isinstance(j, dict) or "choices" not in j:
         err = j.get("error") if isinstance(j, dict) else None
-        message = (err.get("message") if isinstance(err, dict) else err) or \
-            f"HTTP {response.status_code}"
-        return {"error": str(message), "status": response.status_code}
+        message = (err.get("message") if isinstance(err, dict) else err) or f"HTTP {status}"
+        return {"error": str(message), "status": status}
     choice = (j.get("choices") or [{}])[0] or {}
     msg = choice.get("message") or {}
     sources = []
@@ -279,6 +425,29 @@ def _replace(owner: str, cid: str, question: str, message: dict) -> bool:
     raise conversations.HistoryError("conversation modifiée sans cesse ailleurs", 409)
 
 
+def _show(owner: str, cid: str, message: dict) -> bool:
+    """L'avancement d'une réponse « en cours » (même id que `message`) :
+    rangé sur la révision lue, si elle l'est encore — jamais ajouté, jamais
+    sur une réponse déjà rangée, et une révision concurrente l'emporte (le
+    tour rangera la suite). → vrai s'il est rangé. BLOQUANT."""
+    doc = conversations.get(owner, cid)
+    if doc is None:
+        return False
+    base = doc.pop("rev", 0)
+    msgs = doc.get("messages") or []
+    i = next((i for i, m in enumerate(msgs)
+              if isinstance(m, dict) and m.get("id") == message["id"]), None)
+    if i is None or not msgs[i].get("serverTurn"):
+        return False
+    msgs[i] = message
+    doc["updated"] = _now()
+    try:
+        conversations.save(owner, cid, doc, base)
+    except conversations.Conflict:
+        return False
+    return True
+
+
 def _messages(hook: dict, doc: dict | None, text: str) -> list[dict]:
     """L'échange envoyé au modèle : le prompt système (du webhook, sinon de
     la conversation) et le seul message reçu — jamais l'historique."""
@@ -311,9 +480,13 @@ async def _sees_images(model: str) -> bool:
     return backend is not None and await accepts_images(backend, model[len(backend.name) + 1:])
 
 
-def _body(doc: dict, model: str, messages: list[dict], tool_types: list[str]) -> dict:
-    body = {"model": model, "stream": False, "messages": messages,
+def _body(doc: dict, model: str, messages: list[dict], tool_types: list[str],
+          stream: bool = False) -> dict:
+    body = {"model": model, "stream": stream, "messages": messages,
             **chat_history.options(doc)}
+    if stream:
+        # L'usage du tour, comme la page le demande (sa jauge de contexte).
+        body["stream_options"] = {"include_usage": True}
     if tool_types:
         body["tools"] = [{"type": t} for t in tool_types]
     return body
@@ -322,16 +495,17 @@ def _body(doc: dict, model: str, messages: list[dict], tool_types: list[str]) ->
 NO_MODEL = "aucun modèle : le webhook n'en nomme pas, ni [ui].chat_model"
 
 
-async def _ask(owner: str, hook: dict, model: str, body, kind: str = "webhook") -> dict:
+async def _ask(owner: str, hook: dict, model: str, body, kind: str = "webhook",
+               progress: Callable[[Live], Awaitable[bool]] | None = None) -> dict:
     """La réponse du modèle (complete), ou {"error"} : pas de modèle, panne.
     `body` : une fonction qui fabrique le corps (elle peut lever, la panne
-    est dite pareil)."""
+    est dite pareil) ; `progress` : voir complete."""
     if not model:
         return {"error": NO_MODEL}
     source = stats.SOURCE.set(kind)      # webhook, reminder ou task
     try:
         await _act_as(owner, hook)
-        return await complete(owner, hook, await body())
+        return await complete(owner, hook, await body(), progress)
     except Exception as exc:
         log.exception("%s %s : appel du modèle en échec", kind, hook["id"])
         return {"error": f"panne : {exc}", "status": 0}
@@ -462,12 +636,24 @@ async def _in_conversation(owner: str, hook: dict, text: str, meta: dict,
         wanted = own if origin.history and own is not None else \
             own or inherited.get("tools") or []
         return _body(inherited, model, msgs,
-                     list(dict.fromkeys(declarable(wanted) + list(origin.tools))))
+                     list(dict.fromkeys(declarable(wanted) + list(origin.tools))),
+                     stream=origin.history)
+
+    async def progress(live: Live) -> bool:
+        """L'avancement rangé dans la réponse « en cours » → vrai s'il
+        l'est : rien de bloquant pour le tour (une révision concurrente :
+        le suivant)."""
+        try:
+            return await asyncio.to_thread(_show, owner, cid, {**pending, **live.shown()})
+        except Exception as exc:          # la base : le tour continue, sa fin sera rangée
+            log.warning("%s %s : avancement non rangé (%s)", origin.kind, hook["id"], exc)
+            return False
 
     try:
         if dedicated:
             await asyncio.to_thread(origin.keep, owner, hook["id"], cid)
-        got = await _ask(owner, hook, model, body, origin.kind)
+        got = await _ask(owner, hook, model, body, origin.kind,
+                         progress if origin.history else None)
     except asyncio.CancelledError:
         await _to_the_end(_settle(owner, cid, question["id"], stopped(), []))
         raise
@@ -477,6 +663,7 @@ async def _in_conversation(owner: str, hook: dict, text: str, meta: dict,
     whole = origin.history and got.get("whole")
     answer = {**pending, "content": (whole or got.get("content")) or "",
               "reasoning": got.get("reasoning") or "", "sources": got.get("sources") or [],
+              "tools": got.get("tools") or [], **({"cuts": got["cuts"]} if got.get("cuts") else {}),
               "usage": got.get("usage"), "error": got.get("error") or "",
               # En secondes, comme la page (une durée nulle se lirait « en cours »).
               "duration": max(0.001, (_now() - started) / 1000),
@@ -511,7 +698,8 @@ async def _settle(owner: str, cid: str, question: str, answer: dict, errors: lis
     except conversations.HistoryError as exc:
         errors.append(f"réponse non rangée : {exc}")
         short = {**answer, "content": "", "reasoning": "", "sources": [], "usage": None,
-                 "error": f"réponse non rangée : {exc}"}
+                 "tools": [], "error": f"réponse non rangée : {exc}"}
+        short.pop("cuts", None)
     try:
         await asyncio.to_thread(_replace, owner, cid, question, short)
     except conversations.HistoryError:

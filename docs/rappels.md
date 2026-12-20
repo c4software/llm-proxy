@@ -142,7 +142,9 @@ Dans une conversation à lui, le modèle ne reçoit que la consigne, sans
 prompt système ni historique : elle doit se suffire.
 
 Dans les deux cas, la question et la réponse s'ajoutent à la conversation,
-et la réponse part aussi au webhook sortant choisi. Quatre rappels au plus
+et la réponse part aussi au webhook sortant choisi. Dans la conversation
+d'origine, la réponse se remplit au fil de l'eau, comme celle d'une
+[tâche longue](taches.md#dans-le-chat). Quatre rappels au plus
 sont menés en même temps (l'attente d'une réponse de la page n'en occupe
 pas la place), et un rappel n'a qu'un passage à la fois : une
 occurrence qui arrive pendant le précédent est notée en échec.

@@ -6,11 +6,13 @@ le backend (relaying.send_upstream) est remplacé ; l'horloge de la boucle
 (task_turn.now) et son attente (task_turn.pause) sont posées par le test."""
 
 import asyncio
+import copy
 import json
 
 import pytest
 
-from fakes import KEY, FakeUpstream, bearer, chat_doc, everywhere, go, hosted_chat, login
+from fakes import (KEY, FakeUpstream, bearer, chat_doc, chunk, everywhere, go, hosted_chat,
+                   login, stream, tool_call, usage)
 
 from llm_proxy import prompts, tools
 from llm_proxy.access import auth
@@ -234,6 +236,44 @@ def test_un_budget_d_outils_epuise_renvoie_au_tour_suivant(loop, monkeypatch):
     assert spent.endswith(prompts.text("tool_loop.budget_spent_task")), spent
     assert recorded == prompts.text("finish_task.recorded"), recorded
     assert all("tools" not in loop.sent[i] for i in (1, 3, 5))
+
+
+def test_l_avancement_d_un_tour_est_range_pendant_le_tour(loop, monkeypatch):
+    """Pendant un tour, la réponse « en cours » reçoit au fil du flux le
+    texte déjà écrit et les appels d'outils hébergés (en cours, puis
+    finis), à la forme de ceux de la page ; la réponse rangée à la fin les
+    garde, avec la coupure du texte avant l'outil (en unités UTF-16, comme
+    la page) et l'usage du tour."""
+    monkeypatch.setattr(webhook_turn, "PROGRESS_SECONDS", 0)
+    seen, real = [], conversations.save
+
+    def spy(owner, cid, doc, *rest, **kw):
+        last = (doc.get("messages") or [{}])[-1]
+        if last.get("serverTurn"):
+            seen.append(copy.deepcopy(last))
+        return real(owner, cid, doc, *rest, **kw)
+    monkeypatch.setattr(conversations, "save", spy)
+    save_conv(A)
+    loop.replies = replies(
+        stream(chunk({"content": "Je regarde l'heure 🕐."}), tool_call(0, "call_c", "clock", "{}"),
+               chunk(finish="tool_calls")),
+        stream(chunk({"content": "Il est tard."}), chunk(finish="stop"), usage(40, 5)),
+        finish(), text("Fini."), finish(summary="Vérifiée."), text("Ok."))
+    t = new()
+    loop.run(t)
+    assert tasks.get(A, t["id"])["status"] == "done"
+    shown = [(m["content"], [(c["name"], c["status"]) for c in m.get("tools") or []])
+             for m in seen]
+    assert ("Je regarde l'heure 🕐.", [("clock", "running")]) in shown, shown
+    assert ("Je regarde l'heure 🕐.", [("clock", "done")]) in shown, shown
+    first = conversations.get(A, CID)["messages"][1]
+    assert first["content"].startswith("Je regarde l'heure 🕐.") \
+        and first["content"].endswith("Il est tard.")
+    assert [(c["name"], c["status"]) for c in first["tools"]] == [("clock", "done")]
+    assert first["cuts"] == [{"reasoningEnd": 0, "contentEnd": len("Je regarde l'heure .") + 2,
+                              "toolsEnd": 1}], "🕐 : deux unités UTF-16"
+    assert first["usage"]["completion_tokens"] == 5
+    assert not first.get("serverTurn")
 
 
 def test_echeance_et_plafond_de_tours_clos_la_tache_incomplete(loop, monkeypatch):

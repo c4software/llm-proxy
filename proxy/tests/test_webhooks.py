@@ -434,9 +434,9 @@ def during_the_turn(monkeypatch, then) -> None:
     réponse « en cours » déjà rangées."""
     real = webhook_turn.complete
 
-    async def spy(owner, hook, body):
+    async def spy(owner, hook, body, *rest):
         then(body)
-        return await real(owner, hook, body)
+        return await real(owner, hook, body, *rest)
     monkeypatch.setattr(webhook_turn, "complete", spy)
 
 

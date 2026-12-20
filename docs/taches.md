@@ -93,9 +93,13 @@ Une tâche ne reprend pas après un redémarrage du proxy : elle passe
 ## Dans le chat
 
 Pendant une tâche, la conversation affiche un bandeau : temps restant,
-bouton *Arrêter*. La saisie y est bloquée : le proxy refuse aussi d'y
-enregistrer un message ou une modification (`409`, type `task_running`).
-Arrêter la tâche range sa réponse en cours comme interrompue.
+bouton *Arrêter*. La réponse du tour en cours se remplit au fil de l'eau :
+le proxy y range toutes les 4 secondes au plus le texte déjà écrit, le
+raisonnement et les appels d'outils (en cours, puis finis avec un aperçu du
+résultat) ; la page la relit toutes les 3 secondes. La saisie y est
+bloquée : le proxy refuse aussi d'y enregistrer un message ou une
+modification (`409`, type `task_running`). Arrêter la tâche range sa
+réponse en cours comme interrompue.
 
 ## Routes
 
