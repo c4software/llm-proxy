@@ -66,9 +66,9 @@ La réponse est rangée entière dans la conversation : le tour suivant
 retrouve les appels d'outils et le bac de `code_execution` du précédent.
 Seuls les échanges d'outils des `[tasks].full_rounds` derniers tours
 (2 par défaut) sont renvoyés entiers au modèle ; ceux des tours plus
-anciens le sont condensés : de chaque résultat ou long argument d'outil,
-il ne reçoit que les 500 premiers caractères et la taille du reste. Les
-fichiers du bac, eux, restent entiers.
+anciens le sont condensés : d'un résultat d'outil, ou d'une chaîne de ses
+arguments, de plus de 1000 caractères, il ne reçoit que les 500 premiers
+et la taille du reste. Les fichiers du bac, eux, restent entiers.
 
 La première fois que le modèle dit la tâche finie, le proxy lui demande de
 la vérifier (relire, tester, chercher ce qui manque) avant de l'accepter :
@@ -104,7 +104,9 @@ Pendant une tâche, la conversation affiche un bandeau : temps restant,
 bouton *Arrêter*. La réponse du tour en cours se remplit au fil de l'eau :
 le proxy y range toutes les 4 secondes au plus le texte déjà écrit, le
 raisonnement et les appels d'outils (en cours, puis finis avec un aperçu du
-résultat) ; la page la relit toutes les 3 secondes. La saisie y est
+résultat) ; la page la relit toutes les 3 secondes. Tant qu'elle est
+vide, elle indique « relecture du contexte (≈ N tokens) » : le modèle relit
+l'historique avant d'écrire. La saisie y est
 bloquée : le proxy refuse aussi d'y enregistrer un message ou une
 modification (`409`, type `task_running`). Arrêter la tâche range sa
 réponse en cours comme interrompue.

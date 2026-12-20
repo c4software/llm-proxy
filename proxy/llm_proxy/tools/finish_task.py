@@ -9,6 +9,7 @@ ou la fin de la tâche.
 `clock` lit aussi CURRENT : l'échéance et le temps restant.
 """
 
+import math
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -35,8 +36,10 @@ CURRENT: ContextVar[Current | None] = ContextVar("task", default=None)
 
 def left(seconds: float) -> str:
     """Le temps restant avant l'échéance, écrit comme la page
-    (chat/useChatTasks.js, minutesText) : « 45 min », « 3 h 12 »."""
-    minutes = max(0, int(seconds // 60))
+    (chat/useChatTasks.js, minutesText) : « 45 min », « 3 h 12 », arrondi
+    à la minute supérieure des secondes entières restantes (« 0 min »
+    seulement à l'échéance)."""
+    minutes = max(0, math.ceil(math.floor(seconds) / 60))
     return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60:02d}"
 
 

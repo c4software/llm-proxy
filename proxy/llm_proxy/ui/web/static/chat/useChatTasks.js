@@ -38,9 +38,11 @@ export function minutesOf(text) {
 }
 
 /** Des minutes écrites comme le proxy les écrit (finish_task.left) :
- * « 45 min », « 3 h 12 ». @param {number} minutes */
+ * « 45 min », « 3 h 12 », arrondies à la minute supérieure (« 0 min »
+ * seulement à l'échéance). Le temps restant y arrive en secondes entières,
+ * comme côté proxy. @param {number} minutes */
 export function minutesText(minutes) {
-  const m = Math.max(0, Math.floor(minutes));
+  const m = Math.max(0, Math.ceil(minutes));
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
 }
 
@@ -59,7 +61,7 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
   const runningIn = (cid) => list.value.find((t) => t.status === "running" && t.conversation === cid) || null;
   const running = computed(() => (current.value && runningIn(current.value.id)) || null);
   const left = computed(() => (running.value
-    ? minutesText((running.value.deadline * 1000 - now.value) / 60000) : ""));
+    ? minutesText(Math.floor(running.value.deadline - now.value / 1000) / 60) : ""));
 
   /** @param {any} e */
   function failed(e) {

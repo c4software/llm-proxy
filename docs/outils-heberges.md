@@ -395,7 +395,9 @@ Le client renvoie son historique **sans** les appels hébergés. Le proxy les
 **retrouve tant que sa mémoire les garde** (`[chat].memory`, actif par
 défaut) : l'échange caché (messages `tool_calls` et `tool` tels que reçus par
 le backend) est réinséré juste avant la réponse qu'il a produite. Le modèle
-relit ce qu'il avait lu ; le cache de préfixe du backend sert.
+relit ce qu'il avait lu ; le cache de préfixe du backend sert. Dans une
+[tâche longue](taches.md#un-tour), les échanges des tours anciens sont
+réinsérés condensés.
 
 La conversation est reconnue **à son contenu** (condensé des messages envoyés,
 rôles, textes, identifiants d'appels, et de la réponse finale). Conditions :

@@ -542,7 +542,7 @@ const ChatPanel = {
     function send() {
       const c = current.value;
       if (!canSend.value) return;
-      // /task <minutes> <consigne> : une tâche longue, menée par le proxy.
+      // /task <durée> <consigne> : une tâche longue, menée par le proxy.
       if (props.session.tasks && /^\/task\b/i.test(draft.value.trim()) && !pending.value.length) {
         if (streaming.value) { status.value = "La tâche attendra la fin de la réponse : /task ensuite."; return; }
         const text = draft.value;

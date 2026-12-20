@@ -23,7 +23,8 @@ function stubFetch(reply) {
 }
 
 const T = { id: "t1", conversation: "c1", prompt: "Fais f().", status: "running",
-            deadline: Date.now() / 1000 + 20 * 60 };
+            // L'échéance que la route rend, arrondie à la seconde : jusqu'à 0,5 s en avance.
+            deadline: Date.now() / 1000 + 20 * 60 + 0.4 };
 
 test("/task lance la tâche après l'enregistrement ; elle bloque jusqu'à son issue", async () => {
   let list = [];
@@ -52,7 +53,7 @@ test("/task lance la tâche après l'enregistrement ; elle bloque jusqu'à son i
       { conversation: "c1", prompt: "Fais f().", minutes: 20, model: "essai/m" }]);
     assert.deepEqual(order, ["persist", "post"], "la conversation enregistrée d'abord");
     assert.equal(t.running.value.id, "t1");
-    assert.match(t.left.value, /^(19|20) min$/, t.left.value);
+    assert.equal(t.left.value, "20 min", "arrondi à la minute supérieure");
     current.value = { id: "c2", messages: [] };
     assert.equal(t.running.value, null, "une autre conversation reste libre");
     current.value = { id: "c1", messages: [] };
@@ -63,7 +64,8 @@ test("/task lance la tâche après l'enregistrement ; elle bloque jusqu'à son i
 });
 
 test("la durée de /task s'écrit en minutes ou en heures, et se lit de même", () => {
-  for (const [minutes, text] of [[45.9, "45 min"], [192, "3 h 12"], [1500, "25 h 00"], [-3, "0 min"]]) {
+  for (const [minutes, text] of [[45.1, "46 min"], [59.01, "1 h 00"], [0.01, "1 min"], [0, "0 min"], [192, "3 h 12"],
+    [1500, "25 h 00"], [-3, "0 min"]]) {
     assert.equal(minutesText(minutes), text, String(minutes));
   }
   for (const [text, minutes] of [["90", 90], ["3h", 180], ["2h30", 150], ["2H05", 125], ["1h0", 60]]) {

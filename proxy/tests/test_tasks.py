@@ -165,7 +165,8 @@ def test_finish_task_et_l_echeance_n_existent_que_dans_une_tache(monkeypatch):
     async def later(seconds):
         finish_task.CURRENT.set(finish_task.Current(deadline=T0 + seconds))
         return (await clock.TOOL.run({}, call)).text
-    for seconds, left in ((3 * 3600 + 12 * 60 + 30, "3 h 12"), (59 * 60 + 59, "59 min"), (-5, "0 min")):
+    for seconds, left in ((3 * 3600 + 12 * 60, "3 h 12"), (58 * 60 + 30, "59 min"),
+                          (59 * 60 + 1, "1 h 00"), (1, "1 min"), (0.5, "0 min"), (-5, "0 min")):
         text = go(later(seconds))
         assert f"({left} left)" in text, (seconds, text)
 
