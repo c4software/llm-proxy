@@ -1,8 +1,8 @@
 // @ts-check
 /*
-  Les PROMPTS de la page : les textes qu'elle ajoute aux messages envoyés
-  au modèle (le résumé d'une conversation compactée, l'état du moment des
-  outils, le protocole de Gemini Nano). Ils viennent du catalogue du proxy
+  Les PROMPTS de la page : les textes qu'elle remplit elle-même (le résumé
+  d'une conversation compactée, pour estimer le contexte ; l'état du
+  moment des outils ; le protocole de Gemini Nano). Ils viennent du catalogue du proxy
   (prompts/, modifiables par l'admin) avec /ui/session (`chat.prompts`),
   variables non remplies : la page les remplit ici.
 

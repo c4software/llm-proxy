@@ -24,7 +24,7 @@ from llm_proxy.surfaces import tool_loop
 from llm_proxy.surfaces import responses_api as R
 from llm_proxy.upstream import backends
 from llm_proxy import tools
-from llm_proxy.tools import web_fetch, web_search
+from llm_proxy.tools import clock, web_fetch, web_search
 
 
 def fn(name, **extra):
@@ -759,6 +759,45 @@ def test_stream_hosted_calls_span_upstream_turns():
         "total_tokens": 207}
     assert t.tokens(0) == (450, 22, True) and t.cached() == 290
     assert t.finalize() == b"" and t.fail("trop tard") == b""
+
+
+def test_clock_rendu_en_clock_call_sans_evenement_de_recherche_puis_rejoue(monkeypatch):
+    """`{"type": "clock"}` : l'appel se rend en élément `clock_call` (`cc_…`),
+    ouvert puis clos, sans `searching` ; au tour suivant, le client le
+    renvoie et le modèle retrouve l'heure lue (mémoire des résultats)."""
+    monkeypatch.setattr(clock, "now", lambda: 1_797_771_792)
+    hosted = tools.Hosted(tools=[clock.TOOL], memory=tools.Memory(8, 60))
+    request = {"model": "b/m", "input": [user("Quelle heure ?")],
+               "tools": [{"type": "clock"}]}
+    out, ctx = R.to_chat(request, hosted=hosted)
+    assert [t["function"]["name"] for t in out["tools"]] == ["clock"]
+    t = R.Translator(200, "text/event-stream", ctx)
+    ev = turn(t, tool_call(0, "call_c", "clock", "{}"), chunk(finish="tool_calls"))
+    item = ev[-2]["item"]
+    assert [e["type"] for e in ev[-2:]] == ["response.output_item.added",
+                                           "response.clock_call.in_progress"]
+    assert item["type"] == "clock_call" and item["id"].startswith("cc_")
+    result = asyncio.run(clock.TOOL.run({}, tools.Call()))
+    done = events(t.resolve(t.pending[0], result))
+    assert [e["type"] for e in done] == ["response.clock_call.completed",
+                                         "response.output_item.done"]
+    assert done[1]["item"]["action"] == {"type": "clock", "timezone": "UTC"}
+    replay = {**request, "input": request["input"] + [done[1]["item"], user("Et donc ?")]}
+    messages = R.to_chat(replay, hosted=hosted)[0]["messages"]
+    call = messages[-3]["tool_calls"][0]
+    assert call["function"]["name"] == "clock"
+    assert messages[-2] == {"role": "tool", "tool_call_id": call["id"], "content": result.text}
+    # La mémoire perdue (redémarrage) : l'appel reste à sa place, son résultat expiré.
+    hosted.memory.clear()
+    messages = R.to_chat(replay, hosted=hosted)[0]["messages"]
+    assert messages[-3]["tool_calls"][0]["function"]["name"] == "clock"
+    assert messages[-2]["content"] == hosted.expired
+    # Sans flux, la réponse JSON nomme l'élément de même.
+    json_t = R.Translator(200, "application/json", ctx)
+    feed(json_t, chat_doc({"content": None, "tool_calls": [{"id": "call_c", "type": "function",
+                           "function": {"name": "clock", "arguments": "{}"}}]},
+                          "tool_calls", 10, 2))
+    assert json_t.pending and json_t.pending[0]["item_id"].startswith("cc_")
 
 
 def replayed(item_id, action):

@@ -53,6 +53,7 @@ from .ui import (
     voice_routes,
     webhook_routes,
     reminder_routes,
+    task_routes,
 )
 
 app = FastAPI(title="albert-proxy", lifespan=lifespan)
@@ -87,7 +88,7 @@ for module in (endpoints, omarchy, usage_api, agent_usage, static_files, dashboa
                conversation_routes, voice_routes, config_view, health, tool_routes,
                linux_relay, webhook_routes, reminder_routes, repo_routes, mcp_routes,
                backend_routes, music_routes,
-               runtime_routes, extension_routes, prompt_routes, run_routes):
+               runtime_routes, extension_routes, prompt_routes, run_routes, task_routes):
     app.include_router(module.router)
 
 

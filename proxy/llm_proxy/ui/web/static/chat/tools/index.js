@@ -443,28 +443,3 @@ export async function fileContent(f) {
   return t ? t.fileContent(source.ref) : null;
 }
 
-/** Ce qu'une réponse a fait avec les outils, pour l'historique renvoyé au
- * modèle : chaque étape, un message assistant à `tool_calls` puis un
- * message `tool` par appel ; une image rendue par un outil suit, dans un
- * message de l'utilisateur (tous les backends le lisent). Rejoué tel
- * qu'il a été vu, réponse en cours ou passée : l'historique est en ajout
- * seul (contract.js) ; un contenu périmé depuis, la version actuelle le
- * dit (`state`, read_artifact, shell_read).
- * @param {any[]} steps */
-export function stepMessages(steps) {
-  const out = [];
-  for (const step of steps || []) {
-    const calls = step.calls;
-    out.push({ role: "assistant", content: step.content || null,
-      tool_calls: calls.map((c) => ({ id: c.id, type: "function",
-        function: { name: c.name, arguments: c.arguments || "{}" } })) });
-    for (const c of calls) out.push({ role: "tool", tool_call_id: c.id, content: c.result });
-    const images = step.calls.filter((c) => c.image);
-    if (images.length) {
-      out.push({ role: "user", content: [
-        { type: "text", text: "Image(s) rendue(s) par " + images.map((c) => c.name).join(", ") + " :" },
-        ...images.map((c) => ({ type: "image_url", image_url: { url: c.image } }))] });
-    }
-  }
-  return out;
-}

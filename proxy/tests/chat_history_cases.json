@@ -1,5 +1,5 @@
 {
- "note": "Cas partagés : api.js (proxy/wasm/tests/api.test.mjs) et ui/chat_history.py (tests/test_reminders.py) rendent ces messages, à l'octet près.",
+ "note": "Les cas de ui/chat_history.py (tests/test_chat_history.py) : les messages (`cases`) et les réglages de requête (`options`) tirés d'une conversation.",
  "cases": [
   {
    "name": "prompt système, état joint quand il change, réponse en erreur non rejouée, pièces jointes",
@@ -263,6 +263,82 @@
      "content": "c"
     }
    ]
+  }
+ ],
+ "options": [
+  {
+   "name": "rien de réglé",
+   "conv": {
+    "temperature": null,
+    "reasoning": "auto"
+   },
+   "expected": {}
+  },
+  {
+   "name": "réglage absent",
+   "conv": {},
+   "expected": {}
+  },
+  {
+   "name": "température, réflexion haute",
+   "conv": {
+    "temperature": 0.7,
+    "reasoning": "high"
+   },
+   "expected": {
+    "temperature": 0.7,
+    "reasoning_effort": "high"
+   }
+  },
+  {
+   "name": "température nulle (la borne basse)",
+   "conv": {
+    "temperature": 0
+   },
+   "expected": {
+    "temperature": 0
+   }
+  },
+  {
+   "name": "température entière, réflexion basse",
+   "conv": {
+    "temperature": 1,
+    "reasoning": "low"
+   },
+   "expected": {
+    "temperature": 1,
+    "reasoning_effort": "low"
+   }
+  },
+  {
+   "name": "réflexion coupée",
+   "conv": {
+    "temperature": "",
+    "reasoning": "none"
+   },
+   "expected": {
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   }
+  },
+  {
+   "name": "température écrite en texte, niveau inconnu",
+   "conv": {
+    "temperature": "0.5",
+    "reasoning": "xhigh"
+   },
+   "expected": {}
+  },
+  {
+   "name": "température booléenne",
+   "conv": {
+    "temperature": true,
+    "reasoning": "medium"
+   },
+   "expected": {
+    "reasoning_effort": "medium"
+   }
   }
  ]
 }

@@ -20,9 +20,9 @@ from .access import accounts, auth, fairshare, oidc
 from .access.auth import account_owner
 from .core import config, config_file, reload
 from .core.settings import EXEMPT_SUFFIXES, is_exempt, log
-from .storage import files, stats, webhooks
+from .storage import files, stats, tasks, webhooks
 from .surfaces import anthropic_api, chat_api, responses_api
-from .ui import music, reminder_turn, run_routes
+from .ui import music, reminder_turn, run_routes, task_turn
 from .upstream import quotas
 from .upstream.backends import (BACKENDS, close_clients, open_clients, refresh, served,
                                 watch_quotas)
@@ -329,6 +329,10 @@ async def lifespan(app: FastAPI):
     sweep = asyncio.create_task(tools.webcache.sweep())
     # Les rappels (tools/reminder.py) : leur déclenchement, sans navigateur.
     due = asyncio.create_task(reminder_turn.loop()) if tools.reminder.TOOL.enabled else None
+    # Les tâches longues restées en cours (le proxy s'est arrêté pendant
+    # elles) : interrompues, à chaque démarrage.
+    if tasks.ENABLED and (n := await asyncio.to_thread(tasks.interrupt_running)):
+        log.info("tâches longues interrompues par le redémarrage : %d", n)
     # Les courses du chat de la page : arrêt de celles sans lecteur, oubli
     # des finies.
     courses = asyncio.create_task(run_routes.sweep_loop())
@@ -344,6 +348,7 @@ async def lifespan(app: FastAPI):
     sweep.cancel()
     courses.cancel()
     run_routes.stop_all()
+    await task_turn.stop_all()
     if due:
         due.cancel()
         reminder_turn.stop()

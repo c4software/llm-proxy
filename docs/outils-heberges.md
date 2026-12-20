@@ -95,9 +95,10 @@ Le schéma de `web_search` et sa sortie viennent de
 
 ### Autres outils
 
-Ils ne remplacent l'outil d'aucun fournisseur. Ils se présentent sur
-`/v1/chat/completions`, déclarés par leur nom (`{"type": "transcribe"}`) ou
-d'office par `[chat].always`, et s'appellent par
+Ils ne remplacent l'outil d'aucun fournisseur ; `clock` se déclare aussi
+sur `/v1/responses` (`{"type": "clock"}`). Ils se présentent sur
+`/v1/chat/completions`, déclarés par leur nom (`{"type": "transcribe"}`)
+ou d'office par `[chat].always`, et s'appellent par
 [`/v1/tools`](#appel-direct--v1tools) et [`/mcp`](#serveur-mcp--mcp).
 
 | Fonction | Ce qu'elle fait | Par quoi |
@@ -105,6 +106,8 @@ d'office par `[chat].always`, et s'appellent par
 | `ocr` (`url`, `pages`) | Texte d'une image (PNG, JPEG, GIF, WebP) ou d'un PDF scanné (4 pages par appel). Recours de `web_fetch`, dont la description y renvoie | Téléchargement sous garde-fou, puis une requête chat/completions par page au modèle de vision `[tools.ocr].model` |
 | `transcribe` (`url`, `language`, `offset`) | Transcrit un audio (mp3, wav, flac, ogg, m4a, aac, webm, amr, mp4 ; 25 Mo max), reconnu aux premiers octets ou au type. Texte sans horodatage, langue et durée si le backend les donne. Hors de `formats` : converti en WAV par ffmpeg, refusé sans ffmpeg (backend WAV seul : `formats = ["wav"]`) | Téléchargement sous garde-fou, puis `POST /v1/audio/transcriptions` à `[tools.transcribe].model` |
 | `code_execution` (`language`, `code`, `files`) | Python, bash, JavaScript, PHP (Go, Rust après `devbox dev-env`) dans un bac à sable sans réseau. Rend code de sortie et sortie, remet les fichiers produits. `files` : URL déposées dans le bac (garde-fou `[tools.net]`). Fichiers gardés d'un appel à l'autre dans une conversation. Exécuteur injoignable : `unavailable`. Voir [Exécution de code](execution-de-code.md) | `POST /v1/execute` au service `executor` (podman sans root) |
+| `clock` (`timezone`) | L'heure du proxy, en UTC et dans le fuseau IANA donné. Sur `/v1/responses`, rendu en élément `clock_call`. Dans la page (*Heure du proxy*), `device_context` donne en plus le fuseau de l'appareil ; `clock` sert surtout aux tours sans navigateur (rappels, webhooks) ; dans une [tâche longue](taches.md), il donne aussi l'échéance et le temps restant | L'horloge du proxy |
+| `finish_task` (`outcome`, `summary`) | Clôt la [tâche longue](taches.md) en cours : `done` (finie) ou `blocked` (bloquée sans l'utilisateur), avec un résumé. Offert dans les tours d'une tâche seulement | La boucle des tâches du proxy |
 | `memory` (`command`, `path`…) | Fichiers texte persistants sous `/memories`, cloisonnés par clé. Voir [Mémoire persistante](#mémoire-persistante-memory) | SQLite (`data/memory.db`) |
 | `webhook` (`text`, `webhook`) | Poste un message sur un webhook sortant du compte, exposé à l'outil, à la demande de l'utilisateur. Voir [Webhooks](webhooks.md) | Apprise ; hors Apprise, `POST` JSON `{"text"}` en mrkdwn (`net.post`) |
 | `reminder` (`command`, `name`, `prompt`…) | Programme une tâche que le proxy mène plus tard sans navigateur, une fois ou selon un cron ; `list`, `delete`. Voir [Rappels](rappels.md) | SQLite (`data/conversations.db`) ; passages par la boucle du proxy |

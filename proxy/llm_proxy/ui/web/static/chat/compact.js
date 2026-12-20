@@ -5,9 +5,17 @@
 
   Un résumé est un message de la conversation, `role: "summary"` : ce qui
   le précède reste affiché, mais ne part plus au modèle ; le résumé part à
-  sa place, à la suite du prompt système (apiMessages, ChatPanel.vue). Le
-  retirer (« Annuler le résumé ») rend tout l'historique.
+  sa place, à la suite du prompt système (ui/chat_history.py). Le
+  retirer (« Annuler le résumé ») rend tout l'historique. La DEMANDE de
+  résumé est fabriquée par le proxy (POST /ui/chat/compact,
+  ui/compaction.py), comme ses règles (seuil, estimation, erreur « trop
+  long »), que la page reçoit avec /ui/session (`chat.compact`) : install.
 
+    install(settings)      les règles du proxy (réactives : la jauge suit)
+    autoAt()               le seuil du résumé automatique (part du
+                           contexte), null avant install
+    charsPerToken()        l'estimation, null avant install
+    tooLong(message)       une erreur du backend dit-elle « contexte trop long » ?
     start(conv, upto)      l'indice du premier message envoyé : après le
                            dernier résumé réussi (0 sans résumé)
     preamble(summary)      le résumé, tel qu'il part au prompt système
@@ -16,16 +24,38 @@
                            estimation de ce qui a suivi
     breakdown(conv, total, extra)  la répartition estimée du contexte, par
                            part (prompt système, outils, messages…)
-    request(msgs, focus)   la demande de résumé, à la suite de l'échange
-    lighten(msgs)          le même échange, allégé (chaque message coupé en
-                           son milieu, les images retirées) : une seconde
-                           demande, quand le contexte déborde déjà
-    AUTO_AT                le seuil du résumé automatique (part du contexte)
 */
+import * as Vue from "vue";
 import { prompt } from "../lib/prompts.js";
-export const AUTO_AT = 0.8;
-const CHARS_PER_TOKEN = 3.5;      // une estimation, en français comme en code
-const IMAGE_TOKENS = 1000;        // une image jointe, à peu près
+
+// Les règles du proxy (ui/compaction.py). Avant install, rien d'estimé (la
+// dernière mesure seule), rien d'automatique, aucune erreur reconnue.
+const rules = Vue.reactive({
+  /** @type {number | null} */ autoAt: null,
+  /** @type {number | null} */ charsPerToken: null,
+  imageTokens: 0,
+  /** @type {RegExp | null} */ tooLong: null,
+});
+
+/** @param {{auto_at: number, chars_per_token: number, image_tokens: number, too_long: string} | undefined} given */
+export function install(given) {
+  if (!given) return;
+  rules.autoAt = given.auto_at;
+  rules.charsPerToken = given.chars_per_token;
+  rules.imageTokens = given.image_tokens;
+  rules.tooLong = new RegExp(given.too_long, "i");
+}
+
+export const autoAt = () => rules.autoAt;
+export const charsPerToken = () => rules.charsPerToken;
+
+/** @param {string} message */
+export const tooLong = (message) => !!rules.tooLong && rules.tooLong.test(message || "");
+
+// Des caractères en jetons, et les caractères d'une image ; 0 avant install.
+/** @param {number} chars */
+const tokensOf = (chars) => (rules.charsPerToken ? chars / rules.charsPerToken : 0);
+const imageChars = () => (rules.charsPerToken ? rules.imageTokens * rules.charsPerToken : 0);
 
 /** @param {any} m */
 const isSummary = (m) => m && m.role === "summary";
@@ -53,7 +83,7 @@ export const preamble = (s) => prompt("compact.preamble", { summary: s.content.t
 /** @param {any} m */
 function chars(m) {
   let n = (m.content || "").length;
-  for (const a of m.attachments || []) n += a.kind === "text" ? (a.data || "").length : a.kind === "image" ? IMAGE_TOKENS * CHARS_PER_TOKEN : 0;
+  for (const a of m.attachments || []) n += a.kind === "text" ? (a.data || "").length : a.kind === "image" ? imageChars() : 0;
   for (const st of m.steps || []) {
     n += (st.content || "").length;
     for (const c of st.calls || []) n += (c.arguments || "").length + (c.result || "").length;
@@ -87,7 +117,7 @@ export function occupancy(conv, max) {
     extra += (conv.system || "").length + (s ? preamble(s).length : 0);
   }
   for (let i = k + 1; i < msgs.length; i++) if (!isSummary(msgs[i])) extra += chars(msgs[i]);
-  tokens += Math.round(extra / CHARS_PER_TOKEN);
+  tokens += Math.round(tokensOf(extra));
   const cap = Number(max) || 0;
   return { tokens, max: cap, ratio: cap ? tokens / cap : 0, measured: measured && !extra, metered: measured };
 }
@@ -127,7 +157,7 @@ export function breakdown(conv, total, extra = {}) {
     if (isSummary(m)) continue;
     for (const a of m.attachments || []) {
       if (a.kind === "text") n.messages += (a.data || "").length;
-      else n.images += IMAGE_TOKENS * CHARS_PER_TOKEN;
+      else n.images += imageChars();
     }
     if ((m.steps || []).length) {
       // Ce qui part d'une réponse à outils : ses tours, puis son dernier texte.
@@ -140,48 +170,18 @@ export function breakdown(conv, total, extra = {}) {
       n.messages += (m.content || "").length;
     }
   }
+  const cpt = rules.charsPerToken;
+  if (!cpt) return total ? [{ key: "other", label: PARTS.other, tokens: Math.round(total) }] : [];
   const chars = Object.values(n).reduce((a, b) => a + b, 0);
-  const guess = chars / CHARS_PER_TOKEN;
-  const per = total && guess > total ? total / chars : 1 / CHARS_PER_TOKEN;
-  if (total && guess < total) n.other = (total - guess) * CHARS_PER_TOKEN;
+  const guess = chars / cpt;
+  const per = total && guess > total ? total / chars : 1 / cpt;
+  if (total && guess < total) n.other = (total - guess) * cpt;
   return Object.entries(n).filter(([, c]) => c > 0)
     .map(([key, c]) => ({ key, label: PARTS[/** @type {keyof PARTS} */ (key)], tokens: Math.round(c * per) }));
 }
 
 /** Une estimation, en jetons, d'un texte. @param {string} text */
-export const estimate = (text) => Math.round((text || "").length / CHARS_PER_TOKEN);
-
-/** Les messages de la demande de résumé : l'échange, puis la consigne
- * (accolée au dernier message s'il est de l'utilisateur : certains
- * gabarits refusent deux messages de suite du même rôle).
- * @param {any[]} msgs @param {string} [focus] */
-export function request(msgs, focus = "") {
-  const ask = prompt("compact.instruction") + (focus ? "\n\n" + prompt("compact.focus", { focus }) : "");
-  const out = msgs.slice();
-  const last = out[out.length - 1];
-  if (last && last.role === "user" && typeof last.content === "string") {
-    out[out.length - 1] = { ...last, content: last.content + "\n\n---\n\n" + ask };
-  } else {
-    out.push({ role: "user", content: ask });
-  }
-  return out;
-}
-
-// Le début et la fin d'un long texte.
-/** @param {string} t @param {number} n */
-const clipMiddle = (t, n) => (t.length <= n ? t
-  : t.slice(0, Math.ceil(n * 0.6)) + "\n" + prompt("compact.clipped", { count: t.length - n }) + "\n"
-    + t.slice(-Math.floor(n * 0.4)));
-
-/** @param {any[]} msgs */
-export function lighten(msgs) {
-  return msgs.map((m) => {
-    const cap = m.role === "tool" ? 600 : m.role === "system" ? 6000 : 2500;
-    let c = m.content;
-    if (Array.isArray(c)) c = c.filter((p) => p.type === "text").map((p) => p.text).join("\n") + " " + prompt("compact.image_removed");
-    return { ...m, content: typeof c === "string" ? clipMiddle(c, cap) : c };
-  });
-}
+export const estimate = (text) => Math.round(tokensOf((text || "").length));
 
 /** Un nombre de jetons, court : 950, 12,3 k, 131 k. @param {number} n */
 export function kTokens(n) {

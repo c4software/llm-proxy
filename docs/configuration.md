@@ -473,6 +473,12 @@ reste dans *Configuration → Proxy → Avancé*. Détails et mises en garde :
 | `max_file_chars` | `100000` | Caractères d'un fichier |
 | `max_total_chars` | `2000000` | Caractères par clé, tous fichiers confondus |
 
+## `[tools.clock]`
+
+| Clé | Défaut | Rôle |
+|---|---|---|
+| `enabled` | `true` | Offre l'outil `clock` : l'heure du proxy, en UTC et dans le fuseau IANA demandé |
+
 ## `[tools.reminder]`
 
 Les rappels : des tâches que le modèle programme et que le proxy mène sans
@@ -488,6 +494,21 @@ navigateur. Voir [Rappels](rappels.md).
 | `max_failures` | `3` | Échecs d'affilée avant la suspension d'un rappel récurrent |
 | `grace_minutes` | `60` | Retard toléré d'une occurrence passée pendant un arrêt du proxy ; au-delà, elle est notée manquée. 1 au moins |
 | `timezone` | `"UTC"` | Fuseau IANA des dates et des crons quand le modèle n'en donne pas. Inconnu : le proxy ne démarre pas |
+
+## `[tasks]`
+
+Les tâches longues : une consigne que le proxy mène seul, tour après tour,
+dans une conversation de la page. Voir [Tâches longues](taches.md).
+
+| Clé | Défaut | Rôle |
+|---|---|---|
+| `enabled` | `false` | Active les tâches longues (`/ui/tasks`, la commande `/task` du chat). Exige `[ui].chat`, `[chat].hosted_tools`, et des comptes ou des clés |
+| `max_minutes` | `60` | Durée la plus longue qu'une tâche peut demander |
+| `max_running_per_account` | `1` | Tâches en cours au plus par compte ; au-delà, `429` |
+| `parallel` | `2` | Tours de tâches menés en même temps, tous comptes confondus |
+| `max_rounds` | `40` | Tours au plus par tâche ; au-delà, elle se clôt `incomplete` |
+| `verify_nudges` | `1` | Relances de vérification avant d'accepter une tâche dite finie |
+| `retries` | `3` | Réessais d'un tour en erreur passagère (429, 5xx, panne) ; au-delà, `failed` |
 
 ## `[tools.net]`
 

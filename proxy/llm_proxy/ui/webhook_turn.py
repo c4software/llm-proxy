@@ -67,6 +67,7 @@ _locks: dict[tuple[str, str], asyncio.Lock] = {}
 _conv_locks: dict[tuple[str, str], list] = {}
 STREAM_WAIT = 600.0           # s : une réponse du navigateur attendue, au plus
 STREAM_POLL = 10.0            # s : entre deux regards
+STOPPED = "arrêtée"
 
 
 class Origin(NamedTuple):
@@ -78,14 +79,19 @@ class Origin(NamedTuple):
     conversation (un webhook), ou rien (un rappel, figé à sa création) ;
     `mark` : ce qui s'ajoute à la marque de la question (la page la rejoue
     d'après elle) ; `history` : le tour a lieu dans une conversation qui
-    EXISTE (jamais recréée), et le modèle en reçoit tout l'historique
-    (chat_history), comme la page l'enverrait."""
+    EXISTE (jamais recréée), le modèle en reçoit tout l'historique
+    (chat_history), comme la page l'enverrait, et la réponse y est rangée
+    ENTIÈRE (le texte d'avant les outils compris : le tour suivant la
+    renvoie telle quelle, et la mémoire des échanges d'outils la
+    reconnaît) ; `tools` : des types d'outils hébergés ajoutés d'office
+    (une tâche : finish_task, clock)."""
     kind: str
     keep: Callable[[str, str, str], None]
     frame: Callable[[str], str] = lambda text: text
     inherit: bool = True
     mark: Mapping = MappingProxyType({})
     history: bool = False
+    tools: tuple = ()
 
 
 WEBHOOK = Origin("webhook", webhooks.set_conversation)
@@ -161,8 +167,9 @@ def _request(body: bytes) -> Request:
 
 async def complete(owner: str, hook: dict, body: dict) -> dict:
     """Le corps chat/completions envoyé comme par la page, au nom du
-    créateur (_act_as, posé avant) → {content, reasoning, usage, sources,
-    error}."""
+    créateur (_act_as, posé avant) → {content, whole, reasoning, usage,
+    sources, cut, error, status} ; `status` : celui d'un échec (0 :
+    panne)."""
     # Le tour est mené sans navigateur : l'outil `reminder` n'y programme rien.
     reminder.HEADLESS.set(True)
     request = _request(json.dumps(body, ensure_ascii=False).encode())
@@ -183,7 +190,7 @@ async def complete(owner: str, hook: dict, body: dict) -> dict:
         err = j.get("error") if isinstance(j, dict) else None
         message = (err.get("message") if isinstance(err, dict) else err) or \
             f"HTTP {response.status_code}"
-        return {"error": str(message)}
+        return {"error": str(message), "status": response.status_code}
     choice = (j.get("choices") or [{}])[0] or {}
     msg = choice.get("message") or {}
     sources = []
@@ -195,6 +202,7 @@ async def complete(owner: str, hook: dict, body: dict) -> dict:
     # Le texte écrit après les outils (x_final_content) : celui d'avant
     # (« je vais lire le dépôt ») n'est pas la réponse. Faute de lui, tout.
     return {"content": msg.get("x_final_content") or msg.get("content") or "",
+            "whole": msg.get("content") or "",
             "reasoning": msg.get("reasoning_content") or msg.get("reasoning") or "",
             "usage": j.get("usage"), "sources": sources,
             "cut": "length" if choice.get("finish_reason") == "length" else "",
@@ -304,18 +312,8 @@ async def _sees_images(model: str) -> bool:
 
 
 def _body(doc: dict, model: str, messages: list[dict], tool_types: list[str]) -> dict:
-    body = {"model": model, "stream": False, "messages": messages}
-    temperature = doc.get("temperature")
-    if temperature not in (None, ""):
-        try:
-            body["temperature"] = float(temperature)
-        except (TypeError, ValueError):
-            pass
-    effort = doc.get("reasoning")
-    if effort in ("low", "medium", "high"):
-        body["reasoning_effort"] = effort
-    elif effort == "none":
-        body["chat_template_kwargs"] = {"enable_thinking": False}
+    body = {"model": model, "stream": False, "messages": messages,
+            **chat_history.options(doc)}
     if tool_types:
         body["tools"] = [{"type": t} for t in tool_types]
     return body
@@ -335,7 +333,7 @@ async def _ask(owner: str, hook: dict, model: str, body, kind: str = "webhook") 
         return await complete(owner, hook, await body())
     except Exception as exc:
         log.exception("%s %s : appel du modèle en échec", kind, hook["id"])
-        return {"error": f"panne : {exc}"}
+        return {"error": f"panne : {exc}", "status": 0}
 
 
 async def handle(owner: str, hook: dict, text: str, meta: dict) -> None:
@@ -378,8 +376,8 @@ async def _turn(owner: str, hook: dict, text: str, meta: dict) -> None:
         return
     errors: list[str] = []
     try:
-        reply = await (_passthrough(owner, hook, text, meta, errors) if hook["target"] == "none"
-                       else _in_conversation(owner, hook, text, meta, errors))
+        reply = await _passthrough(owner, hook, text, meta, errors) if hook["target"] == "none" \
+            else _reply(await _in_conversation(owner, hook, text, meta, errors))
     except Exception as exc:          # la question n'a pas pu être rangée
         log.exception("webhook %s : tour en échec", hook["id"])
         errors.append(f"panne : {exc}")
@@ -399,10 +397,18 @@ async def _conversation(owner: str, hook: dict) -> tuple[str, dict | None, bool]
     return _uid(), None, hook["target"] == "conversation"
 
 
+def _reply(answer: dict) -> str:
+    """Le texte d'une réponse rangée, pour un sortant."""
+    return answer["content"] if not answer["error"] else f"Erreur : {answer['error']}"
+
+
 async def _in_conversation(owner: str, hook: dict, text: str, meta: dict,
-                           errors: list[str], origin: Origin = WEBHOOK) -> str:
+                           errors: list[str], origin: Origin = WEBHOOK) -> dict:
     """La question et une réponse « en cours » rangées, le modèle appelé, la
-    réponse rangée à la place de celle « en cours » → le texte à envoyer."""
+    réponse rangée à la place de celle « en cours » → elle, avec `status`
+    (celui d'un échec) et `cut`. Annulé (une tâche arrêtée), la réponse
+    « en cours » est rangée en erreur avant de laisser passer
+    l'annulation."""
     if origin.history:            # la conversation donnée : _append la veut existante
         cid, doc, dedicated = hook["conversation"], None, False
     else:
@@ -418,10 +424,26 @@ async def _in_conversation(owner: str, hook: dict, text: str, meta: dict,
                "tools": [], "sources": [], "model": model, "usage": None, "error": "",
                "started": started, "duration": 0, "serverTurn": True,
                origin.kind: {"id": hook["id"], "name": hook["name"]}}
-    doc = await asyncio.to_thread(_append, owner, cid,
-                                  None if origin.history else
-                                  lambda: new_doc(hook, cid, text, model, origin.kind),
-                                  [question, pending])
+    def stopped() -> dict:
+        out = {**pending, "error": STOPPED, "duration": max(0.001, (_now() - started) / 1000)}
+        del out["serverTurn"]
+        return out
+
+    write = asyncio.ensure_future(asyncio.to_thread(
+        _append, owner, cid,
+        None if origin.history else lambda: new_doc(hook, cid, text, model, origin.kind),
+        [question, pending]))
+    try:
+        doc = await asyncio.shield(write)
+    except asyncio.CancelledError:
+        # L'écriture va au bout dans son fil : la réponse « en cours » qu'elle
+        # range est aussitôt remplacée.
+        try:
+            await write
+        except conversations.HistoryError:
+            raise asyncio.CancelledError from None     # rien d'écrit, rien à ranger
+        await _to_the_end(_settle(owner, cid, question["id"], stopped(), []))
+        raise
 
     inherited = doc if origin.inherit else {}
 
@@ -436,16 +458,20 @@ async def _in_conversation(owner: str, hook: dict, text: str, meta: dict,
         # Dans une conversation donnée, `tools` None : les siens ; [] : aucun.
         wanted = own if origin.history and own is not None else \
             own or inherited.get("tools") or []
-        return _body(inherited, model, msgs, declarable(wanted))
+        return _body(inherited, model, msgs, declarable(wanted) + list(origin.tools))
 
     try:
         if dedicated:
             await asyncio.to_thread(origin.keep, owner, hook["id"], cid)
         got = await _ask(owner, hook, model, body, origin.kind)
+    except asyncio.CancelledError:
+        await _to_the_end(_settle(owner, cid, question["id"], stopped(), []))
+        raise
     except Exception as exc:                  # la base : la réponse en cours sera l'erreur
         log.exception("%s %s : conversation dédiée non retenue", origin.kind, hook["id"])
-        got = {"error": f"panne : {exc}"}
-    answer = {**pending, "content": got.get("content") or "",
+        got = {"error": f"panne : {exc}", "status": 0}
+    whole = origin.history and got.get("whole")
+    answer = {**pending, "content": (whole or got.get("content")) or "",
               "reasoning": got.get("reasoning") or "", "sources": got.get("sources") or [],
               "usage": got.get("usage"), "error": got.get("error") or "",
               # En secondes, comme la page (une durée nulle se lirait « en cours »).
@@ -454,8 +480,20 @@ async def _in_conversation(owner: str, hook: dict, text: str, meta: dict,
     del answer["serverTurn"]
     if answer["error"]:
         errors.append(answer["error"])
-    await _settle(owner, cid, question["id"], answer, errors)
-    return answer["content"] if not answer["error"] else f"Erreur : {answer['error']}"
+    # Rangée même si le tour est annulé maintenant (une tâche arrêtée).
+    await _to_the_end(_settle(owner, cid, question["id"], answer, errors))
+    return {**answer, "status": got.get("status"), "question": question["id"]}
+
+
+async def _to_the_end(aw) -> None:
+    """`aw` mené à son terme même si l'appelant est annulé pendant ; son
+    annulation passe ensuite."""
+    job = asyncio.ensure_future(aw)
+    try:
+        await asyncio.shield(job)
+    except asyncio.CancelledError:
+        await job
+        raise
 
 
 async def _settle(owner: str, cid: str, question: str, answer: dict, errors: list[str]) -> None:
@@ -512,6 +550,45 @@ async def _quiet(owner: str, cid: str) -> None:
         await asyncio.sleep(STREAM_POLL)
 
 
+async def converse(owner: str, source: dict, text: str, origin, errors: list[str], *,
+                   slot=None) -> dict:
+    """Un tour du proxy dans la conversation `source["conversation"]` du
+    compte, qui doit EXISTER (HistoryError 404 sinon), avec son historique
+    et ses réglages (Origin.history) : un tour du proxy à la fois, après
+    la réponse que le navigateur y écrit peut-être. `slot` (un sémaphore)
+    n'est tenu que pendant le tour, pas pendant l'attente. `origin` : un
+    Origin, ou une fonction qui le rend APRÈS les attentes (une marque qui
+    dit l'heure du tour ; elle peut lever pour ne pas le mener). → la
+    réponse rangée (_in_conversation), avec l'id de sa question
+    (`question`)."""
+    cid = source["conversation"]
+    async with _conversation_lock(owner, cid):
+        await _quiet(owner, cid)
+        async with slot or contextlib.nullcontext():
+            o = origin() if callable(origin) else origin
+            return await _in_conversation(owner, source, text, {}, errors,
+                                          o._replace(history=True, inherit=True))
+
+
+def retract(owner: str, cid: str, ids: set[str]) -> None:
+    """Retire de la conversation les messages `ids` (un tour en erreur que
+    l'on redonne), sur sa dernière révision. BLOQUANT."""
+    for _ in range(SAVE_TRIES):
+        doc = conversations.get(owner, cid)
+        if doc is None:
+            return
+        base = doc.pop("rev", 0)
+        doc["messages"] = [m for m in doc.get("messages") or []
+                           if not (isinstance(m, dict) and m.get("id") in ids)]
+        doc["updated"] = _now()
+        try:
+            conversations.save(owner, cid, doc, base)
+            return
+        except conversations.Conflict:
+            continue
+    raise conversations.HistoryError("conversation modifiée sans cesse ailleurs", 409)
+
+
 async def scheduled(owner: str, source: dict, text: str, origin: Origin, *,
                     into: str = "", slot=None) -> list[str]:
     """Le tour d'une tâche programmée (un rappel), puis la réponse envoyée
@@ -525,23 +602,18 @@ async def scheduled(owner: str, source: dict, text: str, origin: Origin, *,
     d'un entrant (model, tools, account, api_key_id…). Ne lève pas."""
     errors: list[str] = []
     source = {**source, "target": "conversation", "system": "", "model_override": False}
-    slot = slot or contextlib.nullcontext()
     try:
         reply = None
         if into:
-            async with _conversation_lock(owner, into):
-                await _quiet(owner, into)
-                try:
-                    async with slot:
-                        reply = await _in_conversation(
-                            owner, {**source, "conversation": into}, text, {}, errors,
-                            origin._replace(history=True, inherit=True))
-                except conversations.HistoryError as exc:
-                    if exc.status != 404:     # 404 : supprimée, la dédiée prend le relais
-                        raise
+            try:
+                reply = _reply(await converse(owner, {**source, "conversation": into}, text,
+                                              origin, errors, slot=slot))
+            except conversations.HistoryError as exc:
+                if exc.status != 404:     # 404 : supprimée, la dédiée prend le relais
+                    raise
         if reply is None:
-            async with slot:
-                reply = await _in_conversation(owner, source, text, {}, errors, origin)
+            async with slot or contextlib.nullcontext():
+                reply = _reply(await _in_conversation(owner, source, text, {}, errors, origin))
     except Exception as exc:          # la question n'a pas pu être rangée
         log.exception("%s %s : tour en échec", origin.kind, source["id"])
         errors.append(f"panne : {exc}")

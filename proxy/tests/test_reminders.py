@@ -10,7 +10,6 @@ import contextvars
 import datetime as dt
 import json
 import time
-from pathlib import Path
 
 import pytest
 from starlette.requests import Request
@@ -27,7 +26,7 @@ from llm_proxy.tools import webhook as slack
 from llm_proxy.tools.contract import Call, ToolError
 from llm_proxy.upstream import relaying
 from llm_proxy.upstream.backends import Backend
-from llm_proxy.ui import chat_history, dashboard, reminder_turn, webhook_turn
+from llm_proxy.ui import dashboard, reminder_turn, webhook_turn
 from llm_proxy.ui.dashboard import chat as page_chat
 
 PARIS = cron.zone("Europe/Paris")
@@ -460,42 +459,6 @@ def test_droits_mcp_croises_par_serveur():
         assert reminder_turn.meet(frozenset(a), frozenset(b)) == expected, (a, b)
 
 
-# ── l'historique d'une conversation (chat_history) ──────────────────────
-
-PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
-
-
-def test_historique_identique_a_celui_de_la_page():
-    """Les cas partagés avec api.js (tests/chat_history_cases.json) : les
-    mêmes messages, à l'octet près."""
-    cases = json.loads((Path(__file__).parent / "chat_history_cases.json").read_text())["cases"]
-    for c in cases:
-        assert chat_history.messages(A, c["conv"], c["upto"]) == c["expected"], c["name"]
-
-
-def test_historique_aplatit_les_outils_de_la_page_et_lit_les_images_du_compte():
-    mine = conversations.add_asset(A, "c" * 16, "a.png", PNG)["url"]
-    theirs = conversations.add_asset(B, "d" * 16, "b.png", PNG)["url"]
-    doc = {"messages": [
-        {"role": "user", "content": "regarde", "attachments": [
-            {"kind": "image", "data": mine}, {"kind": "image", "data": theirs},
-            {"kind": "image", "data": "https://ailleurs.example/x.png"}]},
-        {"role": "assistant", "content": "", "final": "Fini.", "steps": [
-            {"content": "Je lance.", "calls": [
-                {"id": "c1", "name": "run_shell", "arguments": '{"cmd": "ls"}',
-                 "result": "x" * 5000, "image": "data:image/png;base64,AA"}]}]}]}
-    user, answer = chat_history.messages(A, doc, 2)
-    urls = [p["image_url"]["url"] for p in user["content"] if p["type"] == "image_url"]
-    assert len(urls) == 1 and urls[0].startswith("data:image/png;base64,"), \
-        "ni l'image d'un autre compte, ni une adresse du document"
-    assert answer["role"] == "assistant" and "tool_calls" not in answer
-    assert answer["content"].startswith("Je lance.") and answer["content"].endswith("Fini.")
-    assert "run_shell" in answer["content"] and "x" * chat_history.MAX_CALL_CHARS in answer["content"]
-    assert "x" * (chat_history.MAX_CALL_CHARS + 1) not in answer["content"]
-    [user, _] = chat_history.messages(A, doc, 2, images=False)
-    assert user["content"] == "regarde", "un modèle sans vision ne reçoit pas les images"
-
-
 # ── la conversation d'origine ───────────────────────────────────────────
 
 ORIGIN = "o" * 16
@@ -537,7 +500,8 @@ def test_l_en_tete_de_la_page_dit_la_conversation_sauf_en_incognito():
 def test_passage_dans_la_conversation_d_origine_avec_son_historique(proxy, keys, monkeypatch, run_due):
     hosted_chat(monkeypatch)
     save_conv(A, ORIGIN, [{"role": "user", "content": "Parlons de X."},
-                          {"role": "assistant", "content": "X est…"}], tools=["web_search", "reminder"])
+                          {"role": "assistant", "content": "X est…"}], tools=["web_search", "reminder"],
+              temperature=0.3, reasoning="none")
     from_page({"command": "create", "name": "Suite", "prompt": "Continue sur X.", "cron": "0 8 * * *"})
     [r] = reminders.list_for(A)
     assert (r["origin"], r["tools"]) == (ORIGIN, None)
@@ -549,6 +513,8 @@ def test_passage_dans_la_conversation_d_origine_avec_son_historique(proxy, keys,
     assert "not typed by the user" in sent["messages"][3]["content"]
     names = {t["function"]["name"] for t in sent["tools"]}
     assert "web_search" in names and "reminder" not in names, "ceux de la conversation, sans reminder"
+    # Ses réglages aussi, comme la page les enverrait (chat_history.options).
+    assert sent["temperature"] == 0.3 and sent["chat_template_kwargs"] == {"enable_thinking": False}
     msgs = conversations.get(A, ORIGIN)["messages"]
     assert [m["content"] for m in msgs[2:]] == ["Continue sur X.", "Suite de X."]
     assert msgs[2]["reminder"]["name"] == "Suite" and msgs[2]["reminder"]["when"]

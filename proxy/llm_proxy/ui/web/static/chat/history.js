@@ -16,7 +16,8 @@
   Les IMAGES (jointes, générées) et l'AUDIO (réponse d'un modèle de
   voix, voice/speech.js) partent à part (/ui/assets) : le
   document n'en garde que l'adresse, /ui/assets/<id>. Ce qui part au
-  modèle, ou à la retouche, les reprend en data URL (inline, dataUrl).
+  modèle, le proxy le reprend dans la base du compte
+  (ui/chat_history.py) ; la retouche, en data URL (dataUrl).
   Une conversation incognito n'est jamais envoyée.
 */
 import { call } from "../lib/http.js";
@@ -130,17 +131,4 @@ export async function dataUrl(url) {
   });
   remember(url, out);
   return out;
-}
-
-// Les messages de l'API : chaque image /ui/assets/… → sa data URL.
-export async function inline(messages) {
-  for (const msg of messages) {
-    if (!Array.isArray(msg.content)) continue;
-    for (const part of msg.content) {
-      if (part.type === "image_url" && part.image_url && isAsset(part.image_url.url)) {
-        part.image_url = { ...part.image_url, url: await dataUrl(part.image_url.url) };
-      }
-    }
-  }
-  return messages;
 }

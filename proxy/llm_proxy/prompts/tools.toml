@@ -87,6 +87,17 @@ description = "Schedules a task that the proxy will run later on its own, withou
 page_step = "[Tools of the user's browser were used here; they are not available now.]\n{calls}"
 page_call = "{name}({arguments}) → {result}"
 
+[clock]
+description = "Returns the current date and time: in UTC, and in `timezone` if given. Use it when the answer depends on today's date or the current time (\"what day is it\", \"how long until…\", a deadline), or to see how much time has passed during a long task. Do not guess the date from your training data."
+"param.timezone" = "IANA time zone to also show the time in, e.g. \"Europe/Paris\" (default: UTC only)."
+deadline = "Task deadline: {deadline} ({left} left)."
+
+[finish_task]
+description = "Ends the long task you are running: call it once the task is complete and you have checked the result (\"done\"), or when you cannot go further without the user (\"blocked\": missing access, a decision only they can make). Do not call it to report progress: until then, keep working, the proxy gives you another turn."
+"param.outcome" = "\"done\": the task is complete and verified; \"blocked\": it cannot be completed without the user."
+"param.summary" = "For the user, who was not watching: what was done, the result, and what is left or blocking, in a few lines."
+recorded = "Recorded. End your turn now with a short final answer for the user; do not call any other tool."
+
 [memory]
 description = "Memory that survives across conversations: text files under /memories, private to the user. Use it ONLY when the user asks: to remember something (a preference, a fact, a decision), to recall what was remembered, or to change or forget it. Never write to it on your own initiative: no task progress, working notes, summaries or intermediate results, even on a long task; and do not read it unless the user refers to what was remembered. Never store secrets. Each file is persistent unless it has a lifetime: pass expires_in_days (create, str_replace, insert) for something that only matters for a while, e.g. 7 for this week's context; 0 makes the file persistent again, omitting it keeps the current lifetime. Commands: view (a directory or a file, with optional view_range [first, last]; shows each file's expiry), create (path, file_text: creates or overwrites), str_replace (path, old_str, new_str: old_str must appear exactly once), insert (path, insert_line, insert_text: after line N, 0 = at the top), delete (path: a file or a directory), rename (old_path, new_path)."
 "param.path" = "A path under /memories, e.g. /memories/project-notes.md."

@@ -25,8 +25,9 @@ export async function call(method, url, body, { raw, headers = {}, keepalive = f
   let json = null;
   try { json = await r.json(); } catch (e) { if (signal?.aborted) throw e; /* corps vide */ }
   if (!r.ok) {
-    const err = /** @type {Error & {status?: number}} */ (new Error((json && json.error && json.error.message) || `HTTP ${r.status}`));
+    const err = /** @type {Error & {status?: number, type?: string}} */ (new Error((json && json.error && json.error.message) || `HTTP ${r.status}`));
     err.status = r.status;
+    err.type = (json && json.error && json.error.type) || "";
     throw err;
   }
   return json;

@@ -4,12 +4,12 @@
 // autocomplétion des commandes « / ».
 import { ref, computed, nextTick } from "vue";
 import { useLocalStorage } from "@vueuse/core";
-import { inline } from "./history.js";
 import { ask } from "./ask.js";
 import { modelCaps } from "./browser.js";
 import { num } from "../lib/format.js";
 import * as Compact from "./compact.js";
-import { apiMessages } from "./api.js";
+import { history } from "./api.js";
+import { call } from "../lib/http.js";
 
 const COMMANDS = [{
   name: "/compact", args: "[consigne]",
@@ -18,7 +18,7 @@ const COMMANDS = [{
 
 export function useChatCompact({
   current, genMode, modelEntry, requested, streaming, status, draft,
-  input, uid, startRun, clearController, respond, onUnauthorized,
+  input, uid, startRun, clearController, respond, onUnauthorized, commands = [],
 }) {
   const autoCompact = useLocalStorage("llm-proxy-auto-compact", true);
   const ctxOpen = ref(false);
@@ -46,7 +46,8 @@ export function useChatCompact({
   const sentFrom = computed(() => (current.value ? Compact.start(current.value, current.value.messages.length) : 0));
   const contextNear = (conv) => {
     const o = Compact.occupancy(conv, contextMax(conv));
-    return !!o.max && o.ratio >= Compact.AUTO_AT
+    const at = Compact.autoAt();      // null : règles du proxy pas encore reçues
+    return !!o.max && at !== null && o.ratio >= at
       && conv.messages.slice(Compact.start(conv, conv.messages.length)).some((m) => m.role === "assistant");
   };
 
@@ -58,7 +59,7 @@ export function useChatCompact({
     return `Contexte : ${what} — /compact pour résumer la conversation`;
   });
 
-  const tooLong = (m) => /context.{0,40}(length|window|size|limit)|contexte|too long|too many tokens|maximum.*(length|tokens)|exceeds?.*(context|tokens)/i.test(m.error || "");
+  const tooLong = (m) => Compact.tooLong(m.error);
 
   async function compact(conv, focus = "", auto = false, upto = conv.messages.length) {
     if (streaming.value) return false;
@@ -77,7 +78,18 @@ export function useChatCompact({
     const s = conv.messages[upto];
     const ctrl = startRun(auto ? "Contexte presque plein : résumé de la conversation…" : "Résumé de la conversation…");
     try {
-      const msgs = await inline(apiMessages(conv, upto));
+      // La demande de résumé, fabriquée par le proxy (ui/compaction.py) ;
+      // `light` : l'échange allégé, quand le contexte déborde déjà.
+      const built = async (light) => {
+        try {
+          return (await call("POST", "/ui/chat/compact",
+            { history: history(conv, upto), focus, light }, { signal: ctrl.signal })).messages;
+        } catch (e) {
+          if (e.status !== 401) throw e;
+          onUnauthorized();
+          throw new Error("session expirée");
+        }
+      };
       const entry = modelEntry(conv.model);
       const once = async (list) => {
         if (entry && entry.answer) {
@@ -96,12 +108,12 @@ export function useChatCompact({
         }
       };
       try {
-        await once(Compact.request(msgs, focus));
+        await once(await built(false));
       } catch (e) {
-        if (e.name === "AbortError" || !tooLong({ error: e.message })) throw e;
+        if (e.name === "AbortError" || !Compact.tooLong(e.message)) throw e;
         s.light = true;
         status.value = "Contexte trop long pour le résumer tel quel : résumé d'une version allégée…";
-        await once(Compact.request(Compact.lighten(msgs), focus));
+        await once(await built(true));
       }
       s.content = (s.content || "").trim();
       if (!s.error && !s.content) s.error = "le modèle n'a rien rendu";
@@ -149,7 +161,7 @@ export function useChatCompact({
   const commandHints = computed(() => {
     const d = draft.value;
     if (!d.startsWith("/") || /\s/.test(d) || genMode.value) return [];
-    return COMMANDS.filter((c) => c.name.startsWith(d.toLowerCase()));
+    return [...COMMANDS, ...commands].filter((c) => c.name.startsWith(d.toLowerCase()));
   });
 
   function useCommand(c) {

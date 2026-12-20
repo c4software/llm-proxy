@@ -5,7 +5,7 @@
 
     m.tools   les puces affichées (id, name, status, preview…)
     m.step    le tour en cours : {content, calls (faits), queue (à faire)}
-    m.steps   les tours passés, rejoués au modèle (tools.stepMessages)
+    m.steps   les tours passés, rejoués au modèle (ui/chat_history.py)
     m.waiting la carte d'un appel qui attend l'utilisateur
     m.cuts    les coupures d'AFFICHAGE à l'arrivée des outils hébergés
               (le proxy les exécute dans un même tour de la page) :

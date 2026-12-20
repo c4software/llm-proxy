@@ -1,0 +1,105 @@
+# Tâches longues
+
+Une tâche longue est une consigne que le proxy mène seul, tour après tour,
+dans une conversation du chat, sans navigateur : il relance le modèle
+jusqu'à ce que celui-ci dise la tâche finie, ou jusqu'à l'échéance donnée
+au lancement. La page peut être fermée ; la conversation montre chaque
+tour, et la tâche s'arrête depuis le chat.
+
+Pour une tâche à une heure donnée, ou récurrente, voir les
+[Rappels](rappels.md).
+
+## Activer
+
+Les tâches longues exigent `[tasks].enabled = true`, `[ui].chat` et
+`[chat].hosted_tools` (leurs outils `clock` et `finish_task` sont
+hébergés), ainsi que des comptes OIDC ou des clés `[proxy].api_keys` : sur
+un proxy ouvert, elles sont refusées (`403`). Les réglages sont décrits dans
+[Configuration](configuration.md#tasks).
+
+Chaque tour renvoie toute la conversation au modèle : une tâche de 40
+tours coûte bien plus qu'une question. Activer
+[`[fair_share].tokens_per_hour`](configuration.md#fair_share) borne ce
+qu'un compte dépense.
+
+## Lancer une tâche
+
+Dans le chat, la commande `/task <minutes> <consigne>` lance une tâche dans
+la conversation affichée, avec son modèle et ses outils hébergés. La durée
+va de 1 minute à `[tasks].max_minutes` (60 par défaut). Elle est refusée :
+
+- dans une conversation incognito ;
+- si une tâche court déjà dans la conversation (`409`) ;
+- au-delà de `[tasks].max_running_per_account` tâches en cours pour le
+  compte (1 par défaut, `429`).
+
+Le modèle, les outils et les droits d'outils de la clé sont figés au
+lancement. À chaque tour, le compte ou la clé est revérifié, et les droits
+sont croisés avec ceux d'aujourd'hui, comme pour un
+[rappel](rappels.md#ce-quun-rappel-emporte).
+
+## Un tour
+
+Chaque tour est un message de la conversation, marqué comme venant du
+proxy : la consigne au premier tour, puis « continue » ; le modèle y lit le
+numéro du tour et le temps restant. Il reçoit tout l'historique de la
+conversation (après son dernier résumé), ses outils hébergés, et deux
+outils de plus :
+
+- `clock` : l'heure, l'échéance de la tâche et le temps restant ;
+- `finish_task` : la tâche est finie (`done`) ou bloquée sans
+  l'utilisateur (`blocked`), avec un résumé.
+
+La réponse est rangée entière dans la conversation : le tour suivant
+retrouve les appels d'outils et le bac de `code_execution` du précédent.
+
+La première fois que le modèle dit la tâche finie, le proxy lui demande de
+la vérifier (relire, tester, chercher ce qui manque) avant de l'accepter :
+`[tasks].verify_nudges` relances (1 par défaut).
+
+Un tour commencé avant l'échéance va au bout, 5 minutes au plus au-delà.
+`[tasks].parallel` tours sont menés en même temps, tous comptes confondus
+(2 par défaut).
+
+## Issue
+
+| Statut | Quand |
+|---|---|
+| `running` | En cours |
+| `done` | Le modèle a dit la tâche finie, après la vérification |
+| `incomplete` | Échéance atteinte, `[tasks].max_rounds` tours atteints (40 par défaut), contexte du modèle plein, tâche bloquée (`blocked`), ou proxy redémarré pendant elle |
+| `stopped` | Arrêtée depuis le chat, ou conversation supprimée |
+| `failed` | Erreur du backend, compte bloqué ou clé retirée |
+
+Une erreur passagère du backend (429, 5xx, panne) est réessayée
+`[tasks].retries` fois (3 par défaut), après 10, 30 puis 90 secondes, sauf
+si l'attente dépasse l'échéance : le tour en erreur est retiré de la
+conversation, puis redonné tel quel (une relance de vérification reste une
+vérification). Un tour qui attend son créneau au-delà de l'échéance n'est
+pas mené.
+
+Une tâche ne reprend pas après un redémarrage du proxy : elle passe
+`incomplete`. Les 50 dernières tâches finies d'un compte sont gardées.
+
+## Dans le chat
+
+Pendant une tâche, la conversation affiche un bandeau : temps restant,
+bouton *Arrêter*. La saisie y est bloquée : le proxy refuse aussi d'y
+enregistrer un message ou une modification (`409`, type `task_running`).
+Arrêter la tâche range sa réponse en cours comme interrompue.
+
+## Routes
+
+Sous le cookie de `/ui`, pour le compte connecté seulement ; `403` sur un
+proxy ouvert.
+
+| Route | Rôle |
+|---|---|
+| `GET /ui/tasks` | `{tasks, max_minutes, max_running}` : les tâches du compte, la plus récente d'abord |
+| `POST /ui/tasks` | `{conversation, prompt, minutes, model?}` → `201` la tâche, lancée ; `404` conversation inconnue |
+| `GET /ui/tasks/{id}` | Une tâche |
+| `POST /ui/tasks/{id}/stop` | L'arrête ; `409` si elle ne courait plus |
+
+Une tâche rendue porte `id`, `conversation`, `prompt`, `model`, `tools`,
+`deadline`, `status`, `rounds`, `nudges`, `created`, `updated` (dates en
+secondes), `error` et `summary` ; ni la clé ni les droits.

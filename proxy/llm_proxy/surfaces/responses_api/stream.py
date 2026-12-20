@@ -267,7 +267,9 @@ class Translator(Robinet):
                 self._closed_tools.add(self._tool_index)
             self._tool_index = None
             self._open = None
-            return self._event(f"response.{tool.responses.item}.searching", at)
+            progress = tool.responses.progress
+            return self._event(f"response.{tool.responses.item}.{progress}", at) \
+                if progress else b""
         if self._open == "text":
             item = _message_item(self._item_id, text, "completed")
             out += self._event("response.output_text.done", {
@@ -382,7 +384,7 @@ class Translator(Robinet):
                         # `web_search_call` s'ouvrir, jamais ses arguments.
                         tool = self.ctx.hosted[name]
                         out += self._open_item(
-                            "hosted", _hosted_item(_id("ws"), tool))
+                            "hosted", _hosted_item(_id(tool.responses.prefix), tool))
                         out += self._event(
                             f"response.{tool.responses.item}.in_progress",
                             self._at())

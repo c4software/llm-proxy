@@ -3,15 +3,30 @@
   Les PIÈCES JOINTES du chat : une image (data URL, au modèle de la lire),
   un fichier texte (joint au message entre balises <file name="…">), ou
   un audio (data URL, pour un modèle de transcription ; voice/transcribe.js).
-  Le reste est refusé. readAttachment(fichier) → la pièce jointe, ou lève
-  une Error dont le message se montre à côté de son nom.
+  Le reste est refusé. readAttachment(fichier, borne) → la pièce jointe,
+  ou lève une Error dont le message se montre à côté de son nom. `borne` :
+  la taille d'un fichier gardé avec la conversation ([ui].asset_max_bytes,
+  donnée par /ui/session) ; une image est en plus bornée à MAX_IMAGE.
+  Sans borne lisible, le proxy reste seul juge (il refuse au-delà).
 */
+import { size } from "../lib/format.js";
+
 const MAX_TEXT_FILE = 256 * 1024;
-const MAX_IMAGE = 8 * 1024 * 1024;
-// Gardé avec la conversation comme une image : sous [ui].asset_max_bytes.
-const MAX_AUDIO = 20 * 1000 * 1000;
+const MAX_IMAGE = 8_000_000;
 const AUDIO_EXT = /\.(wav|mp3|m4a|aac|ogg|oga|opus|flac|webm)$/i;
 const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|jsonl|ya?ml|toml|ini|cfg|conf|log|xml|html?|css|js|mjs|ts|tsx|jsx|py|rb|go|rs|java|kt|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|sql|r|lua|swift|vue|svelte|tex|env|dockerfile|makefile)$/i;
+
+/** La borne d'un fichier gardé, ou Infinity si elle manque.
+ * @param {unknown} assetMax */
+const cap = (assetMax) => typeof assetMax === "number" && Number.isFinite(assetMax)
+  && assetMax >= 0 ? assetMax : Infinity;
+
+/** Le refus d'un fichier de ce genre et de cette taille, ou "".
+ * @param {"image"|"audio"} kind @param {number} bytes @param {unknown} assetMax */
+export function tooBig(kind, bytes, assetMax) {
+  const max = kind === "image" ? Math.min(MAX_IMAGE, cap(assetMax)) : cap(assetMax);
+  return bytes > max ? `${kind} de plus de ${size(max)}` : "";
+}
 
 const readAs = (file, how) => new Promise((resolve, reject) => {
   const r = new FileReader();
@@ -24,14 +39,17 @@ const readAs = (file, how) => new Promise((resolve, reject) => {
 const isText = (file) => file.type.startsWith("text/") || TEXT_EXT.test(file.name)
   || /json|xml|yaml|javascript|toml|csv/.test(file.type);
 
-export async function readAttachment(file) {
+/** @param {File} file @param {unknown} assetMax */
+export async function readAttachment(file, assetMax) {
   if (file.type.startsWith("image/")) {
-    if (file.size > MAX_IMAGE) throw new Error("image de plus de 8 Mo");
+    const refused = tooBig("image", file.size, assetMax);
+    if (refused) throw new Error(refused);
     return { kind: "image", name: file.name, type: file.type,
              size: file.size, data: await readAs(file, "readAsDataURL") };
   }
   if (file.type.startsWith("audio/") || AUDIO_EXT.test(file.name)) {
-    if (file.size > MAX_AUDIO) throw new Error("audio de plus de 20 Mo");
+    const refused = tooBig("audio", file.size, assetMax);
+    if (refused) throw new Error(refused);
     return { kind: "audio", name: file.name, type: file.type || "audio/*",
              size: file.size, data: await readAs(file, "readAsDataURL") };
   }

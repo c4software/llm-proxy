@@ -29,7 +29,7 @@ from fastapi import APIRouter, Request, Response
 
 from ..access.auth import ui_client
 from ..core.httputil import error_response, json_only, parse_json
-from ..storage import conversations, files, runs
+from ..storage import conversations, files, runs, tasks
 from . import dashboard, dataurl
 
 router = APIRouter()
@@ -41,6 +41,20 @@ def closed() -> Response | None:
         return error_response("openai", 404, "unknown_route",
                               "chat de la page désactivé ([ui].chat)")
     return None
+
+
+BUSY = "task_running"
+
+
+async def busy(owner: str, cid: str) -> Response | None:
+    """409 si une tâche longue court dans la conversation `cid` du compte
+    (ui/task_turn.py) : la page n'y écrit pas ; sinon None."""
+    if not (tasks.ENABLED and cid) \
+            or await asyncio.to_thread(tasks.running_in, owner, cid) is None:
+        return None
+    return error_response("openai", 409, BUSY,
+                          "une tâche longue est en cours dans cette conversation : "
+                          "l'arrêter pour y écrire")
 
 
 async def run(fn, *args):
@@ -111,6 +125,8 @@ async def ui_conversation_save(request: Request, cid: str):
         except ValueError:
             return error_response("openai", 400, "invalid_request_error",
                                   "If-Match : une révision (entier) attendue")
+    if (bad := await busy(ui_client(request), cid)) is not None:
+        return bad
     rev, bad = await run(conversations.save, ui_client(request), cid,
                          parse_json(await request.body()), base)
     return bad if bad is not None else {"id": cid, "saved": True, "rev": rev}
@@ -120,6 +136,10 @@ async def ui_conversation_save(request: Request, cid: str):
 async def ui_conversation_delete(request: Request, cid: str):
     if (off := closed()) is not None:
         return off
+    if conversations.valid_id(cid):
+        # Ici : task_turn passe par webhook_turn, qui importe le tableau de bord.
+        from . import task_turn
+        await task_turn.stop_in(ui_client(request), cid, "conversation supprimée")
     n, bad = await run(conversations.delete, ui_client(request), cid)
     if bad is not None:
         return bad

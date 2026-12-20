@@ -343,7 +343,9 @@ def test_a_key_is_limited_to_the_tools_it_is_granted(idp):
     assert len(every) >= 2, every
     # La page propose d'accorder chacun de ces outils.
     assert every <= {d["name"] for d in alice.get("/ui/keys/tools").json()["data"]}
-    one, other = sorted(every)[:2]
+    # Hors des outils factices du montage (idp.hosted), que la route
+    # exécute sans relire les droits : deux outils du registre.
+    one, other = sorted(every - set(idp.hosted.by_name))[:2]
     created = alice.post("/ui/keys", json={"label": "ci", "tools": [one, one]})
     assert created.status_code == 200, created.text
     assert created.json()["tools"] == [one]

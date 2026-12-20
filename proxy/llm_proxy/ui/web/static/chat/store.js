@@ -200,7 +200,9 @@ export const ChatStore = (() => {
   // conflit (state.conflict : l'utilisateur choisit).
   const SAVE_MS = 1000, STREAM_SAVE_MS = 5000;
   let saveTimer = null, running = null, again = false, leaving = false;
-  const kept = (c) => !c.stub && !c.incognito && c.messages.length;
+  // `forced` : une conversation encore vide à enregistrer quand même (saveNow).
+  const forced = new Set();
+  const kept = (c) => !c.stub && !c.incognito && (c.messages.length || forced.has(c.id));
   async function persist() {
     clearTimeout(saveTimer);
     saveTimer = null;
@@ -208,7 +210,8 @@ export const ChatStore = (() => {
     const keepalive = leaving;
     leaving = false;
     running = (async () => {
-      for (const c of toRaw(state.convs)) {
+      // Une copie : reload (409 task_running) remplace dans state.convs.
+      for (const c of [...toRaw(state.convs)]) {
         if (!kept(c) || (state.conflict && state.conflict.id === c.id)
             || saved.get(c.id) === JSON.stringify(c)) continue;
         try {
@@ -217,13 +220,30 @@ export const ChatStore = (() => {
           if (r.rev !== null) revs.set(c.id, r.rev);
           state.storageWarning = "";
         } catch (e) {
-          if (e.status === 409) state.conflict = { id: c.id, title: c.title };
+          // Une tâche longue écrit dans la conversation (ui/task_turn.py) :
+          // le changement d'ici n'est pas gardé, la version du proxy revient.
+          if (e.status === 409 && e.type === "task_running") {
+            state.storageWarning = `« ${c.title} » : une tâche longue est en cours, la modification n'est pas gardée.`;
+            await reload(c.id);
+          } else if (e.status === 409) state.conflict = { id: c.id, title: c.title };
           else state.storageWarning = `« ${c.title} » n'est pas enregistrée : ${e.message}`;
         }
       }
     })();
     try { await running; } finally { running = null; }
     if (again) { again = false; return persist(); }
+  }
+  // La conversation enregistrée tout de suite, même vide (une tâche longue
+  // va y écrire) ; l'échec remonte.
+  async function saveNow(c) {
+    forced.add(c.id);
+    try {
+      while (running) await running;
+      await persist();
+    } finally { forced.delete(c.id); }
+    if (saved.get(c.id) !== JSON.stringify(toRaw(c))) {
+      throw new Error(state.storageWarning || `« ${c.title} » n'est pas enregistrée.`);
+    }
   }
   function schedule(ms) {
     if (!saveTimer) saveTimer = setTimeout(persist, ms);
@@ -254,15 +274,24 @@ export const ChatStore = (() => {
       state.conflict = null;
       return persist();
     }
+    if (await reload(k.id)) state.conflict = null;
+  }
+  // La version du proxy d'une conversation, à la place de celle d'ici.
+  async function reload(id) {
     try {
-      const doc = await history.one(k.id);
-      state.conflict = null;
-      const i = state.convs.findIndex((c) => c.id === k.id);
-      if (!doc) { if (i >= 0) state.convs.splice(i, 1); saved.delete(k.id); revs.delete(k.id); return; }
+      const doc = await history.one(id);
+      const i = state.convs.findIndex((c) => c.id === id);
+      if (!doc) {                   // supprimée : la conversation affichée reste (comme sync)
+        if (i >= 0 && id !== state.currentId) state.convs.splice(i, 1);
+        saved.delete(id); revs.delete(id);
+        return true;
+      }
       if (i >= 0) state.convs.splice(i, 1, { ...doc, stub: true });   // remplacé par adopt
       adopt(doc);
+      return true;
     } catch (e) {
       state.storageWarning = "Conversation non relue : " + e.message;
+      return false;
     }
   }
 
@@ -420,6 +449,6 @@ export const ChatStore = (() => {
 
 
   return { state, sorted, filtered, current, pending, count, open, loadMore, fetchCurrent, full,
-           newConv, persist, resolveConflict, sync, select, want, remove, startRename, endRename, exportMd, when, uid,
+           newConv, persist, saveNow, reload, resolveConflict, sync, select, want, remove, startRename, endRename, exportMd, when, uid,
            setDefaults(fn) { defaults = fn; }, setPrepare(fn) { prepare = fn; } };
 })();

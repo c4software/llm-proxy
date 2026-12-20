@@ -206,9 +206,11 @@ peut être copiée, écoutée ou reprise dans la même conversation en
 sélectionnant un modèle de conversation.
 
 - Joindre un audio avec *Joindre → Fichiers…*, glisser-déposer ou coller
-  (WAV, MP3, M4A, Ogg, FLAC, WebM, 20 Mo au plus), ou l'enregistrer avec
-  le bouton *Micro* de la barre (10 minutes au plus ; *Arrêter* le joint
-  au message). Chaque audio est transcrit dans un paragraphe distinct.
+  (WAV, MP3, M4A, Ogg, FLAC, WebM), ou l'enregistrer avec le bouton
+  *Micro* de la barre (10 minutes au plus ; *Arrêter* le joint au
+  message). Un audio, joint ou enregistré, ne dépasse pas
+  `[ui].asset_max_bytes` (20 Mo par défaut). Chaque audio est transcrit
+  dans un paragraphe distinct.
 - Le texte du message est facultatif et sert de guide au modèle (`prompt` :
   noms propres, vocabulaire).
 - Le traitement s'effectue dans la page : l'audio est décodé, converti
@@ -242,8 +244,9 @@ cocher l'outil *Images* ([génération d'images](outils-heberges.md#génération
 **Pièces jointes** (bouton *Joindre → Fichiers…*, glisser-déposer ou
 coller) :
 
-- Les images sont jointes en `image_url` (8 Mo au plus). La page signale
-  si le catalogue n'indique pas que le modèle peut les lire.
+- Les images sont jointes en `image_url` (8 Mo au plus, et pas plus que
+  `[ui].asset_max_bytes`). La page signale si le catalogue n'indique pas
+  que le modèle peut les lire.
 - Les fichiers texte (256 Ko au plus) sont joints entre balises
   `<file name="…">`.
 - Les autres types de fichiers sont refusés.
@@ -364,6 +367,10 @@ par la conversation à la fenêtre de contexte annoncée dans le catalogue.
   à la page (`x_hidden`, en caractères), qui l'affiche comme une part
   distincte.
 
+**`/task <minutes> <consigne>`** confie à la conversation une
+[tâche longue](taches.md), que le proxy mène seul jusqu'à l'échéance ;
+proposée quand `[tasks].enabled` est actif.
+
 **`/compact [consigne]`** résume la conversation. La commande est
 également accessible par *Résumer maintenant* dans le menu de la jauge.
 La saisie de `/` propose la commande ; Tab la complète.
@@ -392,15 +399,18 @@ Le **résumé automatique** est actif par défaut. Le menu de la jauge permet
 de le désactiver ; ce choix est conservé par navigateur.
 
 - Il se déclenche avant l'envoi d'un message lorsque le contexte dépasse
-  80 % de la fenêtre.
+  80 % de la fenêtre (seuil du proxy, rendu par `/ui/session`).
 - Il résume l'historique précédant ce message, puis envoie le message.
 - Il ne se déclenche pas si la fenêtre de contexte du modèle est inconnue.
 
 Si le backend refuse une réponse en raison d'un contexte trop long, la
 page propose *Résumer la conversation et réessayer*. Si la demande de
 résumé dépasse elle aussi la limite, elle est réessayée avec un historique
-**allégé** : chaque message est coupé en son milieu et les images sont
-retirées. Le résumé le signale.
+**allégé** : chaque message est coupé en son milieu (2 500 caractères
+gardés, 600 pour un résultat d'outil, 6 000 pour le prompt système) et les
+images sont retirées. Le résumé le signale. Le proxy fabrique la demande
+de résumé et l'historique allégé (`POST /ui/chat/compact`) ; la page
+l'envoie ensuite au modèle de la conversation.
 
 ## Outils
 
@@ -624,9 +634,11 @@ le proxy ne sert pas.
 | Route | Rôle |
 |---|---|
 | `GET /ui/models` | modèles de conversation (ni image, ni voix, ni embeddings), `vision` si le catalogue le dit, `efforts` : ses niveaux de réflexion, déclarés ou annoncés par le catalogue du backend ([`model_efforts`](configuration.md#backendsnom) ; `null` : non dits) ; `?images=1` ajoute les modèles d'images (`image`) |
-| `POST /ui/chat/completions` | `/v1/chat/completions` ; avec `X-Run` (16 à 64 caractères `[A-Za-z0-9_-]`, tiré par la page) et `X-Message`, la réponse est menée sans dépendre de la connexion et chaque événement porte `id: <n>` ; `409` si l'identifiant est déjà pris, `429` au-delà de 8 réponses en cours par compte (64 en tout) |
+| `POST /ui/chat/completions` | `/v1/chat/completions` ; avec `X-Run` (16 à 64 caractères `[A-Za-z0-9_-]`, tiré par la page) et `X-Message`, la réponse est menée sans dépendre de la connexion et chaque événement porte `id: <n>` ; `409` si l'identifiant est déjà pris, `429` au-delà de 8 réponses en cours par compte (64 en tout). La page n'envoie pas `messages` mais `x_history` : `{"conversation": {"system", "temperature", "reasoning", "messages"}, "upto", "guidance"}`, sa conversation (même incognito) jusqu'à la réponse en cours ; le proxy en fait les `messages` (prompt système, résumé, consignes des outils de la page, état joint, images du compte, tours d'outils rejoués) et en tire `temperature` et le niveau de réflexion ; `400` s'il est mal formé |
 | `GET /ui/chat/runs/{id}?after=<n>` | les événements de la réponse après le numéro `n` (`-1` : depuis le début), puis la suite ; `alone=1` : `409` si un autre onglet la suit ; `410` si ces événements ne sont plus gardés (32 Mo par réponse) ; `404` inconnue |
 | `POST /ui/chat/runs/{id}/stop` | arrête la réponse |
+| `POST /ui/chat/messages` | l'échange tel qu'il part au modèle, pour ce que la page mène elle-même (modèle du navigateur, aperçu du prompt) : corps `{"history": [comme x_history], "system_only": false}` → `{"messages"}`, images en data URL ; `system_only` : le prompt système seul. Rien n'est appelé ni gardé |
+| `POST /ui/chat/compact` | la demande de résumé d'une conversation : corps `{"history": [comme x_history], "focus": "", "light": false}` → `{"messages"}`, l'échange suivi de la consigne `compact.instruction` ; `light` : l'échange [allégé](#contexte-et-résumé). Rien n'est appelé ni gardé |
 | `POST /ui/images/generations` | `/v1/images/generations` |
 | `POST /ui/images/edits` | corps JSON (`model`, `prompt`, `image` en data URL, `size`) converti en formulaire pour `/v1/images/edits` |
 | `POST /ui/audio/speech`, `GET /ui/audio/voices` | `/v1/audio/*` (voir [Voix](voix.md)) |

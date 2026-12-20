@@ -1,0 +1,383 @@
+"""Les tâches longues (storage/tasks.py, tools/finish_task.py,
+ui/task_turn.py, ui/task_routes.py) : le magasin cloisonné par compte, la
+boucle menée par le proxy (vérification, échéance, réessais, arrêt), les
+routes de la page et l'écriture bloquée pendant une tâche. Sans réseau :
+le backend (relaying.send_upstream) est remplacé ; l'horloge de la boucle
+(task_turn.now) et son attente (task_turn.pause) sont posées par le test."""
+
+import asyncio
+import json
+
+import pytest
+
+from fakes import KEY, FakeUpstream, chat_doc, everywhere, go, hosted_chat, login
+
+from llm_proxy import prompts, tools
+from llm_proxy.access import auth
+from llm_proxy.core.identity import owner as digest
+from llm_proxy.storage import conversations, tasks
+from llm_proxy.surfaces import chat_api
+from llm_proxy.tools import clock, finish_task
+from llm_proxy.tools.contract import Call, ToolError
+from llm_proxy.ui import dashboard, task_turn, webhook_turn
+from llm_proxy.ui import conversation_routes
+from llm_proxy.upstream import relaying
+
+T0 = 1_800_000_000.0
+CID = "c" * 16
+A = B = ""
+
+
+@pytest.fixture(autouse=True)
+def base(monkeypatch, tmp_path, secret_client):
+    global A, B
+    A, B = digest("sk-a"), digest("sk-b")
+    monkeypatch.setattr(conversations, "DB_PATH", str(tmp_path / "conversations.db"))
+    everywhere(monkeypatch, tasks, "ENABLED", True)
+    everywhere(monkeypatch, dashboard, "UI_CHAT", True)
+    monkeypatch.setattr(auth, "PROXY_API_KEYS", ["sk-a", "sk-b", KEY])
+    monkeypatch.setattr(task_turn, "now", lambda: T0)
+    monkeypatch.setattr(task_turn, "pause", lambda s: asyncio.sleep(0))
+
+
+@pytest.fixture
+def loop(proxy, monkeypatch):
+    """`proxy`, les outils hébergés du chat, avec `finish_task` et `clock`
+    pour de vrai ; run(task) : la tâche menée jusqu'à son issue."""
+    hosted_chat(monkeypatch)
+    monkeypatch.setattr(auth, "PROXY_API_KEYS", ["sk-a", "sk-b", KEY])
+    real, fake = type(proxy.hosted), proxy.hosted
+    monkeypatch.setattr(tools, "Hosted", lambda **kw: real(
+        tools=[*fake.tools, finish_task.TOOL, clock.TOOL], memory=fake.memory))
+
+    async def main(t):
+        await task_turn.start(t)
+    proxy.run = lambda t: go(main(t))
+    return proxy
+
+
+def save_conv(owner, cid=CID, messages=None, **extra):
+    conversations.save(owner, cid, {"id": cid, "title": "T", "model": "essai/m",
+                                    "system": "Sois bref.", "tools": [],
+                                    "messages": messages or [], "updated": 1, **extra})
+
+
+def new(owner=None, minutes=30, **fields) -> dict:
+    return tasks.create(owner or A, {"conversation": CID, "prompt": "Écris et teste f().",
+                                     "model": "essai/m", "minutes": minutes, **fields}, T0)
+
+
+def text(content):
+    return chat_doc({"role": "assistant", "content": content}, "stop", 10, 3)
+
+
+def finish(outcome="done", summary="f() écrite et testée.", before=""):
+    return chat_doc({"role": "assistant", "content": before, "tool_calls": [
+        {"id": "call_f", "type": "function", "function": {
+            "name": "finish_task",
+            "arguments": json.dumps({"outcome": outcome, "summary": summary})}}]},
+        "tool_calls", 10, 3)
+
+
+def replies(*bodies):
+    return [b if isinstance(b, tuple) else FakeUpstream(b) for b in bodies]
+
+
+# ── le magasin ──────────────────────────────────────────────────────────
+
+def test_bornes_d_une_tache():
+    """Une tâche en cours par conversation (409), par compte au plus
+    [tasks].max_running_per_account (429) ; une durée hors bornes, une
+    consigne vide : refusées."""
+    new()
+    for fields, status in (({}, 409), ({"conversation": "d" * 16}, 429)):
+        with pytest.raises(tasks.TaskError) as exc:
+            new(**fields)
+        assert exc.value.status == status, fields
+    for fields in ({"minutes": 0}, {"minutes": tasks.MAX_MINUTES + 1}, {"minutes": True},
+                   {"prompt": " "}, {"model": ""}, {"tools": "web_search"}):
+        try:
+            new(B, **fields)
+        except tasks.TaskError:
+            continue
+        pytest.fail(f"accepté : {fields}")
+
+
+def test_un_autre_compte_ne_voit_ni_ne_finit_la_tache():
+    t = new()
+    assert tasks.get(B, t["id"]) is None and tasks.list_for(B) == []
+    assert tasks.running_in(B, CID) is None
+    assert not tasks.finish(B, t["id"], "stopped")
+    assert tasks.get(A, t["id"])["status"] == tasks.RUNNING
+
+
+def test_au_demarrage_les_taches_en_cours_sont_interrompues_a_chaque_fois():
+    """Deux redémarrages de suite : une tâche lancée entre les deux est
+    interrompue aussi (pas un nettoyage joué une seule fois)."""
+    first = new()
+    assert tasks.interrupt_running() == 1
+    second = new()
+    assert tasks.interrupt_running() == 1
+    for t in (first, second):
+        got = tasks.get(A, t["id"])
+        assert (got["status"], got["error"]) == ("incomplete", tasks.INTERRUPTED)
+
+
+# ── les outils ──────────────────────────────────────────────────────────
+
+def test_finish_task_et_l_echeance_n_existent_que_dans_une_tache(monkeypatch):
+    monkeypatch.setattr(clock, "now", lambda: T0)
+    call = Call()
+    assert not finish_task.TOOL.enabled
+    with pytest.raises(ToolError):
+        go(finish_task.TOOL.run({"outcome": "done", "summary": "s"}, call))
+    assert "deadline" not in go(clock.TOOL.run({}, call)).text
+
+    async def inside():
+        finish_task.CURRENT.set(current := finish_task.Current(deadline=T0 + 1800))
+        assert finish_task.TOOL.enabled
+        for bad in ({"outcome": "fini", "summary": "s"}, {"outcome": "done", "summary": " "}):
+            with pytest.raises(ToolError):
+                await finish_task.TOOL.run(bad, call)
+        await finish_task.TOOL.run({"outcome": "done", "summary": " Fait. "}, call)
+        return current, (await clock.TOOL.run({}, call)).text
+    current, now = go(inside())
+    assert (current.outcome, current.summary) == ("done", "Fait.")
+    assert prompts.text("clock.deadline", deadline="2027-01-15T08:30:00Z", left="30 min") in now
+
+
+# ── la boucle ───────────────────────────────────────────────────────────
+
+def test_une_tache_finie_est_verifiee_puis_close(loop):
+    """Le premier tour reçoit la consigne marquée, `finish_task` et `clock` ;
+    le modèle dit la tâche finie : une relance de vérification ; il la
+    redit : `done`, avec son résumé. Chaque tour est rangé dans la
+    conversation, la réponse entière (le texte d'avant l'outil compris)."""
+    save_conv(A, messages=[{"id": "q0", "role": "user", "content": "Contexte : f() existe."},
+                           {"id": "r0", "role": "assistant", "content": "Vu."}])
+    t = new()
+    loop.replies = replies(finish(before="Je vérifie."), text("Fini."),
+                           finish(summary="Vérifiée."), text("Vraiment fini."))
+    loop.run(t)
+    got = tasks.get(A, t["id"])
+    assert (got["status"], got["summary"], got["rounds"], got["nudges"]) == \
+        ("done", "Vérifiée.", 2, 1)
+    first = loop.sent[0]
+    assert {d["function"]["name"] for d in first["tools"]} >= {"finish_task", "clock"}
+    assert first["messages"][0] == {"role": "system", "content": "Sois bref."}
+    assert first["messages"][-1]["content"] == prompts.text(
+        "messages.task", round=1, left="30 min", prompt="Écris et teste f().")
+    assert loop.sent[2]["messages"][-1]["content"].endswith(prompts.text("tasks.verify"))
+    msgs = conversations.get(A, CID)["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant"] * 3
+    assert msgs[2]["task"]["step"] == "start" and msgs[4]["task"]["step"] == "verify"
+    assert msgs[3]["content"].startswith("Je vérifie.") and msgs[3]["content"].endswith("Fini.")
+    assert not any(m.get("serverTurn") for m in msgs)
+
+
+def test_echeance_et_plafond_de_tours_clos_la_tache_incomplete(loop, monkeypatch):
+    """Échéance passée après un tour, ou pendant l'attente de son créneau
+    (le tour n'est alors pas mené) ; [tasks].max_rounds tours atteints."""
+    save_conv(A)
+    t = new()
+    monkeypatch.setattr(task_turn, "now", lambda: T0 + 3600 if loop.sent else T0)
+    loop.replies = replies(text("Je commence."))
+    loop.run(t)
+    got = tasks.get(A, t["id"])
+    assert (got["status"], got["rounds"]) == ("incomplete", 1) and "échéance" in got["error"]
+
+    save_conv(A, "w" * 16)
+    t = new(conversation="w" * 16)
+    sent = len(loop.sent)
+    clock_ = iter([T0])                       # le contrôle de la boucle, puis l'attente finie
+    monkeypatch.setattr(task_turn, "now", lambda: next(clock_, T0 + 3600))
+    loop.run(t)
+    got = tasks.get(A, t["id"])
+    assert (got["status"], got["rounds"]) == ("incomplete", 0) and len(loop.sent) == sent
+    assert conversations.get(A, "w" * 16)["messages"] == [], "aucun tour rangé"
+
+    monkeypatch.setattr(task_turn, "now", lambda: T0)
+    monkeypatch.setattr(task_turn, "MAX_ROUNDS", 2)
+    save_conv(A, "d" * 16)
+    t = new(conversation="d" * 16)
+    loop.replies = replies(text("Un."), text("Deux."))
+    loop.run(t)
+    got = tasks.get(A, t["id"])
+    assert (got["status"], got["rounds"]) == ("incomplete", 2) and "max_rounds" in got["error"]
+
+
+def test_une_erreur_passagere_est_reessayee_une_autre_clot_la_tache(loop, monkeypatch):
+    """Passagère : le même tour redonné (une vérification reste une
+    vérification), [tasks].retries fois au plus ; définitive, ou contexte
+    plein : la tâche se clôt."""
+    save_conv(A)
+    t = new()
+    loop.replies = replies((503, "server_error", "surchargé"), finish(), text("ok"),
+                           (503, "server_error", "surchargé"), finish(), text("ok"))
+    loop.run(t)
+    got = tasks.get(A, t["id"])
+    assert (got["status"], got["nudges"]) == ("done", 1)
+    roles = [m["role"] for m in conversations.get(A, CID)["messages"]]
+    assert roles == ["user", "assistant"] * 2, "les tours en erreur sont retirés"
+    for sent in loop.sent:
+        users = [m["role"] for m in sent["messages"]]
+        assert ("user", "user") not in zip(users, users[1:]), "pas deux questions de suite"
+    assert loop.sent[-2]["messages"][-1]["content"].endswith(prompts.text("tasks.verify")), \
+        "la vérification en erreur est redonnée"
+
+    monkeypatch.setattr(task_turn, "RETRIES", 2)
+    save_conv(A, "f" * 16)
+    t = new(conversation="f" * 16)
+    loop.replies = replies(*[(503, "server_error", "surchargé")] * 3)
+    loop.run(t)
+    got = tasks.get(A, t["id"])
+    assert (got["status"], got["rounds"]) == ("failed", 3)
+
+    save_conv(A, "d" * 16)
+    t = new(conversation="d" * 16)
+    loop.replies = replies((400, "invalid_request_error", "modèle refusé"))
+    loop.run(t)
+    got = tasks.get(A, t["id"])
+    assert (got["status"], got["rounds"]) == ("failed", 1) and "modèle refusé" in got["error"]
+
+    save_conv(A, "e" * 16)
+    t = new(conversation="e" * 16)
+    loop.replies = replies((400, "invalid_request_error",
+                            "This model's maximum context length is 8192 tokens"))
+    loop.run(t)
+    got = tasks.get(A, t["id"])
+    assert (got["status"], got["error"]) == ("incomplete", "contexte du modèle plein")
+
+
+def test_une_tache_bloquee_se_clot_avec_son_resume(loop):
+    save_conv(A)
+    t = new()
+    loop.replies = replies(finish("blocked", "Il me faut l'accès au dépôt."), text("Bloqué."))
+    loop.run(t)
+    got = tasks.get(A, t["id"])
+    assert (got["status"], got["summary"]) == ("incomplete", "Il me faut l'accès au dépôt.")
+
+
+def test_une_cle_retiree_en_cours_de_tache_la_fait_echouer(loop, monkeypatch):
+    save_conv(A)
+    t = new()
+    inner = relaying.send_upstream
+
+    async def once_then_revoke(*args):
+        monkeypatch.setattr(auth, "PROXY_API_KEYS", ["sk-b"])
+        return await inner(*args)
+    monkeypatch.setattr(relaying, "send_upstream", once_then_revoke)
+    loop.replies = replies(text("Je commence."))
+    loop.run(t)
+    got = tasks.get(A, t["id"])
+    assert (got["status"], got["rounds"]) == ("failed", 1) and "clé retirée" in got["error"]
+
+
+def test_arreter_une_tache_annule_son_tour_et_range_la_reponse(loop, monkeypatch):
+    """Arrêtée pendant que le modèle répond : le tour est annulé, sa
+    réponse « en cours » rangée en erreur ; la tâche reste `stopped`."""
+    save_conv(A)
+    t = new()
+
+    async def scenario():
+        entered = asyncio.Event()
+
+        async def hang(*args):
+            entered.set()
+            await asyncio.sleep(3600)
+        monkeypatch.setattr(relaying, "send_upstream", hang)
+        running = task_turn.start(t)
+        # Le modèle appelé, ou la tâche finie sans lui (le test échoue alors).
+        await asyncio.wait({running, asyncio.ensure_future(entered.wait())},
+                           return_when=asyncio.FIRST_COMPLETED)
+        assert entered.is_set(), tasks.get(A, t["id"])
+        assert await task_turn.stop(A, t["id"], "stopped", "arrêtée par l'utilisateur")
+        assert running.done()
+    go(scenario())
+    got = tasks.get(A, t["id"])
+    assert (got["status"], got["error"]) == ("stopped", "arrêtée par l'utilisateur")
+    last = conversations.get(A, CID)["messages"][-1]
+    assert last["error"] == webhook_turn.STOPPED and not last.get("serverTurn")
+
+
+# ── les routes ──────────────────────────────────────────────────────────
+
+@pytest.fixture
+def page(ui, monkeypatch):
+    """`ui` connecté ; les tâches lancées sont notées, pas menées."""
+    login(ui)
+    ui.started = []
+    monkeypatch.setattr(task_turn, "start", ui.started.append)
+    save_conv(digest(KEY))
+    return ui
+
+
+def test_la_page_lance_et_arrete_une_tache_de_sa_conversation(page):
+    r = page.client.post("/ui/tasks", json={"conversation": CID, "prompt": "Fais f().",
+                                            "minutes": 20})
+    assert r.status_code == 201
+    t = r.json()
+    assert (t["status"], t["model"], t["conversation"]) == ("running", "essai/m", CID)
+    assert [s["id"] for s in page.started] == [t["id"]]
+    listed = page.client.get("/ui/tasks").json()
+    assert listed["max_minutes"] == tasks.MAX_MINUTES and listed["max_running"] == tasks.MAX_RUNNING
+    assert [x["id"] for x in listed["tasks"]] == [t["id"]]
+    for shown in (t, listed["tasks"][0], page.client.get(f"/ui/tasks/{t['id']}").json()):
+        assert not {"api_key_id", "rights", "account", "owner"} & set(shown), \
+            "ni la clé ni les droits"
+        assert KEY not in json.dumps(shown)
+    r = page.client.post(f"/ui/tasks/{t['id']}/stop", json={})
+    assert r.status_code == 200 and r.json()["status"] == "stopped"
+    assert page.client.post(f"/ui/tasks/{t['id']}/stop", json={}).status_code == 409
+
+
+def test_la_page_refuse_une_tache_hors_regles(page, monkeypatch):
+    save_conv(digest("sk-bob"), "b" * 16)
+    for body, headers, status in (
+            ({"conversation": "b" * 16, "prompt": "p", "minutes": 5}, {}, 404),
+            ({"conversation": CID, "prompt": "p", "minutes": 5}, {"x-incognito": "1"}, 400),
+            ({"conversation": CID, "prompt": "p", "minutes": 0}, {}, 400),
+            ({"conversation": "../x", "prompt": "p", "minutes": 5}, {}, 400)):
+        r = page.client.post("/ui/tasks", json=body, headers=headers)
+        assert r.status_code == status, (body, headers)
+    assert page.started == []
+    for module in (tasks, chat_api):          # [tasks].enabled, [chat].hosted_tools
+        everywhere(monkeypatch, module, "ENABLED", False)
+        assert page.client.get("/ui/tasks").status_code == 404, module.__name__
+        everywhere(monkeypatch, module, "ENABLED", True)
+
+
+def test_supprimer_la_conversation_arrete_sa_tache(page):
+    t = new(digest(KEY))
+    assert page.client.delete(f"/ui/conversations/{CID}").json()["deleted"]
+    got = tasks.get(digest(KEY), t["id"])
+    assert (got["status"], got["error"]) == ("stopped", "conversation supprimée")
+
+
+def test_un_autre_compte_ne_lit_ni_n_arrete_la_tache(page):
+    t = tasks.create(digest("sk-bob"), {"conversation": CID, "prompt": "p", "model": "m",
+                                        "minutes": 5})
+    assert page.client.get(f"/ui/tasks/{t['id']}").status_code == 404
+    assert page.client.post(f"/ui/tasks/{t['id']}/stop", json={}).status_code == 404
+    assert page.client.get("/ui/tasks").json()["tasks"] == []
+    assert tasks.get(digest("sk-bob"), t["id"])["status"] == "running"
+
+
+def test_pendant_une_tache_la_page_n_ecrit_pas_dans_sa_conversation(page):
+    new(digest(KEY))
+    r = page.client.put(f"/ui/conversations/{CID}", json={"id": CID, "messages": []})
+    assert r.status_code == 409 and r.json()["error"]["type"] == conversation_routes.BUSY
+    r = page.client.post("/ui/chat/completions", headers={"x-conversation": CID}, json={
+        "model": "essai/m", "messages": [{"role": "user", "content": "x"}]})
+    assert r.status_code == 409 and not page.sent
+    r = page.client.put("/ui/conversations/" + "d" * 16, json={"id": "d" * 16, "messages": []})
+    assert r.status_code == 200, "une autre conversation reste libre"
+
+
+def test_sur_un_proxy_ouvert_pas_de_tache(proxy, monkeypatch):
+    monkeypatch.setattr(auth, "PROXY_API_KEYS", [])
+    hosted_chat(monkeypatch)
+    r = proxy.client.post("/ui/tasks", json={"conversation": CID, "prompt": "p", "minutes": 5})
+    assert r.status_code == 403
+    for path in ("/ui/tasks", "/ui/tasks/x"):
+        assert proxy.client.get(path).status_code == 403, path

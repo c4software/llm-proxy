@@ -29,7 +29,7 @@ from llm_proxy.storage import stats
 from llm_proxy.surfaces import chat_api, tool_loop
 from llm_proxy import tools
 from llm_proxy.ui import dashboard, page_tools
-from llm_proxy.tools import html_text, net, web_fetch, web_grep, web_search, webcache
+from llm_proxy.tools import clock, html_text, net, web_fetch, web_grep, web_search, webcache
 
 # Le vrai annuaire : la fixture `proxy` le remplace par sa doublure.
 REAL_HOSTED = tools.Hosted
@@ -824,6 +824,39 @@ def test_memory_expiration(monkeypatch):
     assert m.recall("b")["result"] == "b2"
 
 
+# ── clock ───────────────────────────────────────────────────────────────
+
+def test_clock_rend_l_heure_du_proxy_en_utc_et_dans_le_fuseau_demande(monkeypatch):
+    """L'heure vient de l'horloge du proxy (décalée ici), en UTC ; un fuseau
+    IANA ajoute l'heure locale, décalage compris ; « UTC » n'ajoute rien."""
+    monkeypatch.setattr(clock, "now", lambda: 1_797_771_792.5)   # 2026-12-20 13:03:12 UTC
+    seul = asyncio.run(clock.TOOL.run({}, tools.Call()))
+    assert seul.error is None
+    assert seul.text == ("Current time: 2026-12-20T13:03:12Z\n"
+                         "UTC: Sunday 2026-12-20 13:03:12 (UTC+00:00)")
+    for tz in (None, "UTC"):
+        assert asyncio.run(clock.TOOL.run({"timezone": tz}, tools.Call())).text == seul.text, tz
+    paris = asyncio.run(clock.TOOL.run({"timezone": "Europe/Paris"}, tools.Call()))
+    assert paris.text.splitlines()[2] == "Europe/Paris: Sunday 2026-12-20 14:03:12 (UTC+01:00)"
+    for tz, line in (("Asia/Kolkata", "Asia/Kolkata: Sunday 2026-12-20 18:33:12 (UTC+05:30)"),
+                     ("America/New_York", "America/New_York: Sunday 2026-12-20 08:03:12 (UTC-05:00)")):
+        assert asyncio.run(clock.TOOL.run({"timezone": tz}, tools.Call())).text.splitlines()[2] == line, tz
+    # L'heure d'été du fuseau (Paris, le 20 juin).
+    monkeypatch.setattr(clock, "now", lambda: 1_781_960_592)
+    ete = asyncio.run(clock.TOOL.run({"timezone": "Europe/Paris"}, tools.Call()))
+    assert ete.text.splitlines()[2] == "Europe/Paris: Saturday 2026-06-20 15:03:12 (UTC+02:00)"
+    # Ce que le client affiche de l'appel.
+    assert clock.TOOL.summary({}) == {"type": "clock", "timezone": "UTC"}
+    assert clock.TOOL.summary({"timezone": "Europe/Paris"})["timezone"] == "Europe/Paris"
+
+
+def test_clock_refuse_un_fuseau_inconnu_ou_mal_type():
+    for tz in ("Mars/Olympus", 3, ["Europe/Paris"]):
+        with pytest.raises(tools.ToolError) as exc:
+            asyncio.run(clock.TOOL.run({"timezone": tz}, tools.Call()))
+        assert exc.value.code == "invalid_input", tz
+
+
 # ── Hosted ──────────────────────────────────────────────────────────────
 
 def test_hosted_run_passe_les_arguments_du_modele():
@@ -936,6 +969,7 @@ def test_hosted_retrouve_les_outils_par_type_d_outil_et_par_element():
 def test_hosted_par_defaut_les_outils_actives(monkeypatch):
     monkeypatch.setattr(web_search, "ENABLED", True)
     monkeypatch.setattr(web_fetch, "ENABLED", False)
+    monkeypatch.setattr(clock, "ENABLED", False)
     h = tools.Hosted()
     assert h.tools == [web_search.TOOL] and h.memory is tools.MEMORY and bool(h)
     monkeypatch.setattr(web_search, "ENABLED", False)
@@ -1032,6 +1066,7 @@ def routes(monkeypatch):
     monkeypatch.setattr(auth, "PROXY_API_KEYS", frozenset())
     monkeypatch.setattr(web_search, "ENABLED", True)
     monkeypatch.setattr(web_fetch, "ENABLED", False)
+    monkeypatch.setattr(clock, "ENABLED", False)
     seen = []
 
     async def run(self, args, call):

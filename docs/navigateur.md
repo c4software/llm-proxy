@@ -704,7 +704,7 @@ Le contrat des outils est vérifié à plusieurs niveaux :
   Vitest) : le rendu Markdown sûr, le document d'un artifact et
   sa capture, les fonctions envoyées en texte aux bacs (autonomes),
   l'enregistrement des conversations (avec le vrai Vue et un
-  proxy simulé), les messages d'une requête (chat/api.js, « ajout seul »),
+  proxy simulé), l'échange et les outils d'une requête (chat/api.js),
   les tours d'outils (chat/turn.js) et l'installation des déclarations
   (tools/index.js). `npm test` les lance seuls.
 - **`npm run check`** lance TypeScript, l'exécution chargée par Vite

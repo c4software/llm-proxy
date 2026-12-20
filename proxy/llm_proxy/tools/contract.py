@@ -49,6 +49,8 @@ class ToolName(StrEnum):
     WEBHOOK = "webhook"
     REMINDER = "reminder"
     REPOSITORY = "repository"
+    CLOCK = "clock"
+    FINISH_TASK = "finish_task"
     # Ceux que le NAVIGATEUR exécute (Runs.BROWSER, déclarés dans tools/page/,
     # exécutés par chat/tools/ de la page).
     ASK_USER = "ask_user"
@@ -260,9 +262,13 @@ class Responses:
     """API Responses. `kinds` : les types d'outil qui l'activent dans
     `tools` (`{"type": "web_search"}`) ; `item` : l'élément qui rend
     compte de l'appel au client (`web_search_call`), dont l'`action` est
-    le `summary` de l'outil."""
+    le `summary` de l'outil ; `progress` : l'événement émis pendant
+    l'exécution (`response.<item>.<progress>`), «» : aucun ; `prefix` :
+    celui de l'identifiant de l'élément (`ws_…`)."""
     kinds: tuple[str, ...]
     item: str
+    progress: str = "searching"
+    prefix: str = "ws"
 
 
 @dataclass(frozen=True)

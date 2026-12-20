@@ -65,7 +65,7 @@ def rights(r: dict) -> tuple[str, frozenset | None]:
     """(refus, droits d'outils du tour) : le refus est «» si le créateur
     peut encore dépenser. BLOQUANT."""
     if not auth_required():
-        return "proxy ouvert : les rappels exigent des comptes ou des clés", None
+        return "proxy ouvert : un tour mené par le proxy exige des comptes ou des clés", None
     if not webhook_turn.still_allowed(r["owner"], r):
         return "compte bloqué ou clé retirée", None
     current = None

@@ -10,12 +10,14 @@ import { listeners } from "./setup.mjs";
 const server = new Map();
 const puts = [];
 let gate = null;                     // une promesse qui retient le PUT
+const busy = new Set();              // les conversations où une tâche longue court
 globalThis.fetch = async (url, opts = {}) => {
   const json = (status, body, headers = {}) => ({ ok: status < 400, status, headers, json: async () => body });
   const m = String(url).match(/^\/ui\/conversations\/([^?]+)$/);
   if (opts.method === "PUT" && m) {
     puts.push({ id: m[1], body: opts.body, ifMatch: opts.headers["if-match"], keepalive: opts.keepalive });
     if (gate) await gate;
+    if (busy.has(m[1])) return json(409, { error: { message: "tâche en cours", type: "task_running" } });
     const cur = server.get(m[1]);
     const rev = cur ? cur.rev : 0;
     if (opts.headers["if-match"] !== undefined && Number(opts.headers["if-match"]) !== rev) {
@@ -103,4 +105,30 @@ test("page cachée : l'enregistrement part en keepalive", async () => {
   document.visibilityState = "visible";
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(puts.at(-1).keepalive, true);
+});
+
+test("pendant une tâche longue, un changement d'ici n'est pas gardé : la version du proxy revient", async () => {
+  const c = S.state.convs.find((x) => x.id === conv.id);
+  const before = server.get(conv.id);
+  busy.add(conv.id);
+  try {
+    c.messages.push({ role: "user", content: "pendant la tâche" });
+    await S.persist();
+    assert.equal(S.state.conflict, null, "pas un conflit entre onglets");
+    assert.match(S.state.storageWarning, /tâche longue/);
+    const now = S.state.convs.find((x) => x.id === conv.id);
+    assert.deepEqual(now.messages, before.doc.messages);
+  } finally { busy.delete(conv.id); }
+});
+
+test("saveNow enregistre une conversation encore vide, et dit son échec", async () => {
+  const c = S.newConv();
+  const fresh = S.state.convs.find((x) => x.id === (c ? c.id : S.state.currentId));
+  await S.saveNow(fresh);
+  assert.deepEqual(server.get(fresh.id).doc.messages, []);
+  busy.add(fresh.id);
+  try {
+    fresh.title = "renommée";
+    await assert.rejects(S.saveNow(fresh));
+  } finally { busy.delete(fresh.id); }
 });

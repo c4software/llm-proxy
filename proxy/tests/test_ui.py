@@ -14,9 +14,10 @@ from fakes import (ANSWER_TURN, FakeUpstream, chunk, search_then_answer,
 from llm_proxy.core import identity
 from llm_proxy.access import auth
 from llm_proxy.upstream import catalog, relaying
-from llm_proxy.ui import dashboard, page_tools, usage_api
+from llm_proxy.ui import compaction, dashboard, page_tools, usage_api
 from llm_proxy.surfaces import chat_api as C
 from llm_proxy.upstream import backends
+from llm_proxy.storage import conversations
 from llm_proxy.access import oidc
 from llm_proxy import app as A
 from llm_proxy import prompts, tools
@@ -165,17 +166,22 @@ def test_writing_routes_want_a_json_body(ui):
                                 "application/x-www-form-urlencoded"})
     assert r.status_code == 415
     login(ui)
-    r = ui.client.post("/ui/chat/completions", content="{}",
-                       headers={"content-type": "text/plain"})
-    assert r.status_code == 415 and not ui.sent
+    for route in ("/ui/chat/completions", "/ui/chat/compact", "/ui/chat/messages"):
+        r = ui.client.post(route, content="{}", headers={"content-type": "text/plain"})
+        assert r.status_code == 415 and not ui.sent, route
 
 
 def test_chat_is_closed_unless_enabled(ui, monkeypatch):
     login(ui)
     everywhere(monkeypatch, dashboard, "UI_CHAT", False)
+    # La borne des fichiers gardés vient du proxy, pas d'une constante de la page.
+    monkeypatch.setattr(conversations, "MAX_ASSET_BYTES", 1234)
     assert chat(ui).status_code == 404
+    for route in ("/ui/chat/compact", "/ui/chat/messages"):
+        assert ui.client.post(route, json={"history": page_history([])}).status_code == 404, route
     assert ui.client.get("/ui/session").json()["chat"] == {
         "enabled": False, "model": None, "max_rounds": 50, "stream_detach_timeout": 600,
+        "asset_max_bytes": 1234, "compact": compaction.settings(),
         "hosted_tools": False, "tools": [], "always": [],
         "image_sizes": ["512x512", "768x768", "1024x1024"],
         "image_size": "512x512", "image_steps": {}, "image_loras": {}, "image_upscale": None, "page": page_tools.declarations(),
@@ -371,6 +377,95 @@ def test_chat_ignores_always(ui, monkeypatch):
     ui.replies = [FakeUpstream(stream(*ANSWER_TURN))]
     chat(ui)
     assert "tools" not in ui.sent[-1]
+
+
+def page_history(messages, upto=None, **conv) -> dict:
+    """L'échange tel que la page l'envoie (api.js history)."""
+    return {"conversation": {"system": "", **conv, "messages": messages},
+            "upto": len(messages) if upto is None else upto, "guidance": ""}
+
+
+def test_chat_builds_the_exchange_from_the_page_history(ui, monkeypatch, tmp_path):
+    """La page envoie sa conversation (`x_history`) : le proxy en fait les
+    messages — les images du compte connecté lues dans sa base — et y met
+    ses réglages ; /ui/chat/messages rend les mêmes, ou le prompt système
+    seul. Un historique mal formé : 400, rien n'est envoyé."""
+    monkeypatch.setattr(conversations, "DB_PATH", str(tmp_path / "conversations.db"))
+    login(ui)
+    mine = conversations.add_asset(identity.owner(KEY), "c" * 16, "a.png",
+                                   b"\x89PNG\r\n\x1a\n" + b"\0" * 32)["url"]
+    history = page_history([{"role": "user", "content": "vois",
+                             "attachments": [{"kind": "image", "data": mine}]}],
+                           system="S", temperature=0.3, reasoning="none")
+    ui.replies = [FakeUpstream(stream(*ANSWER_TURN))]
+    r = ui.client.post("/ui/chat/completions", json={"model": "essai/qwen", "stream": True,
+                                                     "x_history": history})
+    assert r.status_code == 200
+    sent = ui.sent[-1]
+    assert "x_history" not in sent
+    assert sent["messages"][0] == {"role": "system", "content": "S"}
+    [text, image] = sent["messages"][1]["content"]
+    assert text == {"type": "text", "text": "vois"}
+    assert image["image_url"]["url"].startswith("data:image/png;base64,")
+    assert sent["temperature"] == 0.3 and sent["chat_template_kwargs"] == {"enable_thinking": False}
+    r = ui.client.post("/ui/chat/messages", json={"history": history})
+    assert r.status_code == 200 and r.json()["messages"] == sent["messages"]
+    r = ui.client.post("/ui/chat/messages", json={"history": history, "system_only": True})
+    assert r.json()["messages"] == [{"role": "system", "content": "S"}]
+    count = len(ui.sent)
+    for route, body in (("/ui/chat/completions", {"model": "essai/qwen", "x_history": {"upto": 0}}),
+                        ("/ui/chat/messages", {"history": page_history([], 1)}),
+                        ("/ui/chat/messages", {"history": history, "system_only": "oui"})):
+        assert ui.client.post(route, json=body).status_code == 400, (route, body)
+    assert len(ui.sent) == count
+
+
+def test_chat_compact_builds_the_summary_request_and_calls_nothing(ui):
+    """La demande de résumé vient du proxy : l'échange, puis la consigne
+    (accolée à un dernier message de l'utilisateur), la priorité donnée ;
+    allégée (`light`), chaque message coupé en son milieu et les images
+    retirées. Aucun modèle n'est appelé ; un corps mal formé : 400."""
+    login(ui)
+    ask = prompts.text("compact.instruction")
+    focus = "\n\n" + prompts.text("compact.focus", focus="les chiffres")
+    turns = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "r"}]
+    r = ui.client.post("/ui/chat/compact", json={"history": page_history(turns, system="S"),
+                                                 "focus": " les chiffres "})
+    assert r.status_code == 200
+    assert r.json()["messages"] == [{"role": "system", "content": "S"}, *turns,
+                                    {"role": "user", "content": ask + focus}]
+    r = ui.client.post("/ui/chat/compact", json={"history": page_history(turns, 1)})
+    assert r.json()["messages"][-1] == {"role": "user", "content": "q\n\n---\n\n" + ask}
+    long = "a" * 3000 + "b" * 4000 + "c" * 3000
+    heavy = [{"role": "user", "content": "vois",
+              "attachments": [{"kind": "image", "data": "data:image/png;base64,AA"}]},
+             {"role": "assistant", "content": "", "final": long, "steps": [{"content": "", "calls": [
+                 {"id": "c1", "name": "run_js", "arguments": "{}", "result": long}]}]},
+             {"role": "user", "content": "q"}]
+    light = ui.client.post("/ui/chat/compact", json={"history": page_history(heavy, system=long),
+                                                     "light": True}).json()["messages"]
+    assert light[1]["content"] == "vois " + prompts.text("compact.image_removed")
+    # Gardés : 6 000 caractères du prompt système, 600 d'un résultat
+    # d'outil, 2 500 d'un message — 60 % au début, 40 % à la fin.
+    for m, (head, tail) in zip((light[0], light[3], light[4]), ((3600, 2400), (360, 240), (1500, 1000))):
+        assert m["content"] == (long[:head] + "\n" + prompts.text(
+            "compact.clipped", count=len(long) - head - tail) + "\n" + long[-tail:]), m["role"]
+    for bad in ({}, {"history": "x"}, {"history": page_history(["x"])},
+                {"history": page_history([]), "focus": 3},
+                {"history": page_history([]), "light": "oui"}):
+        assert ui.client.post("/ui/chat/compact", json=bad).status_code == 400, bad
+    assert not ui.sent
+
+
+def test_compaction_recognizes_a_context_overflow():
+    """L'erreur « contexte trop long » des backends courants, et pas une autre."""
+    for message in ("This model's maximum context length is 8192 tokens",
+                    "the request exceeds the available context size",
+                    "prompt is too long: 210000 tokens > 200000 maximum",
+                    "Input validation error: too many tokens"):
+        assert compaction.too_long(message), message
+    for message in ("rate limit reached", "model not found", ""):
+        assert not compaction.too_long(message), message
 
 
 def test_dashboard_reads_only_the_connected_key(ui, monkeypatch):

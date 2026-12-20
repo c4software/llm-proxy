@@ -9,8 +9,9 @@ import * as asr from "./voice/transcribe.js";
 import { useRecorder } from "./voice/recorder.js";
 import { presetVoices, language as voiceLanguage } from "./voice/proxy.js";
 import { clones as voiceClones, load as loadClones } from "./voice/clones.js";
+import { tooBig } from "./attachments.js";
 
-export function useChatVoice({ current, pending, status, voiceMode, voiceOf, asrMode, uid, startRun, done }) {
+export function useChatVoice({ current, pending, status, voiceMode, voiceOf, asrMode, uid, startRun, done, assetMax }) {
   const voiceName = voice.label;
   const voiceSupported = voice.supported;
   const playing = computed(() => ({
@@ -124,6 +125,9 @@ export function useChatVoice({ current, pending, status, voiceMode, voiceOf, asr
     if (rec.state.recording) { rec.stop(); return; }
     try {
       await rec.start((blob) => {
+        // Gardé avec la conversation : sous la borne du proxy, comme un audio joint.
+        const refused = tooBig("audio", blob.size, assetMax());
+        if (refused) { status.value = "Micro : " + refused; return; }
         const ext = /ogg/.test(blob.type) ? "ogg" : /mp4/.test(blob.type) ? "m4a" : "webm";
         const name = "micro-" + new Date().toLocaleTimeString("fr-FR").replace(/:/g, "-") + "." + ext;
         const r = new FileReader();

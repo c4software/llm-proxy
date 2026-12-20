@@ -1,0 +1,113 @@
+// @ts-check
+/*
+  Les TÂCHES LONGUES (/ui/tasks, ui/task_turn.py) : une consigne que le
+  proxy mène seul dans la conversation, tour après tour, jusqu'à ce que le
+  modèle la dise finie ou jusqu'à son échéance.
+
+    /task <minutes> <consigne>   la lance dans la conversation affichée
+    running                      la tâche en cours dans celle-ci, ou null
+    left                         ses minutes restantes
+    stop()                       l'arrête
+
+  Les tâches du compte sont relues à l'ouverture, au changement de
+  conversation, à chaque synchronisation de l'historique, et toutes les
+  3 s (load, appelé par ChatPanel) tant que le proxy écrit dans la
+  conversation affichée ; à sa fin, son issue
+  s'affiche. Pendant elle, la page n'écrit pas dans la conversation : le
+  proxy refuserait (409).
+*/
+import * as Vue from "vue";
+import { call } from "../lib/http.js";
+
+const { ref, computed, watch } = Vue;
+
+export const COMMAND = {
+  name: "/task", args: "<minutes> <consigne>",
+  hint: "confier une tâche longue au proxy : il la mène seul, tour après tour, jusqu'à l'échéance",
+};
+
+const ENDED = { done: "finie", incomplete: "incomplète", stopped: "arrêtée", failed: "en échec" };
+
+/** @param {{current: any, enabled: boolean, status: any, save: (c: any) => Promise<any>,
+ *   onUnauthorized: () => void}} o */
+export function useChatTasks({ current, enabled, status, save, onUnauthorized }) {
+  /** @type {import("vue").Ref<any[]>} */
+  const list = ref([]);
+  const maxMinutes = ref(0);
+  const now = ref(Date.now());
+  const loaded = ref(false);
+
+  /** La tâche en cours dans la conversation `cid`, ou null. @param {string} cid */
+  const runningIn = (cid) => list.value.find((t) => t.status === "running" && t.conversation === cid) || null;
+  const running = computed(() => (current.value && runningIn(current.value.id)) || null);
+  const left = computed(() => (running.value
+    ? Math.max(0, Math.round((running.value.deadline * 1000 - now.value) / 60000)) : 0));
+
+  /** @param {any} e */
+  function failed(e) {
+    if (e.status === 401) onUnauthorized();
+    else status.value = "Tâche longue : " + e.message;
+  }
+
+  async function load() {
+    if (!enabled) return;
+    const before = running.value;
+    try {
+      const r = await call("GET", "/ui/tasks");
+      list.value = r.tasks;
+      maxMinutes.value = r.max_minutes;
+      loaded.value = true;
+    } catch (e) {
+      if (e.status === 401) onUnauthorized();
+      return;
+    }
+    now.value = Date.now();
+    const after = before && list.value.find((t) => t.id === before.id);
+    if (after && after.status !== "running") {
+      const why = after.summary || after.error;
+      status.value = `Tâche ${ENDED[after.status] || after.status}${why ? " : " + why : ""}`;
+    }
+  }
+
+  /** /task <minutes> <consigne> → vrai si c'était la commande.
+   * @param {string} text */
+  async function command(text) {
+    if (!/^\/task\b/i.test(text.trim())) return false;
+    const m = text.trim().match(/^\/task\s+(\d+)\s+(\S[\s\S]*)$/i);
+    const c = current.value;
+    if (!m) {
+      status.value = `Usage : /task <minutes, 1 à ${maxMinutes.value || "?"}> <consigne>`;
+    } else if (c.incognito) {
+      status.value = "Pas de tâche longue en incognito.";
+    } else {
+      try {
+        // La conversation enregistrée d'abord, même vide : la tâche y écrit.
+        await save(c);
+        const t = await call("POST", "/ui/tasks",
+          { conversation: c.id, prompt: m[2].trim(), minutes: Number(m[1]), model: c.model });
+        list.value = [t, ...list.value];
+        now.value = Date.now();
+        status.value = "";
+      } catch (e) {
+        failed(e);
+      }
+    }
+    return true;
+  }
+
+  async function stop() {
+    const t = running.value;
+    if (!t) return;
+    try {
+      await call("POST", `/ui/tasks/${t.id}/stop`, {});
+    } catch (e) {
+      if (e.status !== 409) failed(e);
+    }
+    await load();
+  }
+
+  watch(() => current.value && current.value.id, load, { immediate: true });
+
+  // Les tâches relues au moins une fois : `running` dit vrai.
+  return { running, runningIn, left, loaded, load, command, stop };
+}

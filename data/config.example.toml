@@ -497,6 +497,13 @@ max_files = 500
 max_file_chars = 100000
 max_total_chars = 2000000
 
+# HORLOGE : l'outil hébergé `clock` rend l'heure du proxy, en UTC et dans
+# le fuseau IANA demandé. Sans état ni réseau. Déclaré {"type": "clock"}
+# (chat/completions, Responses), ou par [chat].always.
+[tools.clock]
+# Offre l'outil `clock`.
+enabled = true
+
 # RAPPELS : l'outil hébergé `reminder` programme une tâche que le proxy
 # mène plus tard sans navigateur, une fois ou selon un cron (dans une
 # conversation dédiée du compte, sans historique), et la partie Rappels de
@@ -520,6 +527,29 @@ max_failures = 3
 grace_minutes = 60
 # Fuseau IANA des dates et des crons quand le modèle n'en donne pas.
 timezone = "UTC"
+
+# TÂCHES LONGUES : une consigne que le proxy mène seul, tour après tour,
+# dans une conversation de la page, jusqu'à ce que le modèle la dise finie
+# (outil `finish_task`) ou jusqu'à son échéance. Lancées depuis le chat
+# (/task). Exige [ui].chat, [chat].hosted_tools, et des comptes ou des clés
+# (refusé sur un proxy ouvert). Chaque tour renvoie toute la conversation : activer
+# [fair_share].tokens_per_hour pour borner ce qu'un compte dépense.
+# Voir docs/taches.md.
+[tasks]
+enabled = false
+# Durée (min) la plus longue qu'une tâche peut demander.
+max_minutes = 60
+# Tâches en cours au plus par compte ; au-delà, 429.
+max_running_per_account = 1
+# Tours de tâches menés en même temps, tous comptes confondus.
+parallel = 2
+# Tours au plus par tâche ; au-delà, elle se clôt « incomplete ».
+max_rounds = 40
+# Relances de vérification avant d'accepter une tâche dite finie.
+verify_nudges = 1
+# Réessais d'un tour en erreur passagère (429, 5xx, panne) ; au-delà,
+# « failed ».
+retries = 3
 
 
 # ── Serveur MCP : POST /mcp ─────────────────────────────────────────────

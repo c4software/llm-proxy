@@ -9,7 +9,9 @@ réponse peut aussi partir vers un webhook sortant.
 
 Pour qu'un modèle reprenne une tâche avec les outils du navigateur, tant
 que la page reste ouverte, voir l'outil
-[`wakeup`](navigateur.md#réveil-du-modèle--wakeup).
+[`wakeup`](navigateur.md#réveil-du-modèle--wakeup) ; pour une consigne que
+le proxy mène tout de suite, tour après tour jusqu'à une échéance, les
+[Tâches longues](taches.md).
 
 ## Activer
 

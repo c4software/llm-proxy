@@ -520,3 +520,15 @@ button.link.danger { color: var(--err); }
   color: var(--muted); opacity: .75; overflow-wrap: anywhere; }
 a.nav-version { text-decoration: none; }
 a.nav-version:hover { color: var(--accent); opacity: 1; text-decoration: underline; }
+
+/* La tâche longue en cours (useChatTasks.js), au-dessus de la saisie. */
+.task-bar {
+  display: flex; align-items: center; gap: 10px; margin: 0 16px 8px;
+  padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px;
+}
+.task-bar .task-title { font-weight: 600; white-space: nowrap; }
+.task-bar .task-title::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px;
+  border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite;
+}
+.task-bar .task-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

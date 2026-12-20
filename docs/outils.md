@@ -17,7 +17,7 @@ Le code vit dans `proxy/llm_proxy/tools/` :
 
 - les outils du proxy : `web_search`, `web_fetch`, `web_grep`, `ocr`,
   `transcribe`, `code_execution`, `image_generation`, `memory`, `webhook`,
-  `repository` ;
+  `reminder`, `repository`, `clock`, `finish_task` ;
 - `page/`, les déclarations des outils du navigateur et de leurs familles ;
 - un **fournisseur**, `mcp.py`, qui ajoute les outils des
   [serveurs MCP](#serveurs-mcp) configurés ;
@@ -329,12 +329,15 @@ class WebSearch(Tool):
     anthropic = Anthropic(prefix="web_search", block="web_search_tool_result")
 ```
 
-**`Responses(kinds, item)`**, sur `/v1/responses` :
+**`Responses(kinds, item, progress, prefix)`**, sur `/v1/responses` :
 
 - `kinds` : les types qui l'activent dans `tools` ; `item` : l'élément
   rendu, `in_progress` puis `completed` avec `action` = `summary(args,
-  result)`. Événements `response.<item>.in_progress / searching /
-  completed`. Le texte va dans la mémoire des résultats.
+  result)`. Événements `response.<item>.in_progress`, puis
+  `response.<item>.<progress>` pendant l'exécution (`progress`,
+  `"searching"` par défaut ; `""` : aucun), puis `completed`. `prefix` :
+  celui de l'identifiant de l'élément (`"ws"` par défaut ; `"cc"` pour
+  `clock`). Le texte va dans la mémoire des résultats.
 - Plusieurs outils peuvent partager type et élément (`web_fetch`, activé
   par `web_search`, rendu en `web_search_call`). Au rejeu, le `type` de
   leur `summary` les distingue.

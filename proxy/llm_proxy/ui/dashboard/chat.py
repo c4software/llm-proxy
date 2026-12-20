@@ -12,7 +12,7 @@ from ... import prompts, tools
 from ...access import accounts, fairshare
 from ...core import config
 from ...core.settings import CONVERSATION, INCOGNITO
-from ...storage import backends as user_backends, conversations, files, mcp_tokens, stats
+from ...storage import backends as user_backends, conversations, files, mcp_tokens, stats, tasks
 from ...surfaces import chat_api, relay_routes
 from ...upstream import catalog, quotas, relaying
 from ...upstream.backends import no_route, route_backend, visible
@@ -25,7 +25,7 @@ from ...upstream.relaying import Call, forward, gate
 from ..usage_api import usage_page
 
 from .accounts import ui_login_mode
-from .. import dataurl, linux_relay, music, page_tools, run_routes
+from .. import chat_history, compaction, conversation_routes, dataurl, linux_relay, music, page_tools, run_routes
 from .page import UI_CHAT, UI_CHAT_MODEL, router
 
 # Tours d'outils de la page au plus, par réponse du chat (et questions à
@@ -95,6 +95,12 @@ async def ui_session(request: Request):
             # Une réponse sans lecteur est arrêtée après ce délai (s) ;
             # -1 : jamais (run_routes). La page s'y rebranche jusque-là.
             "stream_detach_timeout": run_routes.DETACH,
+            # Un fichier gardé avec la conversation (image, audio), au plus
+            # ([ui].asset_max_bytes) : la page refuse avant d'envoyer.
+            "asset_max_bytes": conversations.MAX_ASSET_BYTES,
+            # Le résumé d'une conversation (ui/compaction.py) : son seuil
+            # automatique, l'estimation des jetons, l'erreur « trop long ».
+            "compact": compaction.settings(),
             "hosted_tools": chat_tools,
             "tools": chat_tool_groups() if chat_tools else [],
             "always": chat_api.always_shown() if chat_tools else [],
@@ -118,8 +124,7 @@ async def ui_session(request: Request):
             # ceux qui sont refusés ([ui].page_tools_disabled) ni ceux d'une
             # extension désactivée (ui/page_tools.py).
             "page": page_tools.declarations(),
-            # Les textes que la page ajoute aux messages (le résumé, l'état
-            # du moment…), qu'elle remplit elle-même (prompts.for_page).
+            # Les textes que la page remplit elle-même (prompts.for_page).
             "prompts": prompts.for_page(),
             # Le relais réseau de la VM Linux ([ui].linux_relay).
             "linux_relay": linux_relay.allowed(user),
@@ -129,6 +134,9 @@ async def ui_session(request: Request):
         "webhooks": tools.webhook.ENABLED and UI_CHAT,
         # Les rappels du compte (Configuration → Rappels).
         "reminders": tools.reminder.TOOL.enabled,
+        # Les tâches longues (/task, ui/task_routes.py) : leurs outils sont
+        # hébergés ([chat].hosted_tools) ; pas sur un proxy ouvert.
+        "tasks": tasks.ENABLED and UI_CHAT and chat_api.ENABLED and auth_required(),
         # Les sources de dépôts du compte (Configuration → Dépôts).
         "repos": tools.repository.TOOL.enabled,
         # L'onglet Configuration → MCP : ses serveurs personnels
@@ -207,19 +215,81 @@ async def ui_chat(request: Request):
     """/v1/chat/completions sous /ui pour le cookie, compté à la personne
     connectée. Les outils hébergés y sont ceux que la page DÉCLARE
     ([chat].always ne s'y ajoute pas), leur exécution annoncée dans le flux
-    (chat_api.Context.progress). Avec `X-Run`, une course (run_routes) :
-    la réponse va au bout sans dépendre de cette connexion."""
-    if not UI_CHAT:
-        return error_response("openai", 404, "unknown_route",
-                              "chat de la page désactivé ([ui].chat)")
+    (chat_api.Context.progress). `x_history` (chat_history.from_page) :
+    l'échange, que le proxy met en `messages`, avec les réglages de la
+    conversation (chat_history.options). Avec `X-Run`, une course
+    (run_routes) : la réponse va au bout sans dépendre de cette
+    connexion."""
+    if (off := _chat_closed()) is not None:
+        return off
     if (bad := json_only(request)) is not None:
         return bad
     incognito(request)
+    if (bad := await conversation_routes.busy(ui_client(request), CONVERSATION.get())) is not None:
+        return bad
+    raw = await request.body()
+    payload = parse_json(raw)
+    if isinstance(payload, dict) and "x_history" in payload:
+        history = payload.pop("x_history")
+        try:
+            payload["messages"] = await asyncio.to_thread(
+                chat_history.from_page, ui_client(request), history)
+        except chat_history.Unreadable as exc:
+            return error_response("openai", 400, "invalid_request_error", str(exc))
+        payload.update(chat_history.options(history["conversation"]))
+        raw = json.dumps(payload).encode()
     rid = request.headers.get(run_routes.HEADER)
     if rid is not None:
         return await run_routes.start(request, rid, request.headers.get("x-message") or "",
-                                      lambda: chat(request, page=True))
-    return await chat(request, page=True)
+                                      lambda: chat(request, page=True, raw=raw))
+    return await chat(request, page=True, raw=raw)
+
+
+async def _history(request: Request, extra: dict) -> tuple[list | None, dict, object]:
+    """Le corps d'une route de l'historique : {"history": …} et les champs
+    `extra` (nom → défaut, du type attendu) → (messages, corps, None), ou
+    (None, {}, la réponse d'erreur)."""
+    if (off := _chat_closed()) is not None:
+        return None, {}, off
+    if (bad := json_only(request)) is not None:
+        return None, {}, bad
+    body = parse_json(await request.body())
+    body = body if isinstance(body, dict) else {}
+    wrong = [k for k, default in extra.items()
+             if not isinstance(body.setdefault(k, default), type(default))]
+    try:
+        if wrong:
+            raise chat_history.Unreadable(f"champ(s) mal typé(s) : {', '.join(wrong)}")
+        msgs = await asyncio.to_thread(chat_history.from_page, ui_client(request),
+                                       body.get("history"), "system_only" in extra and body["system_only"])
+    except chat_history.Unreadable as exc:
+        return None, {}, error_response("openai", 400, "invalid_request_error", str(exc))
+    return msgs, body, None
+
+
+@router.post("/ui/chat/messages")
+async def ui_messages(request: Request):
+    """L'échange tel qu'il part au modèle (chat_history.from_page), pour ce
+    que la page mène elle-même : un modèle de l'appareil, l'aperçu du
+    prompt système (`system_only`). {"history": …, "system_only": false}
+    → {"messages": [...]}, les images en data URL. Rien n'est appelé ni
+    gardé ici."""
+    msgs, _, bad = await _history(request, {"system_only": False})
+    return bad or {"messages": msgs}
+
+
+@router.post("/ui/chat/compact")
+async def ui_compact(request: Request):
+    """La demande de résumé d'une conversation (ui/compaction.py), que la
+    page envoie ensuite au modèle : {"history": …, "focus": "", "light":
+    false} → {"messages": [...]}. `light` : l'échange allégé, quand le
+    contexte déborde déjà. Rien n'est appelé ni gardé ici."""
+    msgs, body, bad = await _history(request, {"focus": "", "light": False})
+    if bad:
+        return bad
+    if body["light"]:
+        msgs = compaction.lighten(msgs)
+    return {"messages": compaction.request(msgs, body["focus"])}
 
 
 # Sites connus qu'un appel de programme peut porter.

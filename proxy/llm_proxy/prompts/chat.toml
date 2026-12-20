@@ -1,9 +1,10 @@
-# Les prompts de la PAGE DU CHAT (ui/web/static/chat/) : ce qu'elle ajoute
-# aux messages qu'elle envoie — le résumé d'une conversation compactée,
-# l'état du moment des outils, le protocole de Gemini Nano. Une table par
-# sujet. La page les reçoit avec /ui/session (`chat.prompts`) et remplit
-# elle-même les variables {nom} (lib/prompts.js). Modifiables par l'admin
-# dans Configuration → Prompts (docs/prompts.md).
+# Les prompts du CHAT de la page : les messages que le proxy envoie au
+# modèle (ui/chat_history.py : l'état joint, les réveils, les rappels…), la
+# demande de résumé (ui/compaction.py), le protocole de Gemini Nano. Une
+# table par sujet. Ceux que la page remplit elle-même (le résumé, pour
+# estimer le contexte ; Gemini Nano) lui arrivent avec /ui/session
+# (`chat.prompts`, prompts.for_page). Modifiables par l'admin dans
+# Configuration → Prompts (docs/prompts.md).
 
 [compact]
 preamble = '''SUMMARY OF THE CONVERSATION SO FAR (the earlier messages are no longer sent to you; this summary replaces them, you can rely on it):
@@ -25,12 +26,20 @@ state = '''[Current state, added by the page]
 {state}'''
 nothing = "Nothing in particular (no more artifact, open folder…)."
 generated_image = "(image generated: {names})"
+tool_images = "Image(s) rendered by {names}:"
 wakeup = '''[Scheduled wake-up (wakeup), sent by the page, not by the user. Reason: {reason}]
 
 {prompt}'''
 reminder = '''[Scheduled task "{name}" ({when}), run by the proxy, not typed by the user: nobody is there to answer a question; do the task and give the answer the user will read later.]
 
 {prompt}'''
+task = '''[Long task run by the proxy, round {round}, {left} left before the deadline. Not typed by the user, and nobody is watching: do not ask questions, decide yourself. Work step by step with your tools and check your results; `clock` gives the time left. When the task is complete and verified, or blocked without the user, call `finish_task`.]
+
+{prompt}'''
+
+[tasks]
+continue = "Continue the task where you left off."
+verify = "Before ending the task, verify it against the original request: run the tests or checks you can, re-read the result, look for what is missing or wrong. Fix what you find, then call `finish_task` again."
 
 [gemini_nano]
 protocol = '''You always answer with a JSON object. action "answer": your complete answer, in Markdown, in text. action "ask": when a decision belongs to the user or an indispensable detail is missing, text introduces it in one sentence and questions contains 1 to {max_questions} multiple-choice questions — header of 1 to 3 words, {min_options} to {max_options} short options, each with a one-sentence description. Do not ask unnecessary questions; once the user's answers are received, answer (action "answer").'''

@@ -106,6 +106,9 @@ export default {
           reçu par le webhook « {{ m.webhook.name }} »<template v-if="m.webhook.from"> · {{ m.webhook.from }}</template></div>
         <div class="msg-origin" v-if="m.reminder" :title="m.reminder.at ? 'Lancé le ' + new Date(m.reminder.at).toLocaleString('fr-FR') : ''">
           rappel « {{ m.reminder.name }} », mené par le proxy</div>
+        <div class="msg-origin" v-if="m.task">
+          tâche longue, {{ m.task.step === "verify" ? "vérification" : m.task.step === "continue" ? "suite" : "consigne" }}
+          (tour {{ m.task.round }}, reste {{ m.task.left }}), menée par le proxy</div>
         <div class="msg-origin" v-if="m.wakeup" :title="m.wakeup.at ? 'Envoyé le ' + new Date(m.wakeup.at).toLocaleString('fr-FR') : ''">
           réveil programmé par le modèle<template v-if="m.wakeup.reason"> · {{ m.wakeup.reason }}</template></div>
         <div class="bubble">
@@ -235,7 +238,7 @@ export default {
             <span class="dim">{{ size(f.size) }}</span></button>
         </div>
         <div class="typing" v-if="m.serverTurn && !m.error">
-          <i></i><i></i><i></i><span class="dim">réponse en cours, menée par le proxy ({{ m.reminder ? "rappel « " + m.reminder.name + " »" : "webhook « " + (m.webhook ? m.webhook.name : "") + " »" }})…</span></div>
+          <i></i><i></i><i></i><span class="dim">réponse en cours, menée par le proxy ({{ m.reminder ? "rappel « " + m.reminder.name + " »" : m.task ? "tâche longue" : "webhook « " + (m.webhook ? m.webhook.name : "") + " »" }})…</span></div>
         <div class="typing" v-else-if="streaming && !m.error
              && (m.image ? m.want > (m.attachments || []).length
                  : i === current.messages.length - 1 && [timeline(m).segments.at(-1)].every((seg) =>

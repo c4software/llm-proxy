@@ -43,8 +43,9 @@
   la fenêtre du catalogue, `context`). /compact [consigne] la RÉSUME : un
   message `summary` remplace, chez le modèle, tout ce qui le précède (qui
   reste affiché). Automatique, au choix, avant un message quand le
-  contexte dépasse AUTO_AT ; « Résumer et réessayer » sur une réponse
-  refusée pour un contexte trop long.
+  contexte dépasse le seuil du proxy (Compact.autoAt) ; « Résumer et
+  réessayer » sur une réponse refusée pour un contexte trop long. La
+  demande de résumé vient du proxy (POST /ui/chat/compact).
 
   MODÈLES DE VOIX (`text-to-speech` au catalogue, voice/speech.js) :
   comme ceux d'images, le dernier message part à /ui/audio/speech ; la
@@ -60,7 +61,8 @@
 import * as Vue from "vue";
 import * as VueUse from "@vueuse/core";
 import { ChatStore } from "./store.js";
-import { inline, dataUrl, ownImage } from "./history.js";
+import { dataUrl, ownImage } from "./history.js";
+import { call } from "../lib/http.js";
 import { readAttachment } from "./attachments.js";
 import { imagePrompt, oneImage } from "./images.js";
 import * as runs from "./runs.js";
@@ -83,6 +85,7 @@ import { useChatVoice } from "./useChatVoice.js";
 import { useChatImages } from "./useChatImages.js";
 import { useChatCards } from "./useChatCards.js";
 import { useChatCompact } from "./useChatCompact.js";
+import { useChatTasks, COMMAND as TASK_COMMAND } from "./useChatTasks.js";
 import { setOpener as setLinuxOpener, vm as linuxVm } from "./tools/sandbox/linuxvm.js";
 import { setWaker } from "./tools/device/notifications.js";
 import { download } from "../lib/files.js";
@@ -91,7 +94,6 @@ import { num, size } from "../lib/format.js";
 import * as Compact from "./compact.js";
 import * as prompts from "../lib/prompts.js";
 import * as api from "./api.js";
-import { apiMessages } from "./api.js";
 import { chipFor, recordCall, endStep, closeStep, pushStep, timeline } from "./turn.js";
 
 const ChatPanel = {
@@ -110,6 +112,7 @@ const ChatPanel = {
       web_search: "Web", code_execution: "Code", code_interpreter: "Code",
       image_generation: "Images", memory: "Mémoire", ocr: "OCR",
       transcribe: "Transcription", webhook: "Webhooks", repository: "Dépôts",
+      clock: "Heure du proxy",
     };
 
     const chat = computed(() => props.session.chat || {});
@@ -143,6 +146,9 @@ const ChatPanel = {
     // Les textes que la page ajoute aux messages (lib/prompts.js), du
     // catalogue du proxy.
     watch(() => props.session.chat && props.session.chat.prompts, (given) => { prompts.install(given); },
+          { immediate: true });
+    // Les règles du résumé (ui/compaction.py) : seuil, estimation, erreur « trop long ».
+    watch(() => props.session.chat && props.session.chat.compact, (given) => { Compact.install(given); },
           { immediate: true });
     watch(() => props.session.chat && props.session.chat.page, (page) => {
       tools.install(page);
@@ -254,7 +260,8 @@ const ChatPanel = {
                      wakeup: { ref: k.ref, reason: k.reason, chain: k.chain, at: Date.now() } };
       const last = c.messages[c.messages.length - 1];
       const free = current.value && current.value.id === c.id && c.model && !streaming.value
-        && !(c.queue && c.queue.length) && !(last && last.waiting) && !c.messages.some((m) => m.serverTurn);
+        && !(c.queue && c.queue.length) && !(last && last.waiting) && !c.messages.some((m) => m.serverTurn)
+        && !task.runningIn(c.id);
       if (free) ask(c, item);
       else {
         (c.queue || (c.queue = [])).push(item);
@@ -354,7 +361,7 @@ const ChatPanel = {
     async function addFiles(list) {
       for (const file of list) {
         try {
-          pending.value.push(await readAttachment(file));
+          pending.value.push(await readAttachment(file, chat.value.asset_max_bytes));
           status.value = "";
         } catch (e) {
           status.value = `${file.name} : ${e.message}`;
@@ -441,13 +448,18 @@ const ChatPanel = {
     // webhook, webhook_turn.py : `serverTurn`). Pendant elle, la page
     // n'écrit pas dans la conversation (envoyer, modifier, régénérer) : elle
     // écrirait sur une révision dépassée (409).
-    const serverBusy = computed(() => !!(current.value && current.value.messages.some((m) => m.serverTurn)));
+    // Une tâche longue en cours dans la conversation (useChatTasks.js) : le
+    // proxy y écrit seul, la page n'y écrit pas.
+    const task = useChatTasks({ current, enabled: !!props.session.tasks, status,
+                                save: S.saveNow, onUnauthorized: () => emit("unauthorized") });
+    const serverBusy = computed(() => !!(current.value && (task.running.value
+      || current.value.messages.some((m) => m.serverTurn))));
     const canSend = computed(() => Boolean(current.value && !serverBusy.value
       && current.value.model && (draft.value.trim() || pending.value.length)));
     const queue = computed(() => (current.value && current.value.queue) || []);
 
-    // Les messages et les outils d'une requête : chat/api.js (sans Vue,
-    // testé). Ici, ce que le composant sait du modèle et du catalogue.
+    // Les outils d'une requête : chat/api.js (sans Vue, testé). Ici, ce
+    // que le composant sait du modèle et du catalogue.
     const requestTools = (conv, ctx) => api.requestTools(conv, ctx, {
       caps: modelCaps(modelEntry(conv.model)), available: available.value,
       families: conv.device || defaultDevice(), groups: toolGroups.value });
@@ -473,11 +485,39 @@ const ChatPanel = {
       return { guidance, specs, guidanceTokens: Compact.estimate(guidance),
                toolTokens: specs.reduce((n, d) => n + d.tokens, 0) };
     });
-    const hiddenPrompt = computed(() => {
+    // Le prompt système, composé par le proxy (/ui/chat/messages) : de
+    // celui de la conversation, du dernier résumé réussi et des consignes —
+    // eux seuls lui sont envoyés. Relu quand l'un d'eux change ; une
+    // demande dépassée est abandonnée.
+    const shownSystem = ref("");
+    watch(() => {
       const c = current.value, r = requested.value;
-      if (!c || !r || !promptOpen.value) return null;
-      const head = apiMessages(c, c.messages.length, r.guidance)[0];
-      const system = head && head.role === "system" ? head.content : "";
+      if (!promptOpen.value || !c || !r) return null;
+      const from = Compact.start(c, c.messages.length);
+      // Une clé texte : la demande ne repart que si l'un d'eux a changé.
+      return JSON.stringify([c.system || "", from ? c.messages[from - 1].content : "", r.guidance]);
+    }, async (key, _, onCleanup) => {
+      shownSystem.value = "";
+      if (!key) return;
+      const ctrl = new AbortController();
+      onCleanup(() => ctrl.abort());
+      const [system, summary, guidance] = JSON.parse(key);
+      const conv = { system, messages: summary ? [{ role: "summary", content: summary }] : [] };
+      try {
+        const { messages } = await call("POST", "/ui/chat/messages",
+          { history: api.history(conv, conv.messages.length, guidance), system_only: true },
+          { signal: ctrl.signal });
+        if (!ctrl.signal.aborted) shownSystem.value = messages.length ? messages[0].content : "";
+      } catch (e) {
+        if (e.name === "AbortError" || ctrl.signal.aborted) return;
+        if (e.status === 401) emit("unauthorized");
+        shownSystem.value = "";
+      }
+    }, { immediate: true });
+    const hiddenPrompt = computed(() => {
+      const r = requested.value;
+      if (!r || !promptOpen.value) return null;
+      const system = shownSystem.value;
       const systemTokens = Compact.estimate(system);
       return { ...r, system, systemTokens, total: systemTokens + r.toolTokens };
     });
@@ -502,6 +542,14 @@ const ChatPanel = {
     function send() {
       const c = current.value;
       if (!canSend.value) return;
+      // /task <minutes> <consigne> : une tâche longue, menée par le proxy.
+      if (props.session.tasks && /^\/task\b/i.test(draft.value.trim()) && !pending.value.length) {
+        if (streaming.value) { status.value = "La tâche attendra la fin de la réponse : /task ensuite."; return; }
+        const text = draft.value;
+        draft.value = "";
+        task.command(text);
+        return;
+      }
       // /compact [consigne] : résumer, rien n'est envoyé comme message.
       const cmd = draft.value.trim().match(/^\/compact(?:\s+([\s\S]*))?$/i);
       if (cmd && !pending.value.length) {
@@ -608,18 +656,9 @@ const ChatPanel = {
         }
         return;
       }
+      // Un modèle du navigateur a répondu plus haut : celui-ci est servi par le proxy.
+      /** @type {Record<string, any>} */
       const body = { model: conv.model, stream: true, stream_options: { include_usage: true } };
-      if (conv.temperature !== null && conv.temperature !== "") {
-        body.temperature = Number(conv.temperature);
-      }
-      // Le niveau de réflexion. `reasoning_effort` est compris de llama.cpp
-      // (il ACTIVE la réflexion d'un Qwen3, éteinte par défaut) et de vLLM
-      // (gpt-oss : courte ou longue) ; « non » coupe celle d'un modèle
-      // hybride par son gabarit (enable_thinking) — gpt-oss, lui, réfléchit
-      // toujours un peu. « auto » : rien n'est envoyé.
-      const effort = modelCaps(modelEntry(conv.model)).reasoning ? conv.reasoning || "auto" : "auto";
-      if (["low", "medium", "high"].includes(effort)) body.reasoning_effort = effort;
-      else if (effort === "none") body.chat_template_kwargs = { enable_thinking: false };
       const ctx = toolCtx(conv, live, ctrl.signal);
       const { hosted, page, guidance, state } = requestTools(conv, ctx);
       body.tools = [...hosted.map((type) => ({ type })), ...page];
@@ -650,7 +689,9 @@ const ChatPanel = {
                 rejoin = null;
                 currentRun = run;
               } else {
-                body.messages = await inline([...apiMessages(conv, upto, guidance), ...tools.stepMessages(live.steps)]);
+                // L'échange : le proxy le met en messages, avec les réglages
+                // de la conversation (ui/chat_history.py).
+                body.x_history = api.history(conv, upto, guidance);
                 run = runs.newRun();
                 currentRun = run;
                 // Noté avec le message : une page rechargée s'y rebranche
@@ -773,7 +814,15 @@ const ChatPanel = {
             return false;
           }
           const start = live.content.length;
-          const msgs = await inline([...apiMessages(conv, upto), ...tools.stepMessages(live.steps)]);
+          let msgs;
+          try {
+            ({ messages: msgs } = await call("POST", "/ui/chat/messages",
+              { history: api.history(conv, upto) }, { signal: ctrl.signal }));
+          } catch (e) {
+            if (e.status !== 401) throw e;
+            emit("unauthorized");
+            throw new Error("session expirée");
+          }
           const args = await answer(msgs, live, ctrl.signal, (s) => { status.value = s; });
           if (!args) {
             if (live.steps) live.final = live.content.slice(start);
@@ -867,6 +916,7 @@ const ChatPanel = {
       current, genMode, modelEntry, requested, streaming, status, draft,
       input, uid, startRun, clearController: () => { controller = null; },
       respond, onUnauthorized: () => emit("unauthorized"),
+      commands: props.session.tasks ? [TASK_COMMAND] : [],
     });
 
     // Un modèle d'images : le dernier message (avec son contexte) → une ou
@@ -944,7 +994,8 @@ const ChatPanel = {
       voiceName, voiceSupported, playing, listen, voiceChoices, studioOpen,
       newVoice, voiceSaved, voiceLang, justSpoken, onlyOne, speakReply,
       transcribeReply, rec, toggleRecord,
-    } = useChatVoice({ current, pending, status, voiceMode, voiceOf, asrMode, uid, startRun, done });
+    } = useChatVoice({ current, pending, status, voiceMode, voiceOf, asrMode, uid, startRun, done,
+                       assetMax: () => chat.value.asset_max_bytes });
     const {
       zoom, zoomIndex, zoomGo, upscaleOpt, upscaleFactor, upscaleStrength,
       strengthText, upscale, retouch,
@@ -1294,9 +1345,15 @@ const ChatPanel = {
     // Une réponse du proxy restée « en cours » au-delà de SERVER_STALE : le
     // proxy a redémarré pendant le tour, elle ne viendra plus. Jugé à la
     // lecture (prepareConv) et pendant l'attente (la relecture de 3 s).
-    function expireServerTurns(c) {
+    // Un tour de tâche longue dure jusqu'à l'échéance : expiré quand la
+    // tâche ne court plus, sur la version LUE du proxy seulement (`read`) —
+    // sur la copie d'ici, ce serait peut-être une réponse rangée entre-temps.
+    const orphanTurn = (c) => (!props.session.tasks || task.loaded.value) && !task.runningIn(c.id)
+      && (c.messages || []).some((m) => m.serverTurn && m.task);
+    function expireServerTurns(c, read = true) {
+      const orphan = read && orphanTurn(c);
       for (const m of c.messages || []) {
-        if (m.serverTurn && Date.now() - (m.started || 0) > SERVER_STALE) {
+        if (m.serverTurn && (m.task ? orphan : Date.now() - (m.started || 0) > SERVER_STALE)) {
           delete m.serverTurn;
           m.error = "Réponse du proxy interrompue (redémarré pendant le tour ?).";
           m.duration = 0.001;
@@ -1385,13 +1442,25 @@ const ChatPanel = {
     // l'onglet (store.sync).
     // Une réponse du proxy en cours dans la conversation affichée : relue
     // toutes les 3 s, jusqu'à ce qu'elle arrive — ou qu'elle soit périmée.
-    if (props.session.webhooks || props.session.reminders) {
-      const sync = () => { if (document.visibilityState === "visible") S.sync(); };
+    // Une tâche longue : elle aussi, jusqu'à son issue.
+    if (props.session.webhooks || props.session.reminders || props.session.tasks) {
+      // Les tâches relues AVANT l'historique : un tour de tâche adopté n'est
+      // pas pris pour un orphelin (expireServerTurns).
+      const sync = async () => {
+        if (document.visibilityState !== "visible") return;
+        await task.load();
+        await S.sync();
+      };
       VueUse.useIntervalFn(sync, 20000);
-      VueUse.useIntervalFn(() => {
-        if (!serverBusy.value) return;
-        expireServerTurns(current.value);
-        sync();
+      // L'historique relu avant l'expiration : une tâche finie a rangé sa
+      // dernière réponse, qui est adoptée plutôt qu'expirée.
+      VueUse.useIntervalFn(async () => {
+        if (!serverBusy.value || document.visibilityState !== "visible") return;
+        await sync();
+        const c = current.value;
+        if (!c) return;
+        if (orphanTurn(c)) await S.reload(c.id);     // relue : prepareConv juge
+        else expireServerTurns(c, false);
       }, 3000);
       VueUse.useEventListener(document, "visibilitychange", sync);
     }
@@ -1426,7 +1495,7 @@ const ChatPanel = {
              dropZone, onPaste, send, stop, queue, resume, unqueue, regenerate, edit, onKey, html,
              copyText, onThreadClick, onScroll, onImageLoad, argSummary, preview, thinking, busyTool, timeline, md, candidateOf: candidate, num, size, when,
              host, context, contextTitle, ctxParts, sentFrom, autoCompact, ctxOpen, compactNow, uncompact,
-             retryCompacted, tooLong, editing, cancelEdit, commandHints, useCommand, kTokens: Compact.kTokens, estimate: Compact.estimate };
+             retryCompacted, tooLong, editing, cancelEdit, commandHints, useCommand, task, kTokens: Compact.kTokens, estimate: Compact.estimate };
   },
 };
 
@@ -1531,6 +1600,11 @@ export default ChatPanel;
       </section>
       </transition>
 
+      <div class="task-bar" v-if="task.running.value" role="status">
+        <span class="task-title">Tâche en cours · reste {{ task.left.value }} min</span>
+        <span class="dim task-prompt" :title="task.running.value.prompt">{{ task.running.value.prompt }}</span>
+        <button type="button" class="btn ghost" @click="task.stop()">Arrêter</button>
+      </div>
       <chat-composer ref="composer" :current="current" :chat="chat" :caps="caps"
                      v-model:draft="draft" :queue="queue" :pending="pending"
                      :streaming="streaming" :dragging="dragging" :narrow="narrow"

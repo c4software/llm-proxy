@@ -42,6 +42,8 @@ from ..core.settings import INCOGNITO, log
 from ..storage import stats
 from . import (  # noqa: F401
     contract,
+    clock,
+    finish_task,
     code_execution,
     image_generation,
     mcp,
@@ -156,6 +158,8 @@ register(memory.TOOL)
 register(webhook.TOOL)
 register(reminder.TOOL)
 register(repository.TOOL)
+register(clock.TOOL)
+register(finish_task.TOOL)
 for _tool in page.TOOLS:
     register(_tool)
 for _family in page.FAMILIES:

@@ -248,7 +248,7 @@ def test_chaque_cle_nommee_dans_le_code_est_au_catalogue_et_inversement():
         if path.suffix in (".js", ".vue") and "vendor" not in path.parts:
             page |= set(re.findall(r'\bprompt\(\s*"([^"]+)"', path.read_text("utf-8")))
     assert page, "aucune clé de la page trouvée : le motif ne correspond plus au code"
-    assert page <= set(prompts.for_page()), "la page n'a que les gabarits que /ui/session lui donne"
+    assert page == set(prompts.for_page()), "la page reçoit (/ui/session) les gabarits qu'elle remplit, eux seuls"
     named |= page
     named |= {f"{t.name}.description" for t in tools.PAGE if t.name in NATIVE}
     families = {f"family.{f.key}.guidance" for f in tools.FAMILIES}

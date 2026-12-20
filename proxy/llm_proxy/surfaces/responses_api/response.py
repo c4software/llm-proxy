@@ -172,7 +172,7 @@ def _chat_items(msg: dict, ctx: Context, base: int = 0) -> tuple[list[dict], lis
         name = str(fn.get("name", ""))
         arguments = args if isinstance(args, str) else json.dumps(args or {})
         if name in ctx.hosted:
-            item_id = _id("ws")
+            item_id = _id(ctx.hosted[name].responses.prefix)
             pending.append(_pending(item_id, name, arguments or "{}",
                                     base + len(output)))
             output.append(_hosted_item(item_id, ctx.hosted[name]))

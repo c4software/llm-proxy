@@ -139,6 +139,7 @@ configuration d'OpenCode comme client.
 | Bac à sable de `code_execution` et lecture des dépôts | [Exécution de code](docs/execution-de-code.md) |
 | Webhooks entrants et sortants par compte | [Webhooks](docs/webhooks.md) |
 | Tâches programmées par le modèle, menées par le proxy | [Rappels](docs/rappels.md) |
+| Consignes menées seules par le proxy jusqu'à une échéance | [Tâches longues](docs/taches.md) |
 | Sources GitLab, GitHub, Gitea ou Git et outils de lecture | [Dépôts](docs/depots.md) |
 | Backends déclarés par chaque compte, pour lui ou pour tous | [Backends des comptes](docs/backends.md) |
 | Contrat pour écrire un outil hébergé | [Outils hébergés : le contrat](docs/outils.md) |

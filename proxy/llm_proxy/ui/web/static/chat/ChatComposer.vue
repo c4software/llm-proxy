@@ -77,7 +77,7 @@ export default {
       if (!g.type.startsWith("mcp:")) return g.tools.join(", ");
       return g.tools.length === 1 ? g.tools[0] : `${g.tools.length} outils`;
     }
-    return { textarea, num, size, kTokens: Compact.kTokens, AUTO_AT: Compact.AUTO_AT, openMcp,
+    return { textarea, num, size, kTokens: Compact.kTokens, autoAt: Compact.autoAt, charsPerToken: Compact.charsPerToken, openMcp,
              toolsHint };
   },
 };
@@ -261,7 +261,7 @@ export default {
       </label>
       <div class="attach-menu ctx-menu" v-if="context && context.tokens">
         <button type="button" class="btn ghost ctx-gauge" aria-haspopup="menu" :aria-expanded="String(ctxOpen)"
-                :class="{ warn: context.max && context.ratio >= 0.6, full: context.max && context.ratio >= AUTO_AT }"
+                :class="{ warn: context.max && context.ratio >= 0.6, full: context.max && autoAt() && context.ratio >= autoAt() }"
                 @click="$emit('update:ctxOpen', !ctxOpen)" :title="contextTitle">
           <svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" class="track"/>
             <circle cx="10" cy="10" r="8" class="fill" v-if="context.max"
@@ -279,7 +279,7 @@ export default {
                     :style="{ width: p.pct + '%' }" :title="p.label + ' : ≈ ' + num(p.tokens) + ' tokens'"></span></div>
             <ul class="ctx-legend">
               <li v-for="p in ctxParts.parts" :key="p.key"
-                  :title="p.key === 'other' ? 'Ce que mesure le modèle sans que l’estimation l’explique : son gabarit de conversation, l’écart de l’estimation (≈ 3,5 caractères par token)' : ''"><i :class="'part-' + p.key"></i>{{ p.label }}<b>≈ {{ kTokens(p.tokens) }}</b></li>
+                  :title="p.key === 'other' ? 'Ce que mesure le modèle sans que l’estimation l’explique : son gabarit de conversation, l’écart de l’estimation' + (charsPerToken() ? ' (≈ ' + String(charsPerToken()).replace('.', ',') + ' caractères par token)' : '') : ''"><i :class="'part-' + p.key"></i>{{ p.label }}<b>≈ {{ kTokens(p.tokens) }}</b></li>
               <li v-if="ctxParts.free"><i class="part-free"></i>Libre<b>{{ kTokens(ctxParts.free) }}</b></li>
             </ul>
           </template>
@@ -289,7 +289,7 @@ export default {
           <label role="menuitemcheckbox" :aria-checked="String(autoCompact)">
             <input type="checkbox" :checked="autoCompact"
                    @change="$emit('update:autoCompact', /** @type {HTMLInputElement} */ ($event.target).checked)">
-            <span>Résumé automatique<small>{{ context.max ? "avant le message suivant, au-delà de " + Math.round(AUTO_AT * 100) + " % du contexte"
+            <span>Résumé automatique<small>{{ context.max && autoAt() ? "avant le message suivant, au-delà de " + Math.round(autoAt() * 100) + " % du contexte"
               : "fenêtre de ce modèle inconnue : jamais automatique" }}</small></span></label>
         </div>
       </div>

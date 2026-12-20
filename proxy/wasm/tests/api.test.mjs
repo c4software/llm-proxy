@@ -1,67 +1,27 @@
-// Les messages d'une requête du chat (web/static/chat/api.js) et les tours
-// d'outils (chat/turn.js) : la règle « ajout seul » — une requête commence
-// exactement comme la précédente.
+// Ce que la page met dans une requête du chat (web/static/chat/api.js) et
+// les tours d'outils (chat/turn.js). Les messages eux-mêmes : le proxy
+// (tests/test_chat_history.py).
 import "./setup.mjs";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { test } from "vitest";
 import assert from "node:assert/strict";
 
-const { apiContent, apiMessages, requestTools } = await import("../../llm_proxy/ui/web/static/chat/api.js");
+const { history, requestTools } = await import("../../llm_proxy/ui/web/static/chat/api.js");
 const { chipFor, recordCall, endStep, closeStep, timeline } = await import("../../llm_proxy/ui/web/static/chat/turn.js");
 const { take } = await import("../../llm_proxy/ui/web/static/chat/stream.js");
-const { prompt } = await import("../../llm_proxy/ui/web/static/lib/prompts.js");
 
 const user = (content, extra = {}) => ({ role: "user", content, ...extra });
 const answer = (content, extra = {}) => ({ role: "assistant", content, ...extra });
 
-test("pièces jointes : fichiers dans le texte, images en parties", () => {
-  assert.equal(apiContent(user("q", { attachments: [{ kind: "text", name: 'a"b.txt', data: "x" }] })),
-    "q\n\n<file name=\"a'b.txt\">\nx\n</file>");
-  assert.deepEqual(apiContent(user("", { attachments: [{ kind: "image", data: "data:image/png;base64,AA" }] })),
-    [{ type: "image_url", image_url: { url: "data:image/png;base64,AA" } }]);
-});
-
-test("un réveil (wakeup) part au modèle marqué : envoyé par la page, pas par l'utilisateur", () => {
-  const text = apiContent(user("relance les tests", { wakeup: { reason: "CI longue", chain: 1 } }));
-  assert.ok(text.includes("not by the user") && text.includes("CI longue") && text.endsWith("relance les tests"), text);
-  assert.equal(apiContent(user("relance les tests")), "relance les tests");
-});
-
-test("un rappel mené par le proxy est rejoué marqué : il vient du proxy, pas de l'utilisateur", () => {
-  const text = apiContent(user("Résume.", { reminder: { name: "Veille", when: "2026-12-04 08:00 Europe/Paris" } }));
-  assert.ok(text.includes("not typed by the user") && text.includes("Veille")
-    && text.includes("2026-12-04 08:00") && text.endsWith("Résume."), text);
-});
-
-test("cas partagés avec le proxy (ui/chat_history.py) : les mêmes messages, à l'octet près", () => {
-  const { cases } = JSON.parse(readFileSync(join(import.meta.dirname, "../../tests/chat_history_cases.json"), "utf8"));
-  for (const c of cases) assert.deepEqual(apiMessages(c.conv, c.upto), c.expected, c.name);
-});
-
-test("ajout seul : un tour de plus ne change rien à ce qui précède", () => {
-  const conv = { system: "Sois bref.", messages: [
-    user("un", { state: "artifact A" }), answer("r1"),
-    user("deux", { state: "artifact A" }), answer("", { error: "boom" }),
-    user("trois", { state: "artifact B" }), answer("r3")] };
-  const before = apiMessages(conv, 3, "consignes");
-  const after = apiMessages(conv, 5, "consignes");
-  assert.deepEqual(after.slice(0, before.length), before);
-  assert.equal(after[0].content, "Sois bref.\n\nconsignes");
-  // L'état n'est joint que quand il change ; la réponse en erreur n'est pas rejouée.
-  assert.ok(after[1].content.endsWith("\n\n" + prompt("messages.state", { state: "artifact A" })));
-  assert.equal(after[3].content, "deux");
-  assert.equal(after[4].role, "user");
-  assert.match(after[4].content, /artifact B/);
-});
-
-test("après un résumé : lui au prompt système, rien de ce qui le précède", () => {
-  const conv = { system: "", messages: [user("vieux"), answer("vieille"),
-    { role: "summary", content: "RÉSUMÉ", error: "" }, user("neuf")] };
-  const out = apiMessages(conv, 4);
-  assert.equal(out.length, 2);
-  assert.match(out[0].content, /RÉSUMÉ/);
-  assert.equal(out[1].content, "neuf");
+test("history : la conversation jusqu'à la réponse en cours comprise, réduite à ce que le proxy lit", () => {
+  const conv = { system: "S", temperature: 0.3, reasoning: "none", incognito: true, tools: ["memory"], messages: [
+    user("q", { id: "m1", state: "", attachments: [{ kind: "image", data: "data:image/png;base64,AA" }] }),
+    answer("", { id: "m2", reasoning: "long", sources: [1], usage: {}, steps: [{ content: "", calls: [] }] }),
+    user("après")] };
+  assert.deepEqual(history(conv, 1, "consignes"), {
+    conversation: { system: "S", temperature: 0.3, reasoning: "none", messages: [
+      { role: "user", content: "q", state: "", attachments: conv.messages[0].attachments },
+      { role: "assistant", content: "", steps: conv.messages[1].steps }] },
+    upto: 1, guidance: "consignes" });
 });
 
 test("requestTools : pas de mémoire en incognito, rien d'hébergé sans la capacité", () => {
