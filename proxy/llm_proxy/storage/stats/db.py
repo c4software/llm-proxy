@@ -24,6 +24,14 @@ CLIENT: contextvars.ContextVar[str] = contextvars.ContextVar(
     "stats_client", default="")
 
 
+# La SOURCE de la requête en cours : d'où elle vient, pour ses lignes de
+# statistiques et l'activité en direct (upstream/activity.py). Posée par le
+# middleware (page ou clé), par les tours menés par le proxy (webhook_turn).
+SOURCES = ("page", "api", "webhook", "reminder", "task")
+SOURCE: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "stats_source", default="api")
+
+
 DB_PATH = config.resolve(config.text("stats.database", "stats.db"))
 
 
@@ -49,7 +57,8 @@ CREATE TABLE IF NOT EXISTS requests (
   streamed          INTEGER NOT NULL,
   cached_tokens     INTEGER NOT NULL DEFAULT 0,
   api_key_id        TEXT    NOT NULL DEFAULT '',
-  generation        REAL    NOT NULL DEFAULT 0
+  generation        REAL    NOT NULL DEFAULT 0,
+  source            TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS requests_ts       ON requests(ts);
 CREATE INDEX IF NOT EXISTS requests_ts_model ON requests(ts, model_key);
@@ -59,8 +68,8 @@ CREATE INDEX IF NOT EXISTS requests_ts_model ON requests(ts, model_key);
 INSERT = """
 INSERT INTO requests (ts, model_key, backend, model, endpoint, status,
                       latency, prompt_tokens, completion_tokens, exact,
-                      streamed, cached_tokens, api_key_id, generation)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      streamed, cached_tokens, api_key_id, generation, source)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -113,6 +122,8 @@ ADDED_COLUMNS = (
     ("requests", "api_key_id", "TEXT NOT NULL DEFAULT ''"),
     ("tool_calls", "api_key_id", "TEXT NOT NULL DEFAULT ''"),
     ("requests", "generation", "REAL NOT NULL DEFAULT 0"),
+    # «» : une ligne d'avant la colonne, source inconnue.
+    ("requests", "source", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -284,7 +295,7 @@ def record(model_key: str, backend: str, model: str, endpoint: str,
            int(status), max(float(latency), 0.0), max(int(prompt_tokens), 0),
            max(int(completion_tokens), 0), int(bool(exact)),
            int(bool(streamed)), max(int(cached_tokens), 0), CLIENT.get(),
-           max(float(generation), 0.0))
+           max(float(generation), 0.0), SOURCE.get())
     _enqueue(INSERT, row)
 
 

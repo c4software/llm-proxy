@@ -23,7 +23,7 @@ from ..core.httputil import error_response, merge_headers
 from ..core import efforts, settings
 from ..core.settings import HOP_BY_HOP, is_exempt, log
 from ..storage import stats
-from . import anthropic, openai, quotas
+from . import activity, anthropic, openai, quotas
 from .backends import Backend, backend_offline_message
 
 
@@ -156,6 +156,8 @@ class Call:
         # Les places prises dans les fenêtres du limiteur (Limiter.acquire),
         # recalées sur l'usage réel quand la requête est comptée.
         self.tickets: list = []
+        if model_key:                 # l'activité en direct (upstream/activity.py)
+            activity.begin(self, model_key, backend.name)
 
     @property
     def plain_model(self) -> str:
@@ -193,6 +195,7 @@ class Call:
         if status >= 400 and not exact and not partial:
             prompt_tokens = completion_tokens = cached_tokens = 0
             exact = True
+        activity.end(self, status, prompt_tokens + completion_tokens)
         stats.record(self.model_key, self.backend.name, self.plain_model,
                      self.endpoint, status, time.monotonic() - self.started,
                      prompt_tokens, completion_tokens, exact, streamed,

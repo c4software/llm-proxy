@@ -14,6 +14,7 @@ pourra faire, figé au lancement : son modèle, ses types d'outils hébergés
                                de tâches en cours pour le compte ; 409 : une
                                tâche court déjà dans la conversation)
   list_for(owner), get(owner, id), running_in(owner, cid)
+  running(owner?)              les tâches en cours (de tous, sans `owner`)
   advance(owner, id, nudges)   un tour de plus (et une relance de vérification)
   finish(owner, id, status, error, summary)
                                l'issue, si elle court encore → vrai
@@ -154,6 +155,15 @@ def running_in(owner: str, cid: str) -> dict | None:
                         "AND status = ?", (owner, cid, RUNNING)).fetchone()
         return {**_meta(row), "owner": owner} if row else None
     return _run(q)
+
+
+def running(owner: str | None = None) -> list[dict]:
+    """Les tâches en cours du compte, de tous les comptes avec None (la page
+    Activité d'un admin)."""
+    where, args = ("AND owner = ?", (owner,)) if owner is not None else ("", ())
+    return _run(lambda c: [{**_meta(r), "owner": o} for o, *r in c.execute(
+        f"SELECT owner, {_COLS} FROM tasks WHERE status = ? {where} ORDER BY created",
+        (RUNNING, *args))])
 
 
 def advance(owner: str, tid: str, nudge: bool = False, now: float | None = None) -> None:

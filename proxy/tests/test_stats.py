@@ -38,16 +38,17 @@ def test_usage_collector_json_without_details():
 
 
 def test_migration_adds_cached_column_to_old_base(tmp_path, monkeypatch):
-    """Une base d'avant les colonnes cached_tokens, api_key_id et
-    generation est complétée au démarrage — aucune migration à jouer à la
-    main."""
+    """Une base d'avant les colonnes cached_tokens, api_key_id, generation
+    et source est complétée au démarrage — aucune migration à jouer à la
+    main ; ses lignes ont une source inconnue («»)."""
     import sqlite3
     path = tmp_path / "old.db"
     conn = sqlite3.connect(path)
     conn.executescript(stats.SCHEMA.replace(
         ",\n  cached_tokens     INTEGER NOT NULL DEFAULT 0", "").replace(
         ",\n  api_key_id        TEXT    NOT NULL DEFAULT ''", "").replace(
-        ",\n  generation        REAL    NOT NULL DEFAULT 0", ""))
+        ",\n  generation        REAL    NOT NULL DEFAULT 0", "").replace(
+        ",\n  source            TEXT    NOT NULL DEFAULT ''", ""))
     conn.executescript(stats.TOOLS_SCHEMA.replace(
         ",\n  api_key_id   TEXT    NOT NULL DEFAULT ''", ""))
     conn.execute("INSERT INTO requests VALUES (NULL, ?, 'a/m', 'a', 'm', "
@@ -58,19 +59,21 @@ def test_migration_adds_cached_column_to_old_base(tmp_path, monkeypatch):
     try:
         with stats._reader() as r:
             cols = {row[1] for row in r.execute("PRAGMA table_info(requests)")}
-            assert {"cached_tokens", "api_key_id", "generation"} <= cols
-            assert r.execute("SELECT cached_tokens, api_key_id, generation FROM requests"
-                             ).fetchone() == (0, "", 0)
+            assert {"cached_tokens", "api_key_id", "generation", "source"} <= cols
+            assert r.execute("SELECT cached_tokens, api_key_id, generation, source "
+                             "FROM requests").fetchone() == (0, "", 0, "")
             cols = {row[1] for row in r.execute("PRAGMA table_info(tool_calls)")}
             assert "api_key_id" in cols
     finally:
         stats.close()
 
 
-def test_rows_carry_the_client_and_filter_by_key(stats_db):
-    """La ligne porte le client du contexte (stats.CLIENT) ; `keys` ne
-    compte que les siennes, group_by=api_key_id les sépare."""
+def test_rows_carry_the_client_and_filter_by_key(stats_db, request):
+    """La ligne porte le client et la source du contexte (stats.CLIENT,
+    stats.SOURCE) ; `keys` ne compte que les siennes, group_by=api_key_id
+    et group_by=source les séparent, la route comme la fonction."""
     token = stats.CLIENT.set("k1")
+    source = stats.SOURCE.set("task")
     try:
         stats.record("a/m", "a", "m", "/v1/chat/completions", 200, 0.5, 10, 2,
                      True, False)
@@ -78,6 +81,7 @@ def test_rows_carry_the_client_and_filter_by_key(stats_db):
                           0.1, 50)
     finally:
         stats.CLIENT.reset(token)
+        stats.SOURCE.reset(source)
     stats.record("a/m", "a", "m", "/v1/chat/completions", 200, 0.5, 30, 4,
                  True, False)
     stats.close()
@@ -90,6 +94,15 @@ def test_rows_carry_the_client_and_filter_by_key(stats_db):
     split = stats.usage_completions(0, end, "all", group_by=["api_key_id"])
     assert {r["api_key_id"]: r["input_tokens"]
             for r in split["data"][0]["results"]} == {"k1": 10, "": 30}
+    split = stats.usage_completions(0, end, "all", group_by=["source"])
+    assert {r["source"]: r["input_tokens"]
+            for r in split["data"][0]["results"]} == {"task": 10, "api": 30}
+    # Le proxy monté après l'écriture : sa fixture remplace stats.record.
+    proxy = request.getfixturevalue("proxy")
+    routed = proxy.client.get("/v1/organization/usage/completions", params={
+        "start_time": 0, "end_time": end, "bucket_width": "all",
+        "group_by[]": "source"}).json()
+    assert routed["data"][0]["results"] == split["data"][0]["results"]
     tools_ = stats.usage_tools(0, end, "all", keys=["k1"])
     assert tools_["data"][0]["results"][0]["num_requests"] == 1
     assert stats.usage_tools(0, end, "all", keys=[""]
@@ -160,7 +173,7 @@ def test_decode_speed_is_the_median_of_the_last_replies_fit_to_measure(stats_db)
         put("b/m", 100 / speed)
     with stats._reader() as conn:
         conn.execute(stats.INSERT, (time.time() - 8 * 86_400, "c/m", "c", "m", "/v1/chat/completions",
-                                    200, 1.0, 10, 100, 1, 1, 0, "", 1.0))
+                                    200, 1.0, 10, 100, 1, 1, 0, "", 1.0, "api"))
         conn.commit()
     stats.close()
     stats.init()
@@ -359,7 +372,7 @@ def test_migration_adds_tool_calls_to_a_base_with_requests_only(tmp_path, monkey
     conn.executescript(stats.SCHEMA)
     conn.execute(stats.INSERT, (time.time(), "a/m", "a", "m",
                                 "/v1/chat/completions", 200, 1.0, 10, 2, 1, 0, 0,
-                                "", 0.0))
+                                "", 0.0, "api"))
     conn.commit(); conn.close()
     everywhere(monkeypatch, stats, "DB_PATH", str(path))
     stats.init()
@@ -382,7 +395,7 @@ def test_purge_drops_old_tool_calls_with_old_requests(stats_db, monkeypatch):
             conn.execute(stats.INSERT_TOOL,
                          (ts, "web_search", "/v1/tools", "", "ok", 0.1, 1, ""))
             conn.execute(stats.INSERT, (ts, "a/m", "a", "m", "/v1/messages",
-                                        200, 1.0, 1, 1, 1, 0, 0, "", 0.0))
+                                        200, 1.0, 1, 1, 1, 0, 0, "", 0.0, "api"))
         conn.commit()
         count = lambda: [conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
                          for t in stats.TABLES]

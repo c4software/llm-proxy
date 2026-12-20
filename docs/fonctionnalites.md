@@ -130,8 +130,13 @@ réglage et outil.
   (`data/stats.db`), lues par l'Usage API d'OpenAI
   (`/v1/organization/usage/completions`, `/v1/organization/usage/tools`),
   et l'usage d'un compte au format du panneau d'agents d'Omarchy
-  (`/v1/usage/agent`) ; la vitesse de génération de chaque modèle, mesurée
-  sur ses réponses en flux. [Statistiques](statistiques.md)
+  (`/v1/usage/agent`) ; la source de chaque requête (page, API, webhook,
+  rappel, tâche longue) ; la vitesse de génération de chaque modèle,
+  mesurée sur ses réponses en flux. [Statistiques](statistiques.md)
+- **Activité en direct** : l'accueil de `/ui` montre les requêtes en cours
+  et celles des 15 dernières minutes, par compte (admin), source, modèle
+  et backend, sans aucun contenu.
+  [Tableau de bord](tableau-de-bord.md#la-vue-en-direct)
 - **Observabilité** : `GET /healthz` donne l'état de chaque backend
   (quotas restants, modèles vus, réglages) et de la surface Anthropic.
   Sans la clé, quand l'auth est active, seulement `{"status": "ok"}`. Un

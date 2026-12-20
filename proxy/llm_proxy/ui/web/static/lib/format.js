@@ -59,3 +59,8 @@ export function when(t) {
     ? d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })
     : d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
 }
+
+// D'où vient une requête (stats.SOURCES du proxy) ; «» : une ligne d'avant
+// l'enregistrement de la source.
+const SOURCES = { page: "Page", api: "API", webhook: "Webhook", reminder: "Rappel", task: "Tâche longue" };
+export const sourceLabel = (s) => SOURCES[s] || "inconnue";

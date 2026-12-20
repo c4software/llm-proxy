@@ -29,10 +29,11 @@ DEFAULT_LIMITS = {"1m": 60, "1h": 24, "1d": 7, "all": 1}
 MAX_LIMIT = 180
 
 
-# Seuls `model` et `api_key_id` portent de l'information. Les autres sont
+# Seuls `model`, `api_key_id` et `source` (extension du proxy : d'où vient
+# la requête, stats.SOURCES) portent de l'information. Les autres sont
 # acceptés, pour ne pas casser un client, mais rendent une valeur nulle.
 GROUP_FIELDS = ("model", "project_id", "user_id", "api_key_id", "batch",
-                "service_tier")
+                "service_tier", "source")
 
 
 # Agrégat d'un couple (seau, modèle). Avec bucket_width=all la largeur
@@ -41,6 +42,7 @@ _AGG = """
 SELECT CAST((ts - ?) / ? AS INTEGER)      AS b,
        {model}                            AS mk,
        {key}                              AS k,
+       {source}                           AS src,
        SUM(prompt_tokens),
        SUM(completion_tokens),
        COUNT(*),
@@ -54,8 +56,8 @@ SELECT CAST((ts - ?) / ? AS INTEGER)      AS b,
        MIN(ts),
        MAX(ts)
 FROM requests WHERE ts >= ? AND ts < ?{filter}
-GROUP BY b, mk, k
-ORDER BY b, mk, k
+GROUP BY b, mk, k, src
+ORDER BY b, mk, k, src
 """
 
 
@@ -263,11 +265,14 @@ def usage_completions(start_time: int, end_time: int | None = None,
                       limit: int | None = None, page: str | None = None,
                       models=(), empty: bool = False, keys=None) -> dict:
     """`/v1/organization/usage/completions` : les requêtes relayées, par
-    seau et — avec group_by=model / api_key_id — par modèle, par clé.
+    seau et — avec group_by=model / api_key_id / source — par modèle, par
+    clé, par source.
     `keys` : les seules clés comptées (None : toutes). Fenêtre, seaux et
     pagination : _usage_page."""
-    model_expr = "model_key" if "model" in list(group_by) else "NULL"
-    key_expr = "api_key_id" if "api_key_id" in list(group_by) else "NULL"
+    group_by = list(group_by)
+    model_expr = "model_key" if "model" in group_by else "NULL"
+    key_expr = "api_key_id" if "api_key_id" in group_by else "NULL"
+    source_expr = "source" if "source" in group_by else "NULL"
     where, tail = _model_filter(models)
     kwhere, ktail = _key_filter(keys)
     where, tail = where + kwhere, tail + ktail
@@ -275,9 +280,9 @@ def usage_completions(start_time: int, end_time: int | None = None,
     def results(origin, width, lo, hi):
         with _reader() as conn:
             rows = conn.execute(_AGG.format(model=model_expr, key=key_expr,
-                                            filter=where),
+                                            source=source_expr, filter=where),
                                 (origin, width, lo, hi) + tail).fetchall()
-        for (b, mk, key, prompt, completion, requests, errors, streamed,
+        for (b, mk, key, src, prompt, completion, requests, errors, streamed,
              estimated, anthropic, cached, latency_sum, latency_max,
              first_ts, last_ts) in rows:
             yield b, first_ts, {
@@ -296,6 +301,8 @@ def usage_completions(start_time: int, end_time: int | None = None,
                 "model": mk,
                 "batch": None,
                 # ── extensions du proxy (hors schéma OpenAI) ──
+                # «» : une ligne d'avant l'enregistrement de la source.
+                "source": src,
                 "num_errors": errors or 0,
                 "num_streamed_requests": streamed or 0,
                 "num_estimated_requests": estimated or 0,

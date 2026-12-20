@@ -12,9 +12,11 @@
   «oidc»), un bouton mène au fournisseur (/ui/auth/login), et un compte en
   attente ou bloqué ne voit que son état.
 
-  La vue est mémorisée dans l'URL (#chat, #config) et le navigateur. Le
-  chat reste monté : une réponse en cours continue pendant qu'on regarde
-  les chiffres. /ui/health est lu ici (puis toutes les 30 s) et passé aux
+  L'accueil est Activité, onglet En direct (#live ; Statistiques :
+  #stats) : à l'ouverture sans adresse, après la connexion, au clic sur
+  le logo ou le titre. La vue est gardée dans l'URL (#chat, #config) ;
+  l'ancienne #usage mène à En direct. Le chat reste monté : une réponse
+  en cours continue pendant qu'on regarde les chiffres. /ui/health est lu ici (puis toutes les 30 s) et passé aux
   vues qui en ont besoin.
 */
 import * as Vue from "vue";
@@ -31,29 +33,31 @@ const { ref, reactive, computed, watch, onMounted, onUnmounted, defineAsyncCompo
 const lazy = (load) => defineAsyncComponent({ loader: load, loadingComponent: Loading, delay: 150 });
 const ConfigPanel = lazy(() => import("./config/ConfigPanel.vue"));
 const StatsView = lazy(() => import("./stats/StatsView.vue"));
-const UsageView = lazy(() => import("./stats/UsageView.vue"));
+const LiveView = lazy(() => import("./stats/LiveView.vue"));
 const MusicView = lazy(() => import("./music/MusicView.vue"));
 const SetupPanel = lazy(() => import("./config/SetupPanel.vue"));
 const REFRESH = 5000;
-const STORE_VIEW = "llm-proxy-view";
+const HOME = "live";
 
 export default {
-  components: { ConfigPanel, StatsView, UsageView, MusicView, SetupPanel },
+  components: { ConfigPanel, StatsView, LiveView, MusicView, SetupPanel },
   setup() {
     // ── vues ────────────────────────────────────────────────────────────
-    const views = [{ id: "stats", label: "Statistiques" }, { id: "usage", label: "Usage" },
+    // Activité : deux onglets, En direct (live) et Statistiques (stats).
+    const views = [{ id: "live", label: "En direct" }, { id: "stats", label: "Statistiques" },
                    { id: "chat", label: "Chat" }, { id: "music", label: "Musique" },
                    { id: "config", label: "Configuration" }];
+    const ACTIVITY = ["live", "stats"];
+    const ALIASES = { usage: "live" };
     const known = (id) => views.some((v) => v.id === id);
     // L'adresse : #<vue>, et pour le chat #chat/<id de la conversation>,
     // qu'un rechargement rouvre.
     const fromHash = () => {
-      const [v, conv] = location.hash.slice(1).split("/");
+      const [raw, conv] = location.hash.slice(1).split("/");
+      const v = ALIASES[raw] || raw;
       return { view: known(v) ? v : null, conv: conv ? decodeURIComponent(conv) : null };
     };
-    // La dernière vue ouverte, gardée dans ce navigateur.
-    const lastView = VueUse.useLocalStorage(STORE_VIEW, "stats");
-    const view = ref(fromHash().view || (known(lastView.value) ? lastView.value : "stats"));
+    const view = ref(fromHash().view || HOME);
     // Les vues déjà ouvertes : montées une fois, gardées ensuite.
     const visited = reactive({ [view.value]: true });
     watch(view, (v) => { visited[v] = true; });
@@ -64,7 +68,6 @@ export default {
       navOpen.value = false;
       if (id === view.value || !known(id)) return;
       view.value = id;
-      lastView.value = id;
     }
 
     // Les conversations du chat, listées dans le menu latéral.
@@ -173,6 +176,7 @@ export default {
         if (r.status === 401) { loginError.value = "Clé refusée."; return; }
         if (!r.ok) { loginError.value = "Le proxy a répondu " + r.status + "."; return; }
         loginKey.value = "";
+        setView(HOME);
         await loadSession();
         loadHealth();
       } catch (e) {
@@ -242,7 +246,7 @@ export default {
       window.removeEventListener("keydown", onKey);
     });
 
-    return { views, view, visited, setView, navOpen, navCompact, chats, chatState, chatList, moreRef, openChat, tryTool,
+    return { views, view, visited, setView, ACTIVITY, HOME, navOpen, navCompact, chats, chatState, chatList, moreRef, openChat, tryTool,
              newChat, session, needLogin, loginKey, loginError,
              loginBusy, login, logout, onUnauthorized, authMode, authLabel,
              inactive, setup, loadSession, health, theme, themeLabel, cycleTheme, versionLink };
@@ -254,7 +258,9 @@ export default {
 <div class="shell" :class="{ 'has-nav': session, 'nav-open': navOpen, 'nav-compact': navCompact }">
   <aside class="sidenav" v-if="session" aria-label="Navigation">
     <div class="nav-top">
-      <div class="brand"><span class="dot"></span><span class="brand-name">llm-proxy</span></div>
+      <button type="button" class="brand" @click="setView(HOME)" title="Accueil : l'activité en direct"
+              aria-label="llm-proxy — accueil : l'activité en direct">
+        <span class="dot"></span><span class="brand-name">llm-proxy</span></button>
       <button type="button" class="nav-collapse" @click="navCompact = !navCompact" :aria-pressed="String(navCompact)"
               :title="navCompact ? 'Déplier le menu' : 'Menu compact : les icônes seules'" aria-label="Menu compact">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM9 4v16"/><path :d="navCompact ? 'M13 10l2 2-2 2' : 'M16 10l-2 2 2 2'"/></svg></button>
@@ -311,12 +317,9 @@ export default {
       <!-- Les vues et le thème : une ligne d'icônes, le nom en bulle (au
            survol) et en nom accessible. -->
       <div class="nav-icons">
-        <button type="button" class="nav-item" :aria-current="view === 'stats' ? 'page' : null"
-                @click="setView('stats')" title="Statistiques" aria-label="Statistiques">
+        <button type="button" class="nav-item" :aria-current="ACTIVITY.includes(view) ? 'page' : null"
+                @click="setView(HOME)" title="Activité" aria-label="Activité">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button>
-        <button type="button" class="nav-item" :aria-current="view === 'usage' ? 'page' : null"
-                @click="setView('usage')" title="Usage" aria-label="Usage">
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/></svg></button>
         <!-- La musique (session.music) : son modèle servi, ou la bibliothèque
              d'un compte qui a déjà des morceaux. -->
         <button type="button" class="nav-item" v-if="session.music" :aria-current="view === 'music' ? 'page' : null"
@@ -348,19 +351,27 @@ export default {
   </aside>
   <div class="scrim" v-if="navOpen" @click="navOpen = false"></div>
 
-<div class="wrap" :class="{ 'is-chat': session && view === 'chat', 'is-stats': session && view === 'stats' }">
+<div class="wrap" :class="{ 'is-chat': session && view === 'chat', 'is-stats': session && ACTIVITY.includes(view) }">
   <header>
     <div class="mobilebar">
       <button type="button" class="icon menu-btn" v-if="session" @click="navOpen = true"
               aria-label="Menu" title="Menu">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
-      <div class="brand"><span class="dot"></span> llm-proxy</div>
+      <button type="button" class="brand" v-if="session" @click="setView(HOME)" title="Accueil : l'activité en direct"
+              aria-label="llm-proxy — accueil : l'activité en direct">
+        <span class="dot"></span> llm-proxy</button>
+      <div class="brand" v-else><span class="dot"></span> llm-proxy</div>
     </div>
     <h1 v-if="setup">Installation</h1>
     <h1 v-else-if="needLogin || inactive">Connexion</h1>
-    <h1 v-else-if="view === 'stats'">Statistiques d'usage</h1>
-    <h1 v-else-if="view === 'usage'">Usage et limites</h1>
+    <template v-else-if="session && ACTIVITY.includes(view)">
+      <h1><button type="button" class="title-link" @click="setView(HOME)" title="Accueil : l'activité en direct">Activité</button></h1>
+      <div class="range" role="group" aria-label="Activité">
+        <button v-for="v in views.filter((x) => ACTIVITY.includes(x.id))" :key="v.id" type="button"
+                :aria-pressed="String(view === v.id)" @click="setView(v.id)">{{ v.label }}</button>
+      </div>
+    </template>
     <h1 v-else-if="view === 'music'">Musique</h1>
     <h1 v-else-if="view === 'config'">Configuration</h1>
   </header>
@@ -416,8 +427,8 @@ export default {
   <stats-view v-if="session && visited.stats" v-show="view === 'stats'" :session="session" :health="health"
               :active="view === 'stats'" @unauthorized="onUnauthorized"></stats-view>
 
-  <usage-view v-if="session && visited.usage" v-show="view === 'usage'"
-              :active="view === 'usage'" @unauthorized="onUnauthorized"></usage-view>
+  <live-view v-if="session && visited.live" v-show="view === 'live'"
+             :active="view === 'live'" @unauthorized="onUnauthorized"></live-view>
 
   <music-view v-if="session && session.music && visited.music" v-show="view === 'music'"
               :active="view === 'music'" :served="session.music.served" :chat="!!(session.chat && session.chat.enabled)"

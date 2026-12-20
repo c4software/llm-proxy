@@ -230,6 +230,9 @@ async def ui_account(request: Request) -> JSONResponse | None:
 
 
 async def require_proxy_key(request: Request, call_next):
+    # La source de ses lignes de statistiques : la page (/ui) ou un client
+    # d'API ; un tour mené par le proxy pose la sienne (webhook_turn._ask).
+    stats.SOURCE.set("page" if is_ui_path(request.url.path) else "api")
     # /v1/files/<jeton>/<nom> : ouvert par un NAVIGATEUR, qui n'envoie pas
     # la clé du proxy. Le jeton du chemin vaut droit d'accès (files.py).
     served = request.method in ("GET", "HEAD") \

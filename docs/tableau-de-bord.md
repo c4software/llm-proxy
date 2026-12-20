@@ -1,8 +1,11 @@
 # Tableau de bord
 
 La page web du proxy est accessible par `GET /ui` (ou `/`). Elle fournit
-quatre vues : *Statistiques*, *Usage*, [*Chat*](chat.md) et
-*Configuration*. Le mode
+les vues *Activité* (onglets [*En direct*](#la-vue-en-direct) et
+[*Statistiques*](#la-vue-statistiques)), [*Chat*](chat.md), *Musique* et
+*Configuration*. *En direct* est l'accueil : la page s'y ouvre sans
+adresse (`#live`) et après la connexion, et le logo comme le titre
+*Activité* y ramènent. Le mode
 d'accès dépend de la configuration : accès sans clé si `proxy.api_keys`
 n'est pas défini, accès par une [clé](#connexion-par-clé) sinon, ou accès
 par des [comptes OIDC](#comptes-oidc) si `[oidc]` est configuré. La page
@@ -13,7 +16,7 @@ proxy, l'image la construit elle-même ([Architecture](architecture.md)).
 
 Le **menu latéral** devient un tiroir ☰ sous 760 px de large. Il affiche
 en haut *Chat* et la liste des conversations ; en bas, une ligne d'icônes
-(*Statistiques*, *Usage*, *Musique* quand elle est disponible
+(*Activité*, *Musique* quand elle est disponible
 ([Musique](musique.md)), *Configuration*, le thème : auto, clair,
 sombre), la clé connectée, *Se déconnecter* et la **version** de l'image.
 Cette version est le tag ou, à défaut, `sha-xxxxxxx` ; hors image, elle
@@ -35,6 +38,37 @@ est injoignable, il affiche une page « hors ligne ». L'installation
 nécessite **HTTPS** (ou `localhost`) : certificat sur l'hôte derrière
 Nginx Proxy Manager, `tailscale serve` ou `tailscale cert` sur un tailnet.
 En HTTP, « Ajouter à l'écran d'accueil » ouvre un onglet ordinaire.
+
+## La vue En direct
+
+Les requêtes relayées par le proxy en cours, et celles de la fenêtre
+glissante des 15 dernières minutes, tenue en mémoire (vidée au
+redémarrage). Les appels directs d'un outil hébergé ou de la musique à
+leur backend n'y paraissent pas ; ils sont comptés dans les
+statistiques. La vue montre :
+
+- **Limites** du client de la page : la part équitable et le forfait
+  mensuel de ses backends à quotas, en jauges (le
+  [périmètre](statistiques.md#usage-dun-compte-omarchy) de
+  `/v1/usage/agent`) ;
+- **Sur le proxy** : requêtes en cours, requêtes, tokens et erreurs de la
+  fenêtre, comptes actifs, tous comptes confondus ;
+- **En cours** : chaque requête relayée en cours, avec sa source, son
+  modèle, son backend et sa durée ;
+- **Tâches longues en cours** : modèle, tours menés, temps restant
+  ([Tâches longues](taches.md)) ;
+- **15 dernières minutes** : requêtes, tokens et erreurs par source,
+  modèle et backend.
+
+La **source** d'une requête est *Page* (le chat et les autres outils de
+`/ui`), *API* (un client avec une clé), *Webhook*, *Rappel* ou *Tâche
+longue*. Un admin, ou tout le monde sur un proxy ouvert, voit chaque
+compte nommé ; un autre compte ne voit que ses propres requêtes et
+tâches, et du proxy entier les seuls nombres de *Sur le proxy*. La vue
+ne montre aucun contenu : ni message, ni consigne. Elle lit
+`/ui/activity` toutes les 5 s et `/ui/usage/agent` toutes les 30 s,
+uniquement lorsqu'elle est affichée et l'onglet visible. L'historique est
+dans l'onglet *Statistiques*.
 
 ## La vue Statistiques
 
@@ -62,27 +96,18 @@ conservés dans le navigateur.
   moyenne et maximale, caractères transmis au modèle, dernier appel et
   répartition par route. Cette section n'apparaît que si un outil a été
   utilisé. En vue *Tout*, elle couvre la période depuis le début de la base.
+- **Par source** : requêtes, erreurs et tokens de la période par source
+  (*Page*, *API*, *Webhook*, *Rappel*, *Tâche longue* ; *inconnue* quand
+  la ligne n'a pas de source).
 
 La vue est actualisée toutes les 5 s, sans clignotement, uniquement lorsque
-l'onglet est visible et que le chat n'est pas affiché.
+l'onglet *Statistiques* est affiché et la page visible.
 
 Les données proviennent de `/ui/usage` et `/ui/usage/tools`, équivalents
 à `/v1/organization/usage/completions` et `/v1/organization/usage/tools`
 (voir [Statistiques](statistiques.md)), mais authentifiés par le cookie
 de la page. La page ne consomme des tokens que lorsque le chat est ouvert
 (`[ui] chat = true`).
-
-## La vue Usage
-
-L'usage et les limites du client de la page, admin compris (le
-[périmètre](statistiques.md#usage-dun-compte-omarchy) de
-`/v1/usage/agent`, tout pour un proxy ouvert) : la part équitable et le
-forfait mensuel de ses backends à quotas en jauges, ses tokens des sept
-derniers jours et, par modèle, l'entrée, l'entrée servie du cache et la
-sortie, sur toute la base. Les jours sont ceux du fuseau du
-navigateur. La vue lit `/ui/usage/agent`, le même enregistrement que
-[`/v1/usage/agent`](statistiques.md#usage-dun-compte-omarchy), toutes les
-30 s, uniquement lorsqu'elle est affichée et l'onglet visible.
 
 ## Connexion par clé
 

@@ -46,7 +46,8 @@ Ils sont additifs : un SDK ignore ce qu'il ne connaît pas.
   `num_streamed_requests`, `num_estimated_requests`,
   `num_anthropic_requests` (arrivées par `/v1/messages`),
   `total_latency_seconds`, `avg_latency_seconds`, `max_latency_seconds`,
-  `first_request_time`, `last_request_time`.
+  `first_request_time`, `last_request_time`, `source` (`null` sans
+  `group_by[]=source`, voir [Dimensions et filtres](#dimensions-et-filtres)).
 
 ### Dimensions et filtres
 
@@ -56,6 +57,10 @@ Ils sont additifs : un SDK ignore ce qu'il ne connaît pas.
   stable d'un démarrage à l'autre. `""` sur un proxy ouvert.
   `group_by[]=api_key_id` sépare par clé, `api_key_ids[]=<condensé>`
   filtre.
+- `source` (extension du proxy) : d'où vient la requête — `page` (la
+  page `/ui`), `api` (un client avec une clé), `webhook`, `reminder` ou
+  `task` (un tour mené par le proxy) ; `""` pour une ligne sans source.
+  `group_by[]=source` sépare par source.
 - `project_id`, `user_id`, `batch` : toujours `null`. Filtrer dessus
   rend une page vide, pour ne pas sur-déclarer l'usage.
 
@@ -103,8 +108,8 @@ GET /v1/usage/agent?tz=Europe/Paris
 Rend l'usage et les limites du client de la clé au format des
 enregistrements du panneau d'agents d'Omarchy (`schemaVersion: 1`) : le
 corps se dépose tel quel dans `~/.local/state/omarchy/agents/usage/` sous
-le nom `llm-proxy.json`, que le panneau affiche. La [vue
-Usage](tableau-de-bord.md#la-vue-usage) montre le même enregistrement ;
+le nom `llm-proxy.json`, que le panneau affiche. La [vue En
+direct](tableau-de-bord.md#la-vue-en-direct) en montre les limites ;
 *Configuration → Clients* donne un service et un minuteur systemd de
 l'utilisateur qui le déposent toutes les 2 minutes.
 

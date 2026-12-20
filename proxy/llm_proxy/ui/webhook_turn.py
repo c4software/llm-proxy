@@ -328,12 +328,15 @@ async def _ask(owner: str, hook: dict, model: str, body, kind: str = "webhook") 
     est dite pareil)."""
     if not model:
         return {"error": NO_MODEL}
+    source = stats.SOURCE.set(kind)      # webhook, reminder ou task
     try:
         await _act_as(owner, hook)
         return await complete(owner, hook, await body())
     except Exception as exc:
         log.exception("%s %s : appel du modèle en échec", kind, hook["id"])
         return {"error": f"panne : {exc}", "status": 0}
+    finally:
+        stats.SOURCE.reset(source)
 
 
 async def handle(owner: str, hook: dict, text: str, meta: dict) -> None:

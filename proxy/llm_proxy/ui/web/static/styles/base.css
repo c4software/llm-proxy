@@ -36,6 +36,17 @@ header { margin-bottom: 34px; }
   font-size: 13px; letter-spacing: .13em; text-transform: uppercase;
   color: var(--muted); margin-bottom: 18px;
 }
+/* Le logo et le titre d'Activité mènent à l'accueil : des boutons sans
+   habit de bouton. */
+button.brand, .title-link {
+  background: none; border: 0; padding: 0; font: inherit; cursor: pointer;
+}
+button.brand { font-size: 13px; letter-spacing: .13em; text-transform: uppercase; color: var(--muted); }
+.title-link { color: inherit; }
+button.brand:focus-visible, .title-link:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px;
+}
+header .range { margin-top: 12px; }
 .dot {
   width: 9px; height: 9px; border-radius: 50%; background: var(--accent);
   box-shadow: 0 0 0 4px var(--accent-soft);
@@ -54,6 +65,11 @@ h1 {
   border-radius: var(--radius);
 }
 .card { padding: 18px 20px; }
+/* Des cartes dans un panneau (En direct) : un retrait, pas bord à bord. */
+.panel > .cards { padding: 16px 18px 18px; margin: 0; }
+@media (max-width: 760px) {
+  .panel > .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}
 .card .label {
   font-size: 11.5px; letter-spacing: .11em; text-transform: uppercase;
   color: var(--muted);
@@ -123,7 +139,7 @@ code {
 }
 footer { margin-top: 26px; font-size: 12.5px; color: var(--muted); }
 
-.tools { margin-top: 26px; }
+.tools, .by-source { margin-top: 26px; }
 
 /* «Brancher un client» : marqueur natif remplacé par un chevron. */
 .howto { margin-top: 26px; }

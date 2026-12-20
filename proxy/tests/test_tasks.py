@@ -21,7 +21,7 @@ from llm_proxy.tools import clock, finish_task
 from llm_proxy.tools.contract import Call, ToolError
 from llm_proxy.ui import dashboard, task_turn, webhook_turn
 from llm_proxy.ui import conversation_routes
-from llm_proxy.upstream import relaying
+from llm_proxy.upstream import activity, relaying
 
 T0 = 1_800_000_000.0
 CID = "c" * 16
@@ -156,6 +156,7 @@ def test_une_tache_finie_est_verifiee_puis_close(loop):
     save_conv(A, messages=[{"id": "q0", "role": "user", "content": "Contexte : f() existe."},
                            {"id": "r0", "role": "assistant", "content": "Vu."}])
     t = new()
+    activity.clear()
     loop.replies = replies(finish(before="Je vérifie."), text("Fini."),
                            finish(summary="Vérifiée."), text("Vraiment fini."))
     loop.run(t)
@@ -173,6 +174,7 @@ def test_une_tache_finie_est_verifiee_puis_close(loop):
     assert msgs[2]["task"]["step"] == "start" and msgs[4]["task"]["step"] == "verify"
     assert msgs[3]["content"].startswith("Je vérifie.") and msgs[3]["content"].endswith("Fini.")
     assert not any(m.get("serverTurn") for m in msgs)
+    assert {d.entry.source for d in activity.recent()} == {"task"}, "la source des tours"
 
 
 def test_echeance_et_plafond_de_tours_clos_la_tache_incomplete(loop, monkeypatch):

@@ -17,6 +17,9 @@
   chargement et au changement de période, jamais dans la boucle : la vue
   « Tout » en a besoin pour son découpage.
 
+  « Par source » : un seau sur la même période, groupé par source (page,
+  API, webhook, rappel, tâche longue).
+
   La section « Outils » lit la route sœur (/ui/usage/tools =
   /v1/organization/usage/tools) : UN seau sur la même période, groupé par
   outil et route d'appel ; elle disparaît si aucun outil hébergé n'a
@@ -28,7 +31,7 @@
 import * as Vue from "vue";
 import * as VueUse from "@vueuse/core";
 import { ask } from "../lib/http.js";
-import { num, ms, dur, ago, moment } from "../lib/format.js";
+import { num, ms, dur, ago, moment, sourceLabel } from "../lib/format.js";
 
 const { ref, computed, watch, onMounted, onUnmounted } = Vue;
 
@@ -85,6 +88,7 @@ const StatsView = {
     // Exécutions d'outils hébergés de la période : les lignes de résultat
     // d'un seau unique, une par couple (outil, route d'appel).
     const toolResults = ref([]);
+    const sourceResults = ref([]);
     const loaded = ref(false);
     // Horloge : fait vieillir les « il y a 3 min » sans aucune requête.
     const now = ref(Date.now() / 1000);
@@ -205,6 +209,12 @@ const StatsView = {
         ? names.map((n) => n + " : " + num(per[n]) + " req").join(" · ")
         : "aucun trafic";
     });
+
+    // Une source par ligne, la plus active d'abord.
+    const sources = computed(() => sourceResults.value
+      .map((r) => ({ id: r.source, label: sourceLabel(r.source), requests: r.num_model_requests,
+                     errors: r.num_errors, tokens: r.input_tokens + r.output_tokens }))
+      .sort((a, b) => b.requests - a.requests));
 
     // Un outil hébergé par ligne, recomposé depuis ses lignes par route
     // d'appel : tout s'additionne ou se maximise, comme pour les modèles.
@@ -350,7 +360,7 @@ const StatsView = {
         // l'étendue de l'historique étant celle des REQUÊTES — un outil
         // appelé directement (/v1/tools) peut les précéder. Si elle
         // échoue, le reste de la page n'en dépend pas.
-        const [page, toolPage] = await Promise.all([
+        const [page, toolPage, sourcePage] = await Promise.all([
           ask(API, {
             start_time: start, bucket_width: width, "group_by[]": "model",
             limit: Math.min(Math.ceil((stamp - start) / seconds) + 1, 180),
@@ -359,10 +369,16 @@ const StatsView = {
             start_time: span ? start : 0, bucket_width: "all",
             "group_by[]": "tool,endpoint", limit: 1,
           }).catch(() => null),
+          ask(API, {
+            start_time: start, bucket_width: "all", "group_by[]": "source", limit: 1,
+          }).catch(() => null),
         ]);
         if (win !== current.value) return;   // période changée entre-temps
         if (toolPage) {
           toolResults.value = ((toolPage.data || [])[0] || {}).results || [];
+        }
+        if (sourcePage) {
+          sourceResults.value = ((sourcePage.data || [])[0] || {}).results || [];
         }
         bucketWidth.value = width;
         buckets.value = page.data || [];
@@ -431,7 +447,7 @@ const StatsView = {
     });
 
     return { windows, current, metrics, metric, metricUnit, metricLabel,
-             models, totals, bars, axis, peak, since, now, tools, toolCalls,
+             models, sources, totals, bars, axis, peak, since, now, tools, toolCalls,
              loaded, entering, webCache, mcpServers,
              note, shortcuts, bucketLabel, successRate,
              backendSummary, num, ms, dur, moment, tickLabel, select, selectMetric,
@@ -612,6 +628,25 @@ export default StatsView;
               <div v-else>Les modèles apparaîtront ici dès leur première
                 requête.</div>
             </div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel by-source" v-if="sources.length">
+    <div class="panel-head">
+      <h2>Par source</h2>
+      <span class="meta">d'où viennent les requêtes de la période</span>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Source</th><th>Requêtes</th><th>Erreurs</th><th>Tokens</th></tr></thead>
+        <tbody>
+          <tr v-for="s in sources" :key="s.id">
+            <td>{{ s.label }}</td><td>{{ num(s.requests) }}</td>
+            <td><span v-if="s.errors" class="err">{{ num(s.errors) }}</span><span v-else class="dim">0</span></td>
+            <td>{{ num(s.tokens) }}</td>
           </tr>
         </tbody>
       </table>

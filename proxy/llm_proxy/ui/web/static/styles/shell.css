@@ -30,7 +30,7 @@ html, .thread, .nav-chats ul, .memory-side { scrollbar-gutter: stable; }
   .shell.has-nav.nav-compact { grid-template-columns: 64px minmax(0, 1fr); }
   .nav-compact .sidenav { padding: 22px 8px 18px; align-items: center; gap: 14px; }
   .nav-compact .nav-top { flex-direction: column; gap: 14px; }
-  .nav-compact .brand { margin: 0; }
+  .nav-compact .brand { margin: 0; padding: 8px; }   /* le point seul : une cible cliquable */
   .nav-compact :is(.brand-name, .nav-item > span, .nav-new > span, .nav-search, .nav-none, .nav-chats ul, .nav-foot, .nav-version) {
     display: none;
   }

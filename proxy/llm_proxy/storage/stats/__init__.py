@@ -55,6 +55,8 @@ from .db import (  # noqa: F401
     INSERT,
     INSERT_TOOL,
     RETENTION_DAYS,
+    SOURCE,
+    SOURCES,
     SCHEMA,
     TABLES,
     TOOLS_SCHEMA,
