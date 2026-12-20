@@ -28,6 +28,20 @@ test("avant les règles du proxy : la mesure seule, rien d'automatique, aucune e
   assert.equal(Compact.tooLong("maximum context length exceeded"), false);
 });
 
+test("une réponse du proxy encore vide dit la taille du contexte que le modèle relit", async () => {
+  const Compact = await fresh();
+  const pending = { role: "assistant", content: "", reasoning: "", tools: [], serverTurn: true };
+  const c = conv({ role: "user", content: "q" },
+                 { role: "assistant", content: "r", usage: { prompt_tokens: 135000, completion_tokens: 552 } },
+                 { role: "user", content: "Continue." }, pending);
+  assert.equal(Compact.reading(pending, c), "136 k");
+  for (const [field, value] of [["content", "Je"], ["reasoning", "Hmm"], ["tools", [{ name: "clock" }]]]) {
+    assert.equal(Compact.reading({ ...pending, [field]: value }, c), "", field);
+  }
+  assert.equal(Compact.reading(pending, conv({ role: "user", content: "q" }, pending)), "",
+               "faute de mesure (règles du proxy pas reçues), rien");
+});
+
 test("avec les règles du proxy : son seuil, son estimation, son motif « trop long »", async () => {
   const Compact = await fresh();
   // Une jauge déjà affichée se recalcule quand les règles arrivent.

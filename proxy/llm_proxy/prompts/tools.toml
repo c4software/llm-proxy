@@ -118,6 +118,9 @@ description = "Post a message to one of the user's outgoing webhooks (a Slack, M
 
 [tool_loop]
 budget_spent = "[No more tool calls are available for this answer: the budget is used up. Do not call any tool. Write your final answer now, with what you already have.]"
+# Un long résultat (ou argument) d'outil d'un tour ancien de tâche longue,
+# rejoué condensé : la fin manquante.
+condensed = " […{chars} more characters left out: from an earlier round of the task]"
 # Dans un tour de tâche longue : le budget revient au tour suivant.
 budget_spent_task = "[No more tool calls are available for this round: the budget is used up. Do not call any tool. End this round with a short status: what is done, what is left. The next round gives you a new budget to go on; do not present unfinished work as complete.]"
 round_over = "End this round with a short status of what is done and what is left: the next round of the task gives you a new budget."

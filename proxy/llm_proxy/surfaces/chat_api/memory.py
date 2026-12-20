@@ -9,6 +9,7 @@ import json
 import time
 from collections import OrderedDict
 
+from ... import prompts
 from .common import MEMORY_CHARS, MEMORY_ENABLED, MEMORY_ENTRIES, MEMORY_TTL, Context
 
 
@@ -120,11 +121,48 @@ def _key(state, text: str, ids: list[str]) -> str:
     return h.hexdigest()
 
 
-def restore(payload: dict, ctx: Context, client: str) -> int:
+CONDENSED_CHARS = 500     # le début gardé d'un long texte condensé
+
+
+def _short(text: str) -> str:
+    """Un long texte réduit à son début, avec ce qui manque."""
+    if len(text) <= CONDENSED_CHARS * 2:
+        return text
+    return text[:CONDENSED_CHARS] + prompts.text(
+        "tool_loop.condensed", chars=len(text) - CONDENSED_CHARS)
+
+
+def _condensed(msg: dict) -> dict:
+    """Un message d'un échange ancien, condensé : le résultat d'un outil,
+    et les longues chaînes des arguments d'un appel (du code écrit) — qui
+    restent du JSON valide. Le message rangé n'est pas touché."""
+    if msg.get("role") == "tool" and isinstance(msg.get("content"), str):
+        return {**msg, "content": _short(msg["content"])}
+    calls = msg.get("tool_calls")
+    if not isinstance(calls, list):
+        return msg
+    out = []
+    for tc in calls:
+        try:
+            args = json.loads(tc["function"]["arguments"])
+        except (KeyError, TypeError, ValueError):
+            out.append(tc)
+            continue
+        if isinstance(args, dict):
+            args = {k: _short(v) if isinstance(v, str) else v for k, v in args.items()}
+            tc = {**tc, "function": {**tc["function"],
+                                     "arguments": json.dumps(args, ensure_ascii=False)}}
+        out.append(tc)
+    return {**msg, "tool_calls": out}
+
+
+def restore(payload: dict, ctx: Context, client: str, full: int | None = None) -> int:
     """Réinsère, DANS `payload`, les échanges cachés reconnus (tête de
     module) et pose sur `ctx` de quoi ranger celui de cette réponse. Rend
     le nombre d'échanges réinsérés. `client` : identity.owner() de la clé,
-    «» pour un proxy ouvert."""
+    «» pour un proxy ouvert. `full` (un tour de tâche longue) : seuls les
+    `full` derniers échanges reconnus sont rejoués entiers, les autres
+    condensés (_condensed)."""
     messages = payload.get("messages")
     if not MEMORY_ENABLED or not isinstance(messages, list):
         return 0
@@ -132,6 +170,7 @@ def restore(payload: dict, ctx: Context, client: str) -> int:
     out: list = []
     found = 0
     session = ""
+    spans: list[tuple[int, int]] = []         # où sont les échanges réinsérés
     for msg in messages:
         role = msg.get("role") if isinstance(msg, dict) else None
         sent = msg
@@ -141,8 +180,8 @@ def restore(payload: dict, ctx: Context, client: str) -> int:
                 if text is not None else None
             if entry is not None:
                 found += 1
+                spans.append((len(out), len(out) + len(entry["messages"])))
                 out += entry["messages"]
-                ctx.restored += sum(_weight(m) for m in entry["messages"])
                 # Le DERNIER échange reconnu dit la session : c'est le
                 # plus proche de la suite que le client demande.
                 session = entry.get("session") or session
@@ -153,6 +192,10 @@ def restore(payload: dict, ctx: Context, client: str) -> int:
         if role not in ("system", "developer"):
             block = _canon(msg)
             state.update(b"%d:" % len(block) + block)
+    if full is not None:
+        for start, end in spans[:max(0, len(spans) - full)]:
+            out[start:end] = [_condensed(m) for m in out[start:end]]
+    ctx.restored += sum(_weight(m) for start, end in spans for m in out[start:end])
     payload["messages"] = out
     ctx.memory, ctx.client, ctx.state = MEMORY, client, state
     if session:

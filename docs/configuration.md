@@ -504,11 +504,12 @@ dans une conversation de la page. Voir [Tâches longues](taches.md).
 | Clé | Défaut | Rôle |
 |---|---|---|
 | `enabled` | `false` | Active les tâches longues (`/ui/tasks`, la commande `/task` du chat). Exige `[ui].chat`, `[chat].hosted_tools`, et des comptes ou des clés |
-| `max_minutes` | `60` | Durée la plus longue qu'une tâche peut demander |
+| `max_minutes` | `240` | Durée la plus longue qu'une tâche peut demander |
 | `max_running_per_account` | `1` | Tâches en cours au plus par compte ; au-delà, `429` |
 | `parallel` | `2` | Tours de tâches menés en même temps, tous comptes confondus |
-| `max_rounds` | `40` | Tours au plus par tâche ; au-delà, elle se clôt `incomplete` |
+| `max_rounds` | `120` | Tours au plus par tâche ; au-delà, elle se clôt `incomplete` |
 | `verify_nudges` | `1` | Relances de vérification avant d'accepter une tâche dite finie |
+| `full_rounds` | `2` | Tours dont les échanges d'outils sont renvoyés entiers au modèle ; ceux des tours plus anciens le sont condensés. `0` : tous condensés |
 | `retries` | `3` | Réessais d'un tour en erreur passagère (429, 5xx, panne) ; au-delà, `failed` |
 
 ## `[tools.net]`

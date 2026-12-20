@@ -6,7 +6,7 @@ import { test } from "vitest";
 import assert from "node:assert/strict";
 import * as Vue from "vue";
 
-const { useChatTasks } = await import("../../llm_proxy/ui/web/static/chat/useChatTasks.js");
+const { useChatTasks, minutesOf, minutesText } = await import("../../llm_proxy/ui/web/static/chat/useChatTasks.js");
 
 const json = (body, status = 200) => new Response(JSON.stringify(body),
   { status, headers: { "content-type": "application/json" } });
@@ -31,7 +31,7 @@ test("/task lance la tâche après l'enregistrement ; elle bloque jusqu'à son i
   const f = stubFetch((method, url) => {
     if (method === "POST" && url === "/ui/tasks") { order.push("post"); list = [T]; return json(T, 201); }
     if (method === "POST") { list = [{ ...T, status: "stopped", error: "arrêtée par l'utilisateur" }]; return json(list[0]); }
-    return json({ tasks: list, max_minutes: 60, max_running: 1 });
+    return json({ tasks: list, max_minutes: 240, max_running: 1 });
   });
   try {
     const current = Vue.ref({ id: "c1", model: "essai/m", messages: [] });
@@ -40,10 +40,10 @@ test("/task lance la tâche après l'enregistrement ; elle bloque jusqu'à son i
                              save: async () => { order.push("persist"); },
                              onUnauthorized: () => order.push("401") });
     await t.load();
-    for (const bad of ["/task", "/task 10", "/task dix minutes"]) {
+    for (const bad of ["/task", "/task 10", "/task dix minutes", "/task 0 x", "/task 2h75 x"]) {
       status.value = "";
       assert.equal(await t.command(bad), true, bad);
-      assert.match(status.value, /1 à 60/, `${bad} : l'usage, avec la borne du proxy`);
+      assert.match(status.value, /à 4 h 00/, `${bad} : l'usage, avec la borne du proxy`);
     }
     assert.ok(!f.asked.some(([m]) => m === "POST"), "rien de lancé");
     assert.equal(await t.command("/compact"), false);
@@ -52,7 +52,7 @@ test("/task lance la tâche après l'enregistrement ; elle bloque jusqu'à son i
       { conversation: "c1", prompt: "Fais f().", minutes: 20, model: "essai/m" }]);
     assert.deepEqual(order, ["persist", "post"], "la conversation enregistrée d'abord");
     assert.equal(t.running.value.id, "t1");
-    assert.ok(t.left.value >= 19 && t.left.value <= 20, String(t.left.value));
+    assert.match(t.left.value, /^(19|20) min$/, t.left.value);
     current.value = { id: "c2", messages: [] };
     assert.equal(t.running.value, null, "une autre conversation reste libre");
     current.value = { id: "c1", messages: [] };
@@ -60,6 +60,18 @@ test("/task lance la tâche après l'enregistrement ; elle bloque jusqu'à son i
     assert.equal(t.running.value, null);
     assert.match(status.value, /arrêtée : arrêtée par l'utilisateur/);
   } finally { f.restore(); }
+});
+
+test("la durée de /task s'écrit en minutes ou en heures, et se lit de même", () => {
+  for (const [minutes, text] of [[45.9, "45 min"], [192, "3 h 12"], [1500, "25 h 00"], [-3, "0 min"]]) {
+    assert.equal(minutesText(minutes), text, String(minutes));
+  }
+  for (const [text, minutes] of [["90", 90], ["3h", 180], ["2h30", 150], ["2H05", 125], ["1h0", 60]]) {
+    assert.equal(minutesOf(text), minutes, text);
+  }
+  for (const bad of ["", "h", "2h60", "1.5h", "30m", "-5", "2h 30"]) {
+    assert.ok(Number.isNaN(minutesOf(bad)), bad);
+  }
 });
 
 test("en incognito, /task ne lance rien", async () => {

@@ -23,6 +23,9 @@
     device/links.js       Liens               open_link               carte
     device/share.js       Partage             share                   carte
     device/screen.js      Capture d'écran     capture_screen          carte (aperçu)
+    device/guide.js       Guidage à l'écran   screen_look,            partage gardé ouvert
+                                              screen_guide            (screenshare.js) ; l'étape
+                                                                      aussi en fenêtre flottante
     device/camera.js      Caméra              take_photo              carte (aperçu)
     device/codes.js       QR et codes-barres  scan_code               carte
     device/color.js       Pipette             pick_color              carte
@@ -70,6 +73,7 @@ import * as calendar from "./device/calendar.js";
 import * as links from "./device/links.js";
 import * as share from "./device/share.js";
 import * as screen from "./device/screen.js";
+import * as guide from "./device/guide.js";
 import * as camera from "./device/camera.js";
 import * as codes from "./device/codes.js";
 import * as color from "./device/color.js";
@@ -91,7 +95,7 @@ export { TOOL, FAMILY, failure } from "./contract.js";
 
 // L'ordre du menu Outils.
 const MODULES = [ask, save, artifacts, folder, context, location, notifications, clipboard,
-                 calendar, links, share, screen, camera, codes, color, wake, speak, javascript, php, sql,
+                 calendar, links, share, screen, guide, camera, codes, color, wake, speak, javascript, php, sql,
                  postgres, linux, programs];
 
 /** L'exécution native de chaque famille, dans l'ordre des modules.

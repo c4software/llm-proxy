@@ -74,8 +74,10 @@ réponse.
 - En cas de refus, le modèle reçoit « L'utilisateur a refusé… » et adapte sa
   réponse.
 - Une nouvelle question ferme la carte en attente sans réponse.
-- La caméra et l'écran sont désactivés dès que la carte est répondue ou
-  abandonnée.
+- La caméra et la capture d'écran sont coupées dès que la carte est
+  répondue ou abandonnée ; seul le [guidage à
+  l'écran](#guidage-à-lécran--screen_look-screen_guide) garde le partage
+  ouvert.
 - L'état est stocké dans le message ; la carte est conservée après le
   rechargement de la page.
 
@@ -96,6 +98,8 @@ de requête au modèle, dont la réponse est terminée.
 | `open_link` | — | l'adresse : *Ouvrir dans un onglet*, *Copier* |
 | `share` | — | le texte : *Partager…*, *Copier* |
 | `capture_screen`, `take_photo` | oui (aperçu) | — (l'image reste sous la réponse) |
+| `screen_look` | au premier appel (le partage) | — |
+| `screen_guide` | oui (l'étape, aussi en fenêtre flottante) | — |
 | `scan_code` | oui | le code : *Copier*, *Ouvrir l'adresse* |
 | `pick_color` | oui | la pastille : *Copier*, *Prendre une autre couleur* |
 | `keep_screen_on` | — | l'état de l'écran : le basculer |
@@ -220,6 +224,42 @@ fenêtre ou l'écran entier, puis consulte l'**aperçu**. Il peut envoyer,
 reprendre ou refuser la capture. L'image est jointe au résultat transmis au
 modèle ; elle ne peut être interprétée que par un modèle qui prend en charge
 les images.
+
+### Guidage à l'écran — `screen_look`, `screen_guide`
+
+Le modèle voit l'écran partagé et indique à l'utilisateur, une étape à la
+fois, quoi faire : un réglage à trouver, un formulaire, une application
+inconnue. Il n'agit pas lui-même ; aucune API du navigateur ne permet de
+cliquer ou de taper dans une autre application.
+
+- Au premier `screen_look`, une carte demande le partage : l'utilisateur
+  choisit un onglet, une fenêtre ou l'écran entier dans le sélecteur du
+  navigateur. Le partage reste ouvert pour la conversation ; les appels
+  suivants renvoient aussitôt une image, sans aperçu ni nouvelle demande.
+- Chaque image envoyée au modèle mesure au plus 1 280 pixels de plus grand
+  côté. Ses dimensions sont jointes au résultat : la zone que vise
+  `screen_guide` est donnée en pixels de cette image.
+- `screen_guide` affiche l'étape : la consigne et la dernière image, avec la
+  zone visée entourée. La carte attend *Fait*, *Je bloque* (avec un
+  commentaire facultatif) ou *Arrêter*. Après *Fait* ou *Je bloque*, le
+  modèle reçoit la nouvelle image de l'écran.
+- **Fenêtre flottante** : sous Chrome et Edge (Document Picture-in-Picture),
+  l'étape s'affiche aussi dans une petite fenêtre qui reste au-dessus des
+  autres applications, avec les mêmes boutons. Elle s'ouvre par le bouton
+  *Ouvrir la fenêtre flottante* de la carte de l'étape, le navigateur
+  exigeant un clic ; fermée, elle se rouvre de même. Sur un partage de
+  l'écran entier, elle figure dans les images.
+- Si l'onglet du chat est en arrière-plan et que les notifications du chat
+  sont activées, la consigne de chaque étape arrive aussi en notification.
+- Le partage s'arrête par *Arrêter*, par le bouton du navigateur, au
+  rechargement de la page, quand un partage commence dans une autre
+  conversation ou quand la conversation est supprimée. La fenêtre flottante
+  se ferme avec lui. Le modèle doit alors redemander le partage par
+  `screen_look`.
+- Chaque image coûte des tokens et reste dans l'historique : une longue
+  séance alourdit la conversation (voir [L'historique, en ajout
+  seul](#lhistorique-en-ajout-seul)).
+- Requiert un modèle qui lit les images.
 
 ### Caméra — `take_photo`
 

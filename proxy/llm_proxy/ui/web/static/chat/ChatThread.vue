@@ -58,7 +58,7 @@ export default {
     const el = ref(null);
     expose({ el });
     return {
-      el, ownImage, num, size, timeline,
+      el, ownImage, num, size, timeline, reading: Compact.reading,
       kTokens: Compact.kTokens, estimate: Compact.estimate,
     };
   },
@@ -238,7 +238,8 @@ export default {
             <span class="dim">{{ size(f.size) }}</span></button>
         </div>
         <div class="typing" v-if="m.serverTurn && !m.error">
-          <i></i><i></i><i></i><span class="dim">réponse en cours, menée par le proxy ({{ m.reminder ? "rappel « " + m.reminder.name + " »" : m.task ? "tâche longue" : "webhook « " + (m.webhook ? m.webhook.name : "") + " »" }})…</span></div>
+          <i></i><i></i><i></i><span class="dim">réponse en cours, menée par le proxy ({{ m.reminder ? "rappel « " + m.reminder.name + " »" : m.task ? "tâche longue" : "webhook « " + (m.webhook ? m.webhook.name : "") + " »" }})<template
+            v-if="reading(m, current)"> · relecture du contexte (≈ {{ reading(m, current) }} tokens)</template>…</span></div>
         <div class="typing" v-else-if="streaming && !m.error
              && (m.image ? m.want > (m.attachments || []).length
                  : i === current.messages.length - 1 && [timeline(m).segments.at(-1)].every((seg) =>

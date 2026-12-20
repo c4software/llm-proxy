@@ -15,6 +15,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from .. import tools
 from ..core import multipart
 from ..core import settings
+from ..storage import tasks
+from ..tools import finish_task
 from ..ui import page_tools
 from ..upstream import quotas, relaying
 from . import anthropic_api, chat_api, responses_api
@@ -112,8 +114,11 @@ async def chat(request: Request, page: bool = False, raw: bytes | None = None):
             # Les échanges cachés des réponses précédentes, absents de
             # l'historique du client, reprennent leur place ([chat].memory),
             # cloisonnés par client. Incognito : rien n'est réinséré ni rangé.
+            # Un tour de tâche longue : les échanges des tours anciens
+            # condensés ([tasks].full_rounds).
             found = 0 if INCOGNITO.get() else chat_api.restore(
-                payload, ctx, request_owner(request))
+                payload, ctx, request_owner(request),
+                tasks.FULL_ROUNDS if finish_task.CURRENT.get() is not None else None)
             if found:
                 log.info("chat/completions : %d échange(s) d'outils hébergés "
                          "réinséré(s) depuis la mémoire (model=%s)", found,

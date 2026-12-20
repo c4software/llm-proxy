@@ -33,6 +33,13 @@ class Current:
 CURRENT: ContextVar[Current | None] = ContextVar("task", default=None)
 
 
+def left(seconds: float) -> str:
+    """Le temps restant avant l'échéance, écrit comme la page
+    (chat/useChatTasks.js, minutesText) : « 45 min », « 3 h 12 »."""
+    minutes = max(0, int(seconds // 60))
+    return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60:02d}"
+
+
 class FinishTask(Tool):
     name = NAME
     offered = frozenset({Offer.WEB})

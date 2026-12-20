@@ -208,6 +208,20 @@ description = '''Offers the user to share a text (and an address) to another app
 [capture_screen]
 description = '''Asks the user for a capture of their screen (a tab, a window or the whole screen, which they choose and check before sending it): to see an error, an interface, a document. Requires a model that reads images.'''
 
+[screen_look]
+description = '''Returns the current image of the user's screen, which stays shared for the conversation: the first call asks the user to share a tab, a window or the whole screen; the next ones return a fresh image at once, without asking again, until the user stops sharing. Use it to see where the user is before guiding them with screen_guide. The image is at most {max_side} pixels on its longest side; its size is given with it, and screen_guide's coordinates are pixels of that image. Requires a model that reads images.'''
+
+[screen_guide]
+description = '''Shows the user ONE step to do on their screen (screen sharing must be on: call screen_look first), in a floating window that stays above their other applications, with the latest image of the screen where the area given by x, y, width, height is outlined. You cannot click or type yourself: the user does it. The call waits until the user answers: done (you receive the new screen image: check that the step worked before the next one), stuck (with their comment, and the new image), or stop (the guidance is over, sharing is off). Keep each instruction short and concrete: what to click or type, and where.'''
+"param.instruction" = '''The step, in one or two short sentences, in the user's language: the action and its target ("Click Settings, top right").'''
+"param.x" = '''Left edge of the area to outline, in pixels of the latest screen image (optional, with y, width, height).'''
+"param.y" = '''Top edge of the area to outline, in pixels of the latest screen image.'''
+"param.width" = '''Width of the area to outline, in pixels.'''
+"param.height" = '''Height of the area to outline, in pixels.'''
+
+["family.screen_guide"]
+guidance = '''To help the user do something on their computer (a setting, a form, an application they do not know), guide them on their shared screen: screen_look to see it, then screen_guide one small step at a time, outlining the target; you never act yourself. After each step, check on the new image that it worked; if not, say what went wrong and give a corrected step. Stop calling screen_guide once the task is done, and say so.'''
+
 [take_photo]
 description = '''Asks the user for a photo taken with their camera (a label, a document, an object), which they check before sending it. Requires a model that reads images.'''
 

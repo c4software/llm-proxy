@@ -367,9 +367,9 @@ par la conversation à la fenêtre de contexte annoncée dans le catalogue.
   à la page (`x_hidden`, en caractères), qui l'affiche comme une part
   distincte.
 
-**`/task <minutes> <consigne>`** confie à la conversation une
-[tâche longue](taches.md), que le proxy mène seul jusqu'à l'échéance ;
-proposée quand `[tasks].enabled` est actif.
+**`/task <durée> <consigne>`** (durée : `90`, `3h` ou `2h30`) confie à la
+conversation une [tâche longue](taches.md), que le proxy mène seul jusqu'à
+l'échéance ; proposée quand `[tasks].enabled` est actif.
 
 **`/compact [consigne]`** résume la conversation. La commande est
 également accessible par *Résumer maintenant* dans le menu de la jauge.
@@ -610,8 +610,9 @@ désactivé d'un clic.
 
 Les outils du navigateur donnent accès à l'**appareil** : heure et état
 de l'appareil, position, notifications, presse-papiers, agenda, liens,
-partage, capture d'écran, caméra, codes, pipette, écran allumé et lecture
-à voix haute. Ils peuvent aussi exécuter du **JavaScript**, du
+partage, capture d'écran,
+[guidage à l'écran](navigateur.md#guidage-à-lécran--screen_look-screen_guide),
+caméra, codes, pipette, écran allumé et lecture à voix haute. Ils peuvent aussi exécuter du **JavaScript**, du
 **TypeScript**, du **PHP** ou du **SQL** dans un bac isolé, sur les
 fichiers du dossier ouvert. Ces outils sont activés par famille dans la
 section *Navigateur* du menu **Outils**.

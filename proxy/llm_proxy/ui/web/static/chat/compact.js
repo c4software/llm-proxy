@@ -22,6 +22,8 @@
     occupancy(conv, max)   {tokens, max, ratio, measured, metered} : la
                            dernière mesure du modèle (usage), plus une
                            estimation de ce qui a suivi
+    reading(m, conv)       la taille écrite (« 135 k ») du contexte qu'une
+                           réponse encore vide relit, ou ""
     breakdown(conv, total, extra)  la répartition estimée du contexte, par
                            part (prompt système, outils, messages…)
 */
@@ -188,4 +190,14 @@ export function kTokens(n) {
   if (n < 1000) return String(Math.round(n));
   const k = n / 1000;
   return (k < 100 ? k.toFixed(1).replace(".", ",").replace(/,0$/, "") : String(Math.round(k))) + " k";
+}
+
+/** Une réponse sans rien encore (ni texte, ni réflexion, ni outil) : la
+ * taille du contexte que le modèle relit avant d'écrire, celle de la
+ * jauge (occupancy) ; "" sinon, ou faute de mesure.
+ * @param {any} m @param {any} conv */
+export function reading(m, conv) {
+  if (m.content || m.reasoning || (m.tools || []).length) return "";
+  const tokens = occupancy(conv, 0).tokens;
+  return tokens ? kTokens(tokens) : "";
 }

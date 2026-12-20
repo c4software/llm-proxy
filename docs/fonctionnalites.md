@@ -44,7 +44,10 @@ réglage et outil.
   `499`. Dans les deux cas ce qui a été généré est compté (quotas,
   partage équitable, statistiques). Un client qui ferme la connexion après
   la fin de la réponse (`[DONE]`, `message_stop`, `response.completed`)
-  compte le statut de l'upstream.
+  compte le statut de l'upstream. Avec des outils hébergés sur
+  `/v1/chat/completions` (dont le chat de la page et les tâches longues),
+  un flux que l'upstream ferme sans `[DONE]` ni `finish_reason` est aussi
+  une coupure : erreur dans le flux, `502`.
 - **Backends locaux à la demande** : jamais sondés, connexion coupée à
   1 s. Éteint, un backend répond 503 `backend_offline` avec `Retry-After`
   et disparaît de `/v1/models`.

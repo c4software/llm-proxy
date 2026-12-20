@@ -140,6 +140,9 @@ def test_au_demarrage_les_taches_en_cours_sont_interrompues_a_chaque_fois():
 # ── les outils ──────────────────────────────────────────────────────────
 
 def test_finish_task_et_l_echeance_n_existent_que_dans_une_tache(monkeypatch):
+    """Hors d'une tâche, ni finish_task ni l'échéance ; dans une tâche,
+    finish_task note l'issue et `clock` donne l'échéance et le temps
+    restant, en heures au-delà d'une heure."""
     monkeypatch.setattr(clock, "now", lambda: T0)
     call = Call()
     assert not finish_task.TOOL.enabled
@@ -158,6 +161,13 @@ def test_finish_task_et_l_echeance_n_existent_que_dans_une_tache(monkeypatch):
     current, now = go(inside())
     assert (current.outcome, current.summary) == ("done", "Fait.")
     assert prompts.text("clock.deadline", deadline="2027-01-15T08:30:00Z", left="30 min") in now
+
+    async def later(seconds):
+        finish_task.CURRENT.set(finish_task.Current(deadline=T0 + seconds))
+        return (await clock.TOOL.run({}, call)).text
+    for seconds, left in ((3 * 3600 + 12 * 60 + 30, "3 h 12"), (59 * 60 + 59, "59 min"), (-5, "0 min")):
+        text = go(later(seconds))
+        assert f"({left} left)" in text, (seconds, text)
 
 
 # ── la boucle ───────────────────────────────────────────────────────────
@@ -274,6 +284,49 @@ def test_l_avancement_d_un_tour_est_range_pendant_le_tour(loop, monkeypatch):
                               "toolsEnd": 1}], "🕐 : deux unités UTF-16"
     assert first["usage"]["completion_tokens"] == 5
     assert not first.get("serverTurn")
+
+
+def test_les_outils_des_tours_anciens_sont_rejoues_condenses(loop, monkeypatch):
+    """[tasks].full_rounds : les échanges d'outils des derniers tours sont
+    rejoués entiers, ceux des plus anciens condensés — le début des
+    résultats et des longs arguments, en JSON valide ; la mémoire du
+    proxy, elle, les garde entiers (une tâche suivante, plus large, les
+    relit entiers)."""
+    monkeypatch.setattr(tasks, "FULL_ROUNDS", 1)
+    monkeypatch.setattr(webhook_turn, "chat_tool_groups", lambda: [{"type": "web_search"}])
+    loop.hosted.result = tools.Result("R" * 3000)
+    page = json.dumps({"url": "https://exemple.fr/" + "p" * 2000})
+
+    def fetch(n):
+        return chat_doc({"role": "assistant", "content": "", "tool_calls": [
+            {"id": f"call_{n}", "type": "function",
+             "function": {"name": "web_fetch", "arguments": page}}]}, "tool_calls", 10, 3)
+    save_conv(A, tools=["web_search"])
+    loop.replies = replies(fetch(1), text("Tour 1."), fetch(2), text("Tour 2."),
+                           finish(), text("Fini."), finish(summary="Vérifiée."), text("Ok."))
+    t = new()
+    loop.run(t)
+    assert tasks.get(A, t["id"])["status"] == "done"
+
+    def replayed(sent):
+        results = [m["content"] for m in sent["messages"] if m["role"] == "tool"]
+        args = [json.loads(tc["function"]["arguments"])["url"]
+                for m in sent["messages"] for tc in m.get("tool_calls") or []
+                if tc["function"]["name"] == "web_fetch"]
+        return results, args
+    results, args = replayed(loop.sent[4])          # tour 3 : le tour 1 condensé, le 2 entier
+    assert len(results) == 2 and results[1] == "R" * 3000, [len(r) for r in results]
+    assert results[0] == "R" * 500 + prompts.text("tool_loop.condensed", chars=2500)
+    assert len(args[0]) < 700 and args[1] == json.loads(page)["url"]
+    results, _ = replayed(loop.sent[2])             # tour 2 : le tour 1 entier
+    assert results == ["R" * 3000]
+
+    monkeypatch.setattr(tasks, "FULL_ROUNDS", 10)
+    loop.sent.clear()
+    loop.replies = replies(finish(), text("Fini."), finish(summary="Vérifiée."), text("Ok."))
+    loop.run(new())
+    results, _ = replayed(loop.sent[0])
+    assert results[:2] == ["R" * 3000] * 2, [len(r) for r in results]
 
 
 def test_echeance_et_plafond_de_tours_clos_la_tache_incomplete(loop, monkeypatch):

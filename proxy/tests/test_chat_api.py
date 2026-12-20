@@ -3,21 +3,23 @@ endpoints.chat_hosted) : la route entière, par la fixture `proxy` de
 conftest.py — seul l'envoi au backend est remplacé. Aucun réseau."""
 
 import json
+import re
 
 import pytest
 
 from fakes import (
     ANSWER_TURN, FOUND, QUERY, SEARCH_DOC, SEARCH_TURN,
     FakeUpstream, chat_doc, chat_post as post, chunk, everywhere,
-    search_then_answer, stream, tool_call, usage,
+    search_then_answer, sse, stream, tool_call, usage,
 )
 from llm_proxy import prompts
 from llm_proxy.access import auth
 from llm_proxy.upstream import relaying
 from llm_proxy.surfaces import tool_loop
 from llm_proxy.surfaces import chat_api as C
+from llm_proxy.surfaces.chat_api.stream import CUT
 from llm_proxy.upstream import backends
-from llm_proxy.storage import stats
+from llm_proxy.storage import files, stats
 from llm_proxy import tools
 from llm_proxy.tools import web_search
 
@@ -293,7 +295,9 @@ def test_exhausted_tools_are_withdrawn_for_a_final_answer(chat, monkeypatch):
 def test_failure_on_a_later_turn(chat):
     """En flux le 200 est parti : un bloc `error`, puis `[DONE]`. En JSON
     rien n'est parti : le vrai statut. La ligne de stats garde ce que le
-    tour 1 a consommé."""
+    tour 1 a consommé. Un flux que le backend clôt sans `[DONE]` ni
+    `finish_reason` est une réponse coupée : une erreur, pas une fin."""
+    cut = lambda: FakeUpstream(sse(chunk({"content": "Voi"})))
     offline = (503, "backend_offline", "backend «essai» hors ligne")
     refused = lambda: FakeUpstream(json.dumps(
         {"error": {"message": "contexte dépassé"}}).encode(), status=400)
@@ -301,6 +305,7 @@ def test_failure_on_a_later_turn(chat):
         (stream(*SEARCH_TURN), offline, 503, "backend «essai» hors ligne"),
         (stream(*SEARCH_TURN), refused(), 400, "contexte dépassé"),
         (SEARCH_DOC, offline, 503, "backend «essai» hors ligne"),
+        (stream(*SEARCH_TURN), cut(), 502, CUT),
     ):
         chat.lines.clear()
         chat.replies = [FakeUpstream(first), second]
@@ -311,6 +316,13 @@ def test_failure_on_a_later_turn(chat):
         assert last["error"]["message"] == message
         assert len(chat.lines) == 1 and chat.lines[0][4] == status
         assert chat.lines[0][6:9] == (100, 10, True)
+
+    # Un flux clos par l'un des deux seulement n'est pas coupé.
+    for closed in (sse(*ANSWER_TURN), stream(chunk({"content": "Voilà."}))):
+        chat.lines.clear()
+        chat.replies = [FakeUpstream(stream(*SEARCH_TURN)), FakeUpstream(closed)]
+        last = blocks(post(chat).content)[-1]
+        assert "error" not in last and chat.lines[0][4] == 200, last
 
     # Erreur dès le PREMIER tour : le corps du backend, tel quel.
     body = b'{"error": {"message": "non"}}'
@@ -675,7 +687,6 @@ def test_files_come_back_as_links_and_the_session_follows_the_conversation(
     et écrit leurs liens à la FIN de la réponse, en flux comme en JSON ;
     la réponse ainsi complétée est celle que la mémoire reconnaît, et la
     session de l'outil (Call.session) est la même à la requête suivante."""
-    from llm_proxy.storage import files
     monkeypatch.setattr(files, "PUBLIC_URL", "https://proxy.test")
     monkeypatch.setattr(files, "STORE", files.Store(60, 10_000, 5_000))
     png = b"\x89PNG\r\n\x1a\n" + bytes(8)
@@ -740,3 +751,26 @@ def test_files_come_back_as_links_and_the_session_follows_the_conversation(
     assert chat.client.post(link).status_code == 401
     for path in ("/v1/files/", f"/v1/files/{token}", link + "/x", "/v1/tools"):
         assert chat.client.get(path).status_code == 401, path
+
+
+def test_a_file_returned_several_times_has_one_link_to_its_last_version(
+        chat, monkeypatch):
+    """Un fichier réécrit d'un appel à l'autre (même nom) : un seul lien à
+    la fin de la réponse, vers sa dernière version, à la place de la
+    dernière écriture."""
+    monkeypatch.setattr(files, "PUBLIC_URL", "https://proxy.test")
+    monkeypatch.setattr(files, "STORE", files.Store(60, 10_000, 5_000))
+    versions = iter([("engine.py", b"v1"), ("notes.md", b"n"), ("engine.py", b"v2")])
+
+    class Writer(type(chat.hosted.by_name["web_search"])):
+        async def run(self, args, call):
+            name, data = next(versions)
+            return tools.Result("ok", files=(tools.Artifact(name, "text/plain", data),))
+
+    chat.hosted.by_name["web_search"] = Writer()
+    chat.replies = [FakeUpstream(stream(*SEARCH_TURN)) for _ in range(3)] \
+        + [FakeUpstream(stream(*ANSWER_TURN))]
+    text = "".join(d.get("content") or "" for d in deltas(blocks(post(chat).content)))
+    links = re.findall(r"\[([^\]]+)\]\(https://proxy\.test([^)]+)\)", text)
+    assert [name for name, _ in links] == ["notes.md", "engine.py"], text
+    assert chat.client.get(links[1][1]).content == b"v2"

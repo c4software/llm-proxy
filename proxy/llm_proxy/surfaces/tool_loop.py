@@ -250,6 +250,11 @@ async def hosted_loop(call: Call, request: Request, hosted, robinet, upstream,
                                    status)
                 return
             out = robinet.finish()
+            if getattr(robinet, "cut_short", False):         # chat_api seulement
+                status, partial = 502, True
+                log.warning("[%s] %s : flux upstream clos sans [DONE] ni finish_reason "
+                            "au tour %d (%s)", call.backend.name, call.endpoint,
+                            robinet.turns, call.model_key)
             if out:
                 yield out
             await upstream.aclose()

@@ -24,9 +24,12 @@ qu'un compte dépense.
 
 ## Lancer une tâche
 
-Dans le chat, la commande `/task <minutes> <consigne>` lance une tâche dans
+Dans le chat, la commande `/task <durée> <consigne>` lance une tâche dans
 la conversation affichée, avec son modèle et ses outils hébergés. La durée
-va de 1 minute à `[tasks].max_minutes` (60 par défaut). Elle est refusée :
+s'écrit en minutes (`90`) ou en heures (`3h`, `2h30`) ; elle va de
+1 minute à `[tasks].max_minutes` (240 par défaut, soit 4 h). Le temps
+restant s'affiche en heures au-delà d'une heure (`3 h 12`). La tâche est
+refusée :
 
 - dans une conversation incognito ;
 - si une tâche court déjà dans la conversation (`409`) ;
@@ -61,6 +64,11 @@ jamais aux clients d'API ni au chat de la page.
 
 La réponse est rangée entière dans la conversation : le tour suivant
 retrouve les appels d'outils et le bac de `code_execution` du précédent.
+Seuls les échanges d'outils des `[tasks].full_rounds` derniers tours
+(2 par défaut) sont renvoyés entiers au modèle ; ceux des tours plus
+anciens le sont condensés : de chaque résultat ou long argument d'outil,
+il ne reçoit que les 500 premiers caractères et la taille du reste. Les
+fichiers du bac, eux, restent entiers.
 
 La première fois que le modèle dit la tâche finie, le proxy lui demande de
 la vérifier (relire, tester, chercher ce qui manque) avant de l'accepter :
@@ -76,7 +84,7 @@ Un tour commencé avant l'échéance va au bout, 5 minutes au plus au-delà.
 |---|---|
 | `running` | En cours |
 | `done` | Le modèle a dit la tâche finie, après la vérification |
-| `incomplete` | Échéance atteinte, `[tasks].max_rounds` tours atteints (40 par défaut), contexte du modèle plein, tâche bloquée (`blocked`), ou proxy redémarré pendant elle |
+| `incomplete` | Échéance atteinte, `[tasks].max_rounds` tours atteints (120 par défaut), contexte du modèle plein, tâche bloquée (`blocked`), ou proxy redémarré pendant elle |
 | `stopped` | Arrêtée depuis le chat, ou conversation supprimée |
 | `failed` | Erreur du backend, compte bloqué ou clé retirée |
 

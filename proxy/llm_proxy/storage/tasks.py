@@ -33,8 +33,11 @@ from ..core import config
 from . import conversations, owned
 
 ENABLED = config.flag("tasks.enabled", False)
-MAX_MINUTES = config.integer("tasks.max_minutes", 60, 1)
+MAX_MINUTES = config.integer("tasks.max_minutes", 240, 1)
 MAX_RUNNING = config.integer("tasks.max_running_per_account", 1, 1)
+# Tours dont les échanges d'outils sont rejoués entiers ; les plus anciens
+# le sont condensés (chat_api.restore).
+FULL_ROUNDS = config.integer("tasks.full_rounds", 2, 0)
 MAX_PROMPT = 8000
 MAX_TOOLS = 40
 KEEP = 50                     # tâches finies gardées par compte

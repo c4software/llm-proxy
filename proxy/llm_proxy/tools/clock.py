@@ -77,10 +77,9 @@ class Clock(Tool):
         task = finish_task.CURRENT.get()
         if task is not None:
             end = dt.datetime.fromtimestamp(task.deadline, dt.UTC).replace(microsecond=0)
-            left = max(0, round((task.deadline - now()) / 60))
             lines.append(prompts.text("clock.deadline",
                                       deadline=end.isoformat().replace("+00:00", "Z"),
-                                      left=f"{left} min"))
+                                      left=finish_task.left(task.deadline - now())))
         return Result("\n".join(lines))
 
 

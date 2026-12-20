@@ -1,6 +1,6 @@
 // @ts-check
 /*
-  Ce que partagent Capture d'écran, Caméra et Codes : les FLUX (caméra,
+  Ce que partagent Capture d'écran, Guidage, Caméra et Codes : les FLUX (caméra,
   écran) et les images qu'on en tire. Une image est prise sur la carte,
   montrée en aperçu avant d'être envoyée — le modèle la reçoit jointe au
   résultat de l'outil.
@@ -83,10 +83,10 @@ export async function player(s) {
   return video;
 }
 
-// Une image du flux, réduite à MAX_SIDE → un canevas.
-export async function frame(s) {
+// Une image du flux, réduite à `maxSide` pixels de plus grand côté → un canevas.
+export async function frame(s, maxSide = MAX_SIDE) {
   const video = await player(s);
-  const k = Math.min(1, MAX_SIDE / Math.max(video.videoWidth, video.videoHeight));
+  const k = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(video.videoWidth * k);
   canvas.height = Math.round(video.videoHeight * k);

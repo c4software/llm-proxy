@@ -53,6 +53,16 @@
   display: block; max-width: min(100%, 480px); max-height: 320px; border-radius: 8px;
   background: #000; object-fit: contain;
 }
+/* Le guidage à l'écran (device/Guide*.vue) : l'étape, la zone visée sur l'image. */
+.guide-text { margin: 0; font-size: 15px; font-weight: 600; }
+.guide-shot { position: relative; width: fit-content; max-width: 100%; overflow: hidden; border-radius: 8px; }
+.guide-shot img { display: block; max-width: 100%; max-height: 320px; }
+.guide-area {
+  position: absolute; pointer-events: none; border: 3px solid var(--err); border-radius: 4px;
+  box-shadow: 0 0 0 9999px rgb(0 0 0 / .25); min-width: 12px; min-height: 12px;
+}
+.guide-panel { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.guide-panel .guide-shot img { max-height: 55vh; }
 
 /* ── Chat : panneau des artifacts (chat/ArtifactPanel.vue) ── */
 .chat.with-memory.side-wide { grid-template-columns: minmax(0, 1fr) minmax(360px, 46%); }

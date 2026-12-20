@@ -1601,7 +1601,7 @@ export default ChatPanel;
       </transition>
 
       <div class="task-bar" v-if="task.running.value" role="status">
-        <span class="task-title">Tâche en cours · reste {{ task.left.value }} min</span>
+        <span class="task-title">Tâche en cours · reste {{ task.left.value }}</span>
         <span class="dim task-prompt" :title="task.running.value.prompt">{{ task.running.value.prompt }}</span>
         <button type="button" class="btn ghost" @click="task.stop()">Arrêter</button>
       </div>

@@ -29,6 +29,7 @@ def _sse(doc: dict) -> bytes:
     return b"data: " + json.dumps(doc, ensure_ascii=False).encode() + b"\n\n"
 
 
+CUT = "upstream stream interrupted: it closed before its end"
 DONE = b"data: [DONE]\n\n"
 
 
@@ -89,8 +90,14 @@ class Translator(Robinet):
         self._history: list[dict] = []    # messages des tours clos
         self._ids: list[str] = []         # id des appels client du tour
         self._sources: dict[str, str] = {}        # URL → titre
-        # Liens des fichiers rendus par les outils, écrits à la fin.
-        self._links: list[str] = []
+        # Les liens des fichiers rendus par les outils, écrits à la fin,
+        # par nom : un fichier rendu deux fois (réécrit) n'a qu'un lien,
+        # celui de sa dernière version.
+        self._links: dict[str, str] = {}
+        # Le flux upstream du tour a dit sa fin ([DONE]) ; sinon, et sans
+        # finish_reason, le tour a été coupé (`cut_short`, finish()).
+        self._ended = False
+        self.cut_short = False
         # JSON : dernier corps upstream, appels client et raisonnement.
         self._doc: dict = {}
         self._client: list[dict] = []
@@ -122,6 +129,11 @@ class Translator(Robinet):
     def finish(self) -> bytes:
         if self._finished:
             return b""
+        if self.sse and not self._ended and not self._finish:
+            # L'upstream a clos le tour sans [DONE] ni finish_reason : une
+            # réponse tronquée, dite en échec plutôt que rendue complète.
+            self.cut_short = True
+            return self.fail(CUT, 502)
         if self.sse:
             self._buf.clear()
             self._dropped()
@@ -194,8 +206,9 @@ class Translator(Robinet):
         au magasin. Le client n'en voit rien, sauf le chat de la page."""
         self.pending = [c for c in self.pending if c is not call]
         self._done.append((call, result.text))
-        self._links += [stored.markdown for stored in
-                        files.keep(result.files, self.ctx.client)]
+        for stored in files.keep(result.files, self.ctx.client):
+            self._links.pop(stored.name, None)          # à sa place : la dernière
+            self._links[stored.name] = stored.markdown
         for source in result.sources:
             if source.url:
                 self._sources.setdefault(source.url, source.title)
@@ -205,6 +218,7 @@ class Translator(Robinet):
         """Avant de recevoir le flux upstream suivant : l'état propre au
         tour repart de zéro (les index d'outils recommencent à 0),
         l'identité de la réponse reste."""
+        self._ended = False
         if isinstance(self.usage, dict):
             self._past.append(self.usage)
         self.usage = None
@@ -347,8 +361,8 @@ class Translator(Robinet):
         whole = "".join(self._all)
         text = ("" if not whole or whole.endswith("\n\n")
                 else "\n" if whole.endswith("\n") else GAP) \
-            + GAP.join(self._links)
-        self._links = []
+            + GAP.join(self._links.values())
+        self._links = {}
         self._all.append(text)
         self.out_chars += len(text)
         return text
@@ -401,6 +415,8 @@ class Translator(Robinet):
             {"index": 0, "delta": delta, "finish_reason": finish}]})
 
     def _data(self, payload: bytes) -> bytes:
+        if payload == b"[DONE]":
+            self._ended = True
         if self._finished or payload == b"[DONE]":
             return b""      # la fin se décide dans finish()
         try:

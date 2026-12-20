@@ -150,6 +150,115 @@ withWakeup("wakeup : supprimer la conversation annule son réveil", async () => 
   assert.deepEqual(woken, []);
 });
 
+// ── guidage à l'écran (device/guide.js) ─────────────────────────────────
+// Le navigateur doublé à sa frontière : le sélecteur (getDisplayMedia) rend
+// un flux de 2560×1440 dont les pistes s'arrêtent et préviennent (ended) ;
+// la vidéo et le canevas où l'image est prise.
+
+const screen = { tracks: [] };
+
+/** Le test, la famille installée (max_side 1280), le navigateur doublé. */
+function withScreen(name, body) {
+  test(name, async () => {
+    tools.install({ families: [{ key: "screen_guide", label: "Guidage", tools: ["screen_look", "screen_guide"] }],
+                    tools: ["screen_look", "screen_guide"].map((n) => ({ name: n, spec: fn(n, "x"),
+                                                                         settings: { max_side: 1280 } })) });
+    const saved = { media: navigator.mediaDevices, create: document.createElement };
+    screen.tracks = [];
+    navigator.mediaDevices = { getDisplayMedia: async () => {
+      const track = { stopped: false, on: {}, stop() { this.stopped = true; },
+                      addEventListener(t, f) { this.on[t] = f; }, removeEventListener() {} };
+      screen.tracks.push(track);
+      return { getTracks: () => [track] };
+    } };
+    document.createElement = (tag) => (tag === "video"
+      ? { videoWidth: 2560, videoHeight: 1440, play: async () => {}, addEventListener() {} }
+      : { getContext: () => ({ drawImage() {} }), toDataURL: () => "data:image/jpeg;base64,AA" });
+    try { await body(); } finally {
+      tools.forget("g1");
+      tools.forget("g2");
+      navigator.mediaDevices = saved.media;
+      document.createElement = saved.create;
+    }
+  });
+}
+
+const ctxOf = (id) => ({ conv: { id } });
+/** La carte de screen_look répondue par « Partager l'écran ». @param {string} id */
+async function share(id) {
+  const w = { id: "call", ...(await tools.prepare("screen_look", JSON.stringify({ reason: "voir" }), ctxOf(id))) };
+  return tools.act(w, "share", ctxOf(id));
+}
+/** La carte d'une étape, ou {error}. @param {string} id @param {object} args */
+const step = async (id, args) => {
+  const card = await tools.prepare("screen_guide", JSON.stringify({ instruction: "Cliquez ici", ...args }), ctxOf(id));
+  return card.error ? card : { id: "step", ...card };
+};
+
+withScreen("guidage : le partage reste ouvert pour sa conversation, les images suivantes partent sans carte", async () => {
+  assert.equal(tools.waits("screen_look", {}, ctxOf("g1")), true, "le premier regard demande le partage");
+  const first = await share("g1");
+  assert.equal(first.image, "data:image/jpeg;base64,AA");
+  assert.match(first.result, /1280×720/, "les dimensions de l'image réduite à max_side");
+  assert.equal(tools.waits("screen_look", {}, ctxOf("g1")), false);
+  assert.match((await tools.run("screen_look", "{}", ctxOf("g1"))).result, /1280×720/);
+  assert.equal(screen.tracks.length, 1, "pas de nouvelle demande au navigateur");
+  assert.equal(tools.waits("screen_look", {}, ctxOf("g2")), true, "une autre conversation ne voit pas ce partage");
+  assert.match((await step("g2", {})).error, /^Error: /);
+});
+
+withScreen("screen_guide : la zone visée est rognée à l'image, ignorée si incomplète, vide ou hors de l'image", async () => {
+  await share("g1");
+  for (const [args, want, cas] of [
+    [{ x: 640, y: 360, width: 128, height: 72 }, { left: 0.5, top: 0.5, width: 0.1, height: 0.1 }, "dans l'image"],
+    [{ x: 1216, y: -36, width: 128, height: 72 }, { left: 0.95, top: 0, width: 0.05, height: 0.05 }, "rognée"],
+    [{ x: 640, y: 360 }, null, "sans taille"],
+    [{ x: null, y: 360, width: 10, height: 10 }, null, "x nul"],
+    [{ x: "640", y: 360, width: 10, height: 10 }, null, "x en texte"],
+    [{ x: 640, y: 360, width: 0, height: 10 }, null, "largeur nulle"],
+    [{ x: 1300, y: 10, width: 10, height: 10 }, null, "à droite de l'image"],
+    [{ x: -100, y: 10, width: 50, height: 10 }, null, "à gauche de l'image"],
+  ]) {
+    assert.deepEqual((await step("g1", args)).area, want, cas);
+  }
+});
+
+withScreen("guidage : Fait rend la nouvelle image ; Je bloque transmet le commentaire", async () => {
+  await share("g1");
+  const done = await tools.act(await step("g1", {}), "done", ctxOf("g1"));
+  assert.match(done.result, /fait l'étape/);
+  assert.equal(done.image, "data:image/jpeg;base64,AA");
+  const stuck = await step("g1", {});
+  stuck.comment = "le bouton est grisé";
+  const got = await tools.act(stuck, "stuck", ctxOf("g1"));
+  assert.match(got.result, /bloqué.*le bouton est grisé/);
+  assert.ok(got.image);
+});
+
+withScreen("guidage : Arrêter, le bouton du navigateur ou la suppression de la conversation coupent le partage", async () => {
+  const ways = {
+    "Arrêter": async () => tools.act(await step("g1", {}), "stop", ctxOf("g1")),
+    "bouton du navigateur": async () => screen.tracks.at(-1).on.ended(),
+    "conversation supprimée": async () => tools.forget("g1"),
+  };
+  for (const [cas, cut] of Object.entries(ways)) {
+    await share("g1");
+    await cut();
+    assert.equal(screen.tracks.at(-1).stopped, true, cas);
+    assert.equal(tools.waits("screen_look", {}, ctxOf("g1")), true, cas);
+    assert.match((await step("g1", {})).error, /^Error: /, cas);
+  }
+});
+
+withScreen("guidage : une étape répondue après la fin du partage le dit, sans image", async () => {
+  await share("g1");
+  const w = await step("g1", {});
+  screen.tracks.at(-1).on.ended();
+  const got = await tools.act(w, "done", ctxOf("g1"));
+  assert.match(got.result, /partage d'écran est arrêté/);
+  assert.equal(got.image, undefined);
+});
+
 // ── les fichiers produits par un bac (sandbox/files.js) ─────────────────
 
 test("deliver : un fichier binaire part au proxy et se télécharge ; en incognito il reste dans l'onglet", async () => {

@@ -4,9 +4,10 @@
   proxy mène seul dans la conversation, tour après tour, jusqu'à ce que le
   modèle la dise finie ou jusqu'à son échéance.
 
-    /task <minutes> <consigne>   la lance dans la conversation affichée
+    /task <durée> <consigne>     la lance dans la conversation affichée
+                                 (durée : 90, 3h ou 2h30 — minutesOf)
     running                      la tâche en cours dans celle-ci, ou null
-    left                         ses minutes restantes
+    left                         son temps restant, écrit (« 3 h 12 », minutesText)
     stop()                       l'arrête
 
   Les tâches du compte sont relues à l'ouverture, au changement de
@@ -22,9 +23,26 @@ import { call } from "../lib/http.js";
 const { ref, computed, watch } = Vue;
 
 export const COMMAND = {
-  name: "/task", args: "<minutes> <consigne>",
+  name: "/task", args: "<durée> <consigne>",
   hint: "confier une tâche longue au proxy : il la mène seul, tour après tour, jusqu'à l'échéance",
 };
+
+/** Une durée écrite → des minutes : « 90 », « 3h », « 2h30 » ; NaN sinon.
+ * @param {string} text */
+export function minutesOf(text) {
+  const m = /^(?:(\d+)|(\d+)h(\d{1,2})?)$/i.exec(text.trim());
+  if (!m) return NaN;
+  if (m[1] !== undefined) return Number(m[1]);
+  const extra = Number(m[3] || 0);
+  return extra < 60 ? Number(m[2]) * 60 + extra : NaN;
+}
+
+/** Des minutes écrites comme le proxy les écrit (finish_task.left) :
+ * « 45 min », « 3 h 12 ». @param {number} minutes */
+export function minutesText(minutes) {
+  const m = Math.max(0, Math.floor(minutes));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
+}
 
 const ENDED = { done: "finie", incomplete: "incomplète", stopped: "arrêtée", failed: "en échec" };
 
@@ -41,7 +59,7 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
   const runningIn = (cid) => list.value.find((t) => t.status === "running" && t.conversation === cid) || null;
   const running = computed(() => (current.value && runningIn(current.value.id)) || null);
   const left = computed(() => (running.value
-    ? Math.max(0, Math.round((running.value.deadline * 1000 - now.value) / 60000)) : 0));
+    ? minutesText((running.value.deadline * 1000 - now.value) / 60000) : ""));
 
   /** @param {any} e */
   function failed(e) {
@@ -69,14 +87,16 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
     }
   }
 
-  /** /task <minutes> <consigne> → vrai si c'était la commande.
+  /** /task <durée> <consigne> → vrai si c'était la commande.
    * @param {string} text */
   async function command(text) {
     if (!/^\/task\b/i.test(text.trim())) return false;
-    const m = text.trim().match(/^\/task\s+(\d+)\s+(\S[\s\S]*)$/i);
+    const m = text.trim().match(/^\/task\s+(\S+)\s+(\S[\s\S]*)$/i);
+    const minutes = m ? minutesOf(m[1]) : NaN;
     const c = current.value;
-    if (!m) {
-      status.value = `Usage : /task <minutes, 1 à ${maxMinutes.value || "?"}> <consigne>`;
+    if (!(minutes >= 1)) {
+      const most = maxMinutes.value ? minutesText(maxMinutes.value) : "?";
+      status.value = `Usage : /task <durée : 90, 3h ou 2h30 ; de 1 min à ${most}> <consigne>`;
     } else if (c.incognito) {
       status.value = "Pas de tâche longue en incognito.";
     } else {
@@ -84,7 +104,7 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
         // La conversation enregistrée d'abord, même vide : la tâche y écrit.
         await save(c);
         const t = await call("POST", "/ui/tasks",
-          { conversation: c.id, prompt: m[2].trim(), minutes: Number(m[1]), model: c.model });
+          { conversation: c.id, prompt: m[2].trim(), minutes, model: c.model });
         list.value = [t, ...list.value];
         now.value = Date.now();
         status.value = "";

@@ -42,7 +42,7 @@ from ..tools import clock, code_execution, finish_task
 from . import compaction, reminder_turn, webhook_turn
 
 PARALLEL = config.integer("tasks.parallel", 2, 1)
-MAX_ROUNDS = config.integer("tasks.max_rounds", 40, 1)
+MAX_ROUNDS = config.integer("tasks.max_rounds", 120, 1)
 VERIFY = config.integer("tasks.verify_nudges", 1, 0)
 RETRIES = config.integer("tasks.retries", 3, 0)
 BACKOFF = (10.0, 30.0, 90.0)  # s : avant le 1er, 2e, 3e réessai (puis le dernier)
@@ -69,7 +69,7 @@ def _transient(status) -> bool:
 
 
 def _left(t: dict) -> str:
-    return f"{max(0, round((t['deadline'] - now()) / 60))} min"
+    return finish_task.left(t["deadline"] - now())
 
 
 def _origin(t: dict, step: str) -> webhook_turn.Origin:
