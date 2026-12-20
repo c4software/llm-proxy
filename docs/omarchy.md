@@ -20,7 +20,7 @@ conversation. Elle ne porte que des noms, la [vitesse de
 génération](statistiques.md#vitesse-de-génération) mesurée par le proxy
 (`decode_tok_s`, que le panneau d'Omarchy affiche ; relue au plus une fois
 par minute), le contexte, le plafond de réponse
-(`[backends.<nom>].max_tokens`, à défaut 16384, borné par le contexte) et
+(`[backends.<nom>].max_tokens`, à défaut 32768, borné par le contexte) et
 les entrées acceptées (`text`, `image` pour un modèle multimodal d'un
 backend `images = true`) ; elle ne contient aucune clé. Le chat passe par
 l'auth ordinaire : la clé employée garde les modèles permis de son compte

@@ -7,8 +7,14 @@ import type { ExtensionAPI, ProviderModelConfig } from "@earendil-works/pi-codin
 const ENDPOINT = (process.env.LLM_PROXY_URL || "http://llmproxy").replace(/\/+$/, "");
 const API_KEY = process.env.LLM_PROXY_API_KEY || process.env.LLM_PROXY_KEY || "unused";
 
-// Le catalogue ne donne pas de plafond de génération : on plafonne nous-mêmes.
-const DEFAULT_MAX_TOKENS = 16384;
+// Le catalogue ne donne pas de plafond de génération : on plafonne nous-mêmes,
+// 32768 sauf LLM_PROXY_MAX_TOKENS (un entier positif). Le raisonnement d'une
+// seule requête en thinking xhigh peut dépasser 16k.
+const DEFAULT_MAX_TOKENS = (() => {
+  const raw = (process.env.LLM_PROXY_MAX_TOKENS ?? "").trim();
+  const n = /^\d+$/.test(raw) ? Number(raw) : 0;
+  return Number.isSafeInteger(n) && n > 0 ? n : 32768;
+})();
 const DEFAULT_CONTEXT = 128000;
 
 interface ProxyModel {

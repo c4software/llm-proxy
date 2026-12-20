@@ -17,7 +17,12 @@ const ENDPOINT = (process.env.LLM_PROXY_URL || "http://llmproxy").replace(/\/+$/
 const API_KEY = process.env.LLM_PROXY_API_KEY || process.env.LLM_PROXY_KEY || "unused"
 const PROVIDER = "llmproxy"
 const DEFAULT_CONTEXT = 128_000
-const MAX_OUTPUT = 16_384
+// Plafond de génération : 32768 sauf LLM_PROXY_MAX_TOKENS (un entier positif).
+const MAX_OUTPUT = (() => {
+  const raw = (process.env.LLM_PROXY_MAX_TOKENS ?? "").trim()
+  const n = /^\d+$/.test(raw) ? Number(raw) : 0
+  return Number.isSafeInteger(n) && n > 0 ? n : 32_768
+})()
 // Le proxy interroge tous ses backends pour /v1/models : un backend éteint
 // lui coûte son délai méta (5 s) avant qu'il réponde.
 const DELAI_DECOUVERTE = 15_000

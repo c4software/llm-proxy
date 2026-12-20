@@ -78,6 +78,22 @@ def test_la_liste_propose_les_modeles_de_conversation_que_voit_la_cle(shared):
     assert BACKEND_KEY not in r.text
 
 
+def test_sans_plafond_du_backend_la_liste_annonce_32768_borne_par_le_contexte(
+        proxy, stats_db, monkeypatch):
+    """Un backend sans `max_tokens` : le plafond de réponse annoncé est
+    celui des extensions clientes, 32768, ramené au contexte s'il est plus
+    petit."""
+    catalog = [{"id": "grand", "type": "text-generation", "max_context_length": 128000},
+               {"id": "petit", "type": "text-generation", "max_context_length": 8192}]
+    fake_backend(monkeypatch, "nu", {"url": "http://nu.test"},
+                 lambda request: httpx2.Response(200, json={"object": "list", "data": catalog}))
+    monkeypatch.setattr(auth, "PROXY_API_KEYS", [KEY])
+    monkeypatch.setattr(omarchy, "ENABLED", True)
+    r = proxy.client.get("/local-ai/models.json", headers=bearer(KEY))
+    got = {m["recipe"]: m["max_tokens"] for m in r.json()["models"]}
+    assert got == {"nu.grand": 32768, "nu.petit": 8192}, got
+
+
 def test_la_liste_porte_la_vitesse_mesuree_relue_au_plus_une_fois_par_minute(shared, monkeypatch):
     """decode_tok_s : la vitesse de génération mesurée par le proxy, que le
     panneau d'Omarchy affiche ; ignorée sans clé, relue au plus une fois

@@ -43,9 +43,9 @@ LISTING_PATH = PREFIX + "/models.json"
 SCHEMA = 1
 # Omarchy ne lit que les 64 premiers modèles d'une liste.
 MAX_MODELS = 64
-# Le plafond de réponse qu'Omarchy prend d'une liste qui n'en donne pas
-# (DEFAULT_MAX_OUTPUT_TOKENS), quand le backend n'en fixe pas.
-DEFAULT_MAX_TOKENS = 16384
+# Le plafond de réponse annoncé quand le backend n'en fixe pas : celui des
+# extensions pi et OpenCode servies par la page (config/*-llm-proxy.ts).
+DEFAULT_MAX_TOKENS = 32768
 
 ENABLED = config.flag("omarchy.enabled", False)
 DEFAULT_CONTEXT = config.integer("omarchy.context", 32768, minimum=1)

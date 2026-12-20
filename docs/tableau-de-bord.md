@@ -380,13 +380,16 @@ extensions sont servies par la page avec le module correspondant
   `websearch` et `webfetch` d'OpenCode.
 
 Les deux extensions lisent `LLM_PROXY_URL` et `LLM_PROXY_API_KEY` dans
-l'environnement ; ces valeurs ne sont pas écrites dans les fichiers.
-Sous Windows, sans profil du shell, la page définit ces variables au
-niveau utilisateur avec PowerShell (clé saisie de manière masquée). Si
-`/model` ne propose aucun modèle `llmproxy`, exécuter `omp models llmproxy`
-(ou `pi --list-models llmproxy`) pour afficher l'erreur de l'extension,
-qui n'apparaît pas dans l'interface : adresse injoignable
-(`ECONNREFUSED`, nom d'hôte inconnu) ou clé refusée (`HTTP 401`). Si
+l'environnement ; ces valeurs ne sont pas écrites dans les fichiers. Sous
+Windows, sans profil du shell, la page définit ces variables au niveau
+utilisateur avec PowerShell (clé saisie de manière masquée).
+`LLM_PROXY_MAX_TOKENS`, facultative, règle le plafond de génération de
+chaque modèle (un entier positif ; 32768 par défaut, borné par son
+contexte). Si `/model` ne propose aucun modèle `llmproxy`, exécuter
+`omp models llmproxy` (ou `pi --list-models llmproxy`) pour afficher
+l'erreur de l'extension, qui n'apparaît pas dans l'interface : adresse
+injoignable (`ECONNREFUSED`, nom d'hôte inconnu) ou clé refusée
+(`HTTP 401`). Si
 aucune erreur n'est affichée, l'extension n'est pas chargée ou se trouve
 dans un autre dossier.
 
