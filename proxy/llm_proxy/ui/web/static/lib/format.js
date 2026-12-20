@@ -32,6 +32,19 @@ export function dur(s) {
   return Math.floor(s / 86400) + " j";
 }
 
+/** Des minutes écrites comme le proxy les écrit (tools/finish_task.py,
+ * left) : « 45 min », « 3 h 12 », arrondies à la minute supérieure.
+ * @param {number} minutes */
+export function minutesText(minutes) {
+  const m = Math.max(0, Math.ceil(minutes));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
+}
+
+/** Le temps restant avant une échéance, comme le proxy l'écrit : compté en
+ * secondes entières, puis arrondi à la minute supérieure (« 0 min »
+ * seulement à l'échéance). @param {number} seconds */
+export const timeLeft = (seconds) => minutesText(Math.floor(seconds) / 60);
+
 // « il y a 3 min » : `ts` et `now` en secondes.
 export function ago(ts, now) {
   const s = Math.max(0, Math.round(now - ts));

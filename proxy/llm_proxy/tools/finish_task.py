@@ -36,7 +36,7 @@ CURRENT: ContextVar[Current | None] = ContextVar("task", default=None)
 
 def left(seconds: float) -> str:
     """Le temps restant avant l'échéance, écrit comme la page
-    (chat/useChatTasks.js, minutesText) : « 45 min », « 3 h 12 », arrondi
+    (lib/format.js, timeLeft) : « 45 min », « 3 h 12 », arrondi
     à la minute supérieure des secondes entières restantes (« 0 min »
     seulement à l'échéance)."""
     minutes = max(0, math.ceil(math.floor(seconds) / 60))

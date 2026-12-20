@@ -1,11 +1,22 @@
 // Les formats d'affichage de la page (web/static/lib/format.js).
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { clock } from "../../llm_proxy/ui/web/static/lib/format.js";
+import { clock, minutesText, timeLeft } from "../../llm_proxy/ui/web/static/lib/format.js";
 
 test("clock : minutes et secondes, arrondies d'abord (jamais « :60 »)", () => {
   for (const [s, want] of [[0, "0:00"], [5.2, "0:05"], [59.4, "0:59"], [59.6, "1:00"],
                            [119.5, "2:00"], [176.2, "2:56"], [-3, "0:00"]]) {
     assert.equal(clock(s), want, String(s));
+  }
+});
+
+test("le temps restant s'écrit comme le proxy : à la minute supérieure, en secondes entières", () => {
+  for (const [minutes, text] of [[45.1, "46 min"], [59.01, "1 h 00"], [0.01, "1 min"], [0, "0 min"],
+    [192, "3 h 12"], [1500, "25 h 00"], [-3, "0 min"]]) {
+    assert.equal(minutesText(minutes), text, String(minutes));
+  }
+  for (const [seconds, text] of [[1200.4, "20 min"], [1199.6, "20 min"], [59 * 60 + 1, "1 h 00"],
+    [0.5, "0 min"], [-5, "0 min"]]) {
+    assert.equal(timeLeft(seconds), text, String(seconds));
   }
 });

@@ -83,9 +83,10 @@ est une phrase en anglais, ponctuée, sans le préfixe.
 - Seules les images matricielles, reconnues à leurs octets, sont servies en
   ligne. Le reste part en téléchargement, sous un type inerte.
 - `/v1/chat/completions` ajoute les liens en **fin** de réponse
-  (`Stored.markdown`), en flux comme en JSON. L'enveloppe de `/v1/tools`
-  les liste. Responses et Anthropic ne les rendent pas : aucun outil lié
-  n'en produit.
+  (`Stored.markdown`), en flux comme en JSON. Un fichier rendu plusieurs
+  fois dans une réponse (même nom) n'y a qu'un lien, vers sa dernière
+  version. L'enveloppe de `/v1/tools` les liste. Responses et Anthropic ne
+  les rendent pas : aucun outil lié n'en produit.
 - Sans `[files].public_url`, aucun lien possible, donc rien n'est gardé.
   Un outil le sait d'avance par `files.refusal(taille)`.
 - Aucune mémoire ne les garde : `tools.Memory` et la mémoire des échanges

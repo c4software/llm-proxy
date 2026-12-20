@@ -6,7 +6,7 @@ import { test } from "vitest";
 import assert from "node:assert/strict";
 import * as Vue from "vue";
 
-const { useChatTasks, minutesOf, minutesText } = await import("../../llm_proxy/ui/web/static/chat/useChatTasks.js");
+const { useChatTasks, minutesOf } = await import("../../llm_proxy/ui/web/static/chat/useChatTasks.js");
 
 const json = (body, status = 200) => new Response(JSON.stringify(body),
   { status, headers: { "content-type": "application/json" } });
@@ -63,11 +63,7 @@ test("/task lance la tâche après l'enregistrement ; elle bloque jusqu'à son i
   } finally { f.restore(); }
 });
 
-test("la durée de /task s'écrit en minutes ou en heures, et se lit de même", () => {
-  for (const [minutes, text] of [[45.1, "46 min"], [59.01, "1 h 00"], [0.01, "1 min"], [0, "0 min"], [192, "3 h 12"],
-    [1500, "25 h 00"], [-3, "0 min"]]) {
-    assert.equal(minutesText(minutes), text, String(minutes));
-  }
+test("la durée de /task se lit en minutes ou en heures", () => {
   for (const [text, minutes] of [["90", 90], ["3h", 180], ["2h30", 150], ["2H05", 125], ["1h0", 60]]) {
     assert.equal(minutesOf(text), minutes, text);
   }

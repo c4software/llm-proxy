@@ -17,7 +17,7 @@
 */
 import * as Vue from "vue";
 import { call } from "../lib/http.js";
-import { num, dur, TZ, sourceLabel } from "../lib/format.js";
+import { num, dur, timeLeft, TZ, sourceLabel } from "../lib/format.js";
 
 const { ref, computed, watch, onMounted, onUnmounted } = Vue;
 
@@ -84,7 +84,7 @@ const LiveView = {
       const d = iso ? new Date(iso) : null;
       return d && !isNaN(d.getTime()) ? ` · réinitialisation le ${d.toLocaleDateString("fr-FR")}` : "";
     };
-    const left = (deadline) => dur(Math.max(0, deadline - now.value));
+    const left = (deadline) => timeLeft(deadline - now.value);
     return { live, limits, error, admin, minutes, resets, left, percent, num, dur, sourceLabel };
   },
 };

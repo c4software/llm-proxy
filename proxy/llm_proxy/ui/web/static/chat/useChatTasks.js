@@ -7,7 +7,7 @@
     /task <durée> <consigne>     la lance dans la conversation affichée
                                  (durée : 90, 3h ou 2h30 — minutesOf)
     running                      la tâche en cours dans celle-ci, ou null
-    left                         son temps restant, écrit (« 3 h 12 », minutesText)
+    left                         son temps restant, écrit (« 3 h 12 », timeLeft)
     stop()                       l'arrête
 
   Les tâches du compte sont relues à l'ouverture, au changement de
@@ -19,6 +19,7 @@
 */
 import * as Vue from "vue";
 import { call } from "../lib/http.js";
+import { minutesText, timeLeft } from "../lib/format.js";
 
 const { ref, computed, watch } = Vue;
 
@@ -37,15 +38,6 @@ export function minutesOf(text) {
   return extra < 60 ? Number(m[2]) * 60 + extra : NaN;
 }
 
-/** Des minutes écrites comme le proxy les écrit (finish_task.left) :
- * « 45 min », « 3 h 12 », arrondies à la minute supérieure (« 0 min »
- * seulement à l'échéance). Le temps restant y arrive en secondes entières,
- * comme côté proxy. @param {number} minutes */
-export function minutesText(minutes) {
-  const m = Math.max(0, Math.ceil(minutes));
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
-}
-
 const ENDED = { done: "finie", incomplete: "incomplète", stopped: "arrêtée", failed: "en échec" };
 
 /** @param {{current: any, enabled: boolean, status: any, save: (c: any) => Promise<any>,
@@ -61,7 +53,7 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
   const runningIn = (cid) => list.value.find((t) => t.status === "running" && t.conversation === cid) || null;
   const running = computed(() => (current.value && runningIn(current.value.id)) || null);
   const left = computed(() => (running.value
-    ? minutesText(Math.floor(running.value.deadline - now.value / 1000) / 60) : ""));
+    ? timeLeft(running.value.deadline - now.value / 1000) : ""));
 
   /** @param {any} e */
   function failed(e) {
