@@ -394,6 +394,10 @@ max_per_user = 10
 # avant d'activer. Exécuteur absent → l'outil rend `unavailable`.
 [tools.code_execution]
 enabled = false
+# true = réservé aux tâches longues ([tasks]) : offert d'office à chaque
+# tour de tâche, jamais aux clients d'API, au chat ni à /mcp (un agent qui
+# a ses propres outils les garde). Exige enabled = true.
+tasks_only = false
 # Base de l'exécuteur (appel <url>/v1/execute) ; vide → non configuré.
 url = "http://executor:8080"
 # Jeton partagé (EXECUTOR_TOKEN dans .env) ; vide → non configuré.

@@ -10,14 +10,14 @@ import json
 
 import pytest
 
-from fakes import KEY, FakeUpstream, chat_doc, everywhere, go, hosted_chat, login
+from fakes import KEY, FakeUpstream, bearer, chat_doc, everywhere, go, hosted_chat, login
 
 from llm_proxy import prompts, tools
 from llm_proxy.access import auth
 from llm_proxy.core.identity import owner as digest
 from llm_proxy.storage import conversations, tasks
 from llm_proxy.surfaces import chat_api
-from llm_proxy.tools import clock, finish_task
+from llm_proxy.tools import clock, code_execution, finish_task
 from llm_proxy.tools.contract import Call, ToolError
 from llm_proxy.ui import dashboard, task_turn, webhook_turn
 from llm_proxy.ui import conversation_routes
@@ -42,13 +42,16 @@ def base(monkeypatch, tmp_path, secret_client):
 
 @pytest.fixture
 def loop(proxy, monkeypatch):
-    """`proxy`, les outils hébergés du chat, avec `finish_task` et `clock`
-    pour de vrai ; run(task) : la tâche menée jusqu'à son issue."""
+    """`proxy`, les outils hébergés du chat, avec `finish_task`, `clock` et
+    `code_execution` pour de vrai, quand ils sont actifs là où l'on
+    demande (Tool.enabled) ; run(task) : la tâche menée jusqu'à son issue."""
     hosted_chat(monkeypatch)
     monkeypatch.setattr(auth, "PROXY_API_KEYS", ["sk-a", "sk-b", KEY])
     real, fake = type(proxy.hosted), proxy.hosted
     monkeypatch.setattr(tools, "Hosted", lambda **kw: real(
-        tools=[*fake.tools, finish_task.TOOL, clock.TOOL], memory=fake.memory))
+        tools=[*fake.tools, *(t for t in (finish_task.TOOL, clock.TOOL, code_execution.TOOL)
+                              if t.enabled)],
+        memory=fake.memory))
 
     async def main(t):
         await task_turn.start(t)
@@ -175,6 +178,31 @@ def test_une_tache_finie_est_verifiee_puis_close(loop):
     assert msgs[3]["content"].startswith("Je vérifie.") and msgs[3]["content"].endswith("Fini.")
     assert not any(m.get("serverTurn") for m in msgs)
     assert {d.entry.source for d in activity.recent()} == {"task"}, "la source des tours"
+
+
+def test_code_execution_reserve_aux_taches_n_est_offert_qu_a_leurs_tours(loop, monkeypatch):
+    """[tools.code_execution].tasks_only : l'outil manque à l'API (liste et
+    appel direct), et chaque tour de tâche le reçoit d'office, sans que la
+    conversation l'ait choisi — sauf si les droits figés de la clé ne le
+    permettent pas : la tâche se mène alors sans lui."""
+    everywhere(monkeypatch, code_execution, "ENABLED", True)
+    for only, api in ((False, True), (True, False)):
+        everywhere(monkeypatch, code_execution, "TASKS_ONLY", only)
+        names = {t["name"] for t in loop.client.get("/v1/tools", headers=bearer(KEY)).json()["data"]}
+        assert ("code_execution" in names) is api, only
+    r = loop.client.post("/v1/tools/code_execution", headers=bearer(KEY),
+                         json={"language": "python", "code": "print(1)"})
+    assert r.status_code == 404, r.text
+    save_conv(A)
+    for rights, offered in ((None, True), (["web_search"], False)):
+        loop.sent.clear()
+        loop.replies = replies(finish(), text("Fini."), finish(summary="Vérifiée."), text("Ok."))
+        t = new(rights=rights)
+        loop.run(t)
+        assert tasks.get(A, t["id"])["status"] == "done", rights
+        assert len(loop.sent) == 4 and all(
+            ("code_execution" in {d["function"]["name"] for d in sent["tools"]}) is offered
+            for sent in loop.sent), rights
 
 
 def test_echeance_et_plafond_de_tours_clos_la_tache_incomplete(loop, monkeypatch):

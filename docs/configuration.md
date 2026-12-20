@@ -416,6 +416,7 @@ Voir [Exécution de code](execution-de-code.md).
 | Clé | Défaut | Rôle |
 |---|---|---|
 | `enabled` | `false` | Active l'outil `code_execution` (`/v1/chat/completions` et `/v1/tools`). Sans exécuteur joignable, l'outil rend `unavailable` au modèle |
+| `tasks_only` | `false` | Avec `enabled`, réserve l'outil aux [tâches longues](taches.md#un-tour) : offert d'office à chaque tour, absent de l'API, du chat de la page et de `/mcp`. Un client d'API garde ainsi ses propres outils |
 | `url` | `""` (exemple : `"http://executor:8080"`) | Base du service exécuteur. Vide → « non configuré ». Adresse de configuration, privée : `[tools.net]` ne s'y applique pas |
 | `token` | `""` (exemple : `"${EXECUTOR_TOKEN}"`) | Jeton partagé avec l'exécuteur. Vide → « non configuré » |
 | `packages` | `false` | Annonce au modèle que le bac peut installer des paquets (pip, `npm install -g`, cargo, modules Go). Va avec `SANDBOX_EGRESS` côté exécuteur. Voir [Installer des paquets](execution-de-code.md#installer-des-paquets) |

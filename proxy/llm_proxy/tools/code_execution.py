@@ -32,6 +32,11 @@ injoignable, occupé, arguments, fichiers d'entrée tous refusés).
 
 Sans liaison Responses ni Messages : {"type": "code_execution"} sur
 /v1/chat/completions, ou POST /v1/tools/code_execution.
+
+Réservé aux TÂCHES LONGUES ([tools.code_execution].tasks_only) : l'outil
+n'existe que pendant un tour de tâche (finish_task.CURRENT), qui l'ajoute
+d'office (ui/task_turn.py) ; ni l'API, ni le chat, ni /mcp ne le voient —
+un client d'API garde ses propres outils.
 """
 
 import asyncio
@@ -49,10 +54,11 @@ from .. import prompts
 from ..core import config
 from ..core.settings import log
 from ..storage import files
-from . import net, provenance
+from . import finish_task, net, provenance
 from .contract import Artifact, Call, Result, Tool, ToolError, ToolName
 
 ENABLED = config.flag("tools.code_execution.enabled", False)
+TASKS_ONLY = config.flag("tools.code_execution.tasks_only", False)
 # Base de l'exécuteur : une adresse de CONFIGURATION, privée.
 URL = config.text("tools.code_execution.url", "").rstrip("/")
 TOKEN = config.text("tools.code_execution.token", "")
@@ -425,7 +431,7 @@ class CodeExecution(Tool):
 
     @property
     def enabled(self) -> bool:
-        return ENABLED
+        return ENABLED and (not TASKS_ONLY or finish_task.CURRENT.get() is not None)
 
     @property
     def timeout(self) -> float:

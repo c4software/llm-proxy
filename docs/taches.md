@@ -50,6 +50,10 @@ outils de plus :
 - `finish_task` : la tâche est finie (`done`) ou bloquée sans
   l'utilisateur (`blocked`), avec un résumé.
 
+Avec [`[tools.code_execution].tasks_only`](configuration.md#toolscode_execution),
+`code_execution` s'y ajoute d'office : l'outil n'est offert qu'aux tâches,
+jamais aux clients d'API ni au chat de la page.
+
 La réponse est rangée entière dans la conversation : le tour suivant
 retrouve les appels d'outils et le bac de `code_execution` du précédent.
 

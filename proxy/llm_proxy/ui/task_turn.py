@@ -5,7 +5,9 @@ modèle dise la tâche finie (l'outil `finish_task`) ou jusqu'à son
 échéance. Chaque tour passe par webhook_turn.converse, comme le passage
 d'un rappel : tout l'historique de la conversation, ses réglages, ses
 outils (ou ceux figés au lancement), plus `finish_task` et `clock`
-(l'échéance et le temps restant) ; la réponse est rangée entière.
+(l'échéance et le temps restant), et `code_execution` quand il est réservé
+aux tâches ([tools.code_execution].tasks_only) ; la réponse est rangée
+entière.
 
 Un tour, au nom de qui a lancé la tâche :
   - revérifiés : la tâche court encore, l'échéance et [tasks].max_rounds,
@@ -31,12 +33,12 @@ import asyncio
 import contextvars
 import time
 
-from .. import prompts
+from .. import prompts, tools
 from ..access import accounts
 from ..core import config
 from ..core.settings import log
 from ..storage import conversations, tasks
-from ..tools import clock, finish_task
+from ..tools import clock, code_execution, finish_task
 from . import compaction, reminder_turn, webhook_turn
 
 PARALLEL = config.integer("tasks.parallel", 2, 1)
@@ -77,7 +79,12 @@ def _origin(t: dict, step: str) -> webhook_turn.Origin:
     tour (TimeoutError)."""
     if now() >= t["deadline"]:
         raise TimeoutError
-    present = tuple(tool.name for tool in (finish_task.TOOL, clock.TOOL)
+    # code_execution réservé aux tâches : seulement si la clé y a droit
+    # (GRANTED, posé par _lead), sinon la requête serait refusée.
+    extra = (finish_task.TOOL, clock.TOOL) \
+        + ((code_execution.TOOL,) if code_execution.TASKS_ONLY
+           and tools.granted(code_execution.TOOL, accounts.GRANTED.get()) else ())
+    present = tuple(tool.name for tool in extra
                     if tool.enabled and tool.name not in (t["tools"] or []))
     return webhook_turn.Origin(
         KIND, lambda *_: None, history=True, tools=present,

@@ -46,6 +46,7 @@ Dans `data/config.toml`, table `[tools.code_execution]` sauf mention :
 | Réglage | Défaut | Rôle |
 |---|---|---|
 | `enabled` | `false` | Active l'outil |
+| `tasks_only` | `false` | Le réserve aux [tâches longues](taches.md#un-tour) ([détail](configuration.md#toolscode_execution)) |
 | `timeout` | 30 s | Délai par programme, **compilation comprise** |
 | `packages` | `false` | Dit au modèle qu'il peut installer des paquets (voir [Installer des paquets](#installer-des-paquets)) |
 | `max_files` | 8 | Fichiers d'entrée par appel ; `0` retire le paramètre `files` |

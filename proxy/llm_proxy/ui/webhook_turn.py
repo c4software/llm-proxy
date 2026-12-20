@@ -461,7 +461,8 @@ async def _in_conversation(owner: str, hook: dict, text: str, meta: dict,
         # Dans une conversation donnée, `tools` None : les siens ; [] : aucun.
         wanted = own if origin.history and own is not None else \
             own or inherited.get("tools") or []
-        return _body(inherited, model, msgs, declarable(wanted) + list(origin.tools))
+        return _body(inherited, model, msgs,
+                     list(dict.fromkeys(declarable(wanted) + list(origin.tools))))
 
     try:
         if dedicated:
