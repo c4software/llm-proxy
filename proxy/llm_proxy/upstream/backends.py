@@ -387,7 +387,7 @@ def watch_quotas(b: Backend) -> asyncio.Task:
             log.exception("[%s] limites apprises non rangées", b.name)
 
     def learn(model: str, caps: dict) -> None:   # dans l'ordre : un seul fil
-        asyncio.get_running_loop().run_in_executor(LEARNING, keep, model, caps)
+        LEARNING.submit(keep, model, caps)
 
     async def run():
         try:

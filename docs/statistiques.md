@@ -121,7 +121,13 @@ l'utilisateur qui le déposent toutes les 2 minutes.
   `resetsAt`), et le [forfait
   mensuel](configuration.md#forfait-mensuel-mistral) de chaque backend à
   quotas du compte, ceux du TOML aussi pour un admin (`title: "Monthly"`,
-  `resetsAt` de Mistral).
+  `resetsAt` de Mistral). Ces mêmes backends ajoutent une jauge par
+  bucket aux plafonds connus, libellée `<backend> <bucket>`, qui montre
+  sa fenêtre la plus remplie (`title: "Minute"` ou `"Daily"`, sans
+  `resetsAt`) : toujours pour les plafonds des [en-têtes des
+  réponses](configuration.md#limites-annoncées-par-les-en-têtes), et pour
+  ceux du compte, d'une règle `limits` ou d'une famille quand l'une de
+  ses fenêtres compte des requêtes. Le générique par défaut n'en a pas.
 - **Statistiques** : les tokens par jour et par modèle préfixé sur toute la
   base (`[stats].retention_days`) ; l'entrée servie du cache est
   `cacheReadInputTokens`, le reste de l'entrée `inputTokens`. Une requête

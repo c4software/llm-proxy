@@ -5,7 +5,9 @@ clé la requête part, ce que l'admin borne. Sans réseau : chaque backend,
 celui du TOML comme ceux des comptes, parle à un MockTransport qui note ce
 qu'il reçoit et sert un catalogue."""
 
+import asyncio
 import json
+import time
 
 import httpx2
 import pytest
@@ -549,8 +551,12 @@ def test_l_admin_voit_le_forfait_mensuel_d_un_compte_mistral(env, monkeypatch):
 def test_le_forfait_figure_dans_l_usage_de_son_proprietaire_seul(env, stats_db):
     """L'enregistrement d'usage (ui/agent_usage.py) porte le forfait
     mensuel des backends à quotas du compte, une jauge « Monthly » par
-    forfait avec sa réinitialisation, pas celui du backend d'un autre
-    compte, même partagé ni pour l'admin."""
+    forfait avec sa réinitialisation, et une jauge par bucket aux
+    plafonds connus, sa fenêtre la plus remplie : celui d'un modèle dont
+    les en-têtes ont donné les plafonds toujours, celui d'une règle
+    seulement quand il compte des requêtes, jamais le générique par
+    défaut ; pas ceux du backend d'un autre compte, même partagé ni pour
+    l'admin."""
     alice, bob, _ = admin_and_user(env)
     alice.post("/ui/backends", json={**MINE, "shared": True, "quotas": True})
     bid = bob.post("/ui/backends", json={**MINE, "name": "abob"}).json()["backend"]["id"]
@@ -561,6 +567,27 @@ def test_le_forfait_figure_dans_l_usage_de_son_proprietaire_seul(env, stats_db):
                                       "percent": used, "resetsAt": "2026-12-01T00:00:00Z"}
     assert limits(alice) == [meter("perso", "API", 0.0), meter("perso", "Vibe", 0.0048 / 100)]
     assert limits(bob) == [meter("abob", "API", 0.0), meter("abob", "Vibe", 0.0048 / 100)]
+
+    told = {"x-ratelimit-limit-requests": "10", "x-ratelimit-remaining-requests": "9",
+            "x-ratelimit-limit-tokens": "1000", "x-ratelimit-remaining-tokens": "999"}
+    states = {x.name: x.quota_state for x in backends.ACCOUNTS.values()}
+    st = states["perso"]
+    st.set_rules([{"models": ["regle-*"], "rpm": 100, "tpm": 0, "rpd": 10, "tpd": 0}])
+    asyncio.run(st.get_limiter({"model": "vu"}).acquire(10))   # générique par défaut : rien
+    rule = st.get_limiter({"model": "regle-a"})
+    lim = st.get_limiter({"model": "gpt-x"})
+    st.observe(lim, told, time.monotonic())
+    gauge = lambda label, title, used: {"label": f"perso {label}", "title": title,
+                                        "percent": used, "resetsAt": ""}
+    assert limits(alice)[2:] == [gauge("gpt-x", "Minute", 0.0)], "rule unused: hidden"
+    asyncio.run(lim.acquire(450))                         # 450 / 900 tokens, 1 / 9 requêtes
+    asyncio.run(rule.acquire(10))                         # 1 / 9 par jour, 1 / 90 la minute
+    assert limits(alice)[2:] == [gauge("regle-*", "Daily", 1 / 9),
+                                 gauge("gpt-x", "Minute", 0.5)]
+    other = states["abob"].get_limiter({"model": "gpt-x"})
+    states["abob"].observe(other, told, time.monotonic())
+    assert len(limits(alice)) == 4, "not abob's"
+    assert limits(bob)[2:] == [{**gauge("gpt-x", "Minute", 0.0), "label": "abob gpt-x"}]
 
 
 def test_relire_les_limites_ne_martele_pas_l_amont(env):

@@ -47,8 +47,9 @@ redémarrage). Les appels directs d'un outil hébergé ou de la musique à
 leur backend n'y paraissent pas ; ils sont comptés dans les
 statistiques. La vue montre :
 
-- **Limites** du client de la page : la part équitable et le forfait
-  mensuel de ses backends à quotas, en jauges (le
+- **Limites** du client de la page : la part équitable, le forfait
+  mensuel de ses backends à quotas et leurs buckets aux plafonds connus
+  (la fenêtre la plus remplie, minute ou journée), en jauges (le
   [périmètre](statistiques.md#usage-dun-compte-omarchy) de
   `/v1/usage/agent`) ;
 - **Sur le proxy** : requêtes en cours, requêtes, tokens et erreurs de la

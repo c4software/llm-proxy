@@ -11,7 +11,11 @@ proxy ouvert.
 
   limits  la part équitable du compte (une heure glissante), le forfait
           mensuel des backends à quotas qui sont les siens (ceux du TOML
-          aussi pour un admin) ;
+          aussi pour un admin), et leurs buckets aux plafonds connus, la
+          fenêtre la plus remplie : ceux des en-têtes toujours (un backend
+          sans autres limites lisibles), ceux du compte, d'une règle ou
+          d'une famille quand une fenêtre compte des requêtes (Albert a
+          des dizaines de routeurs) ; jamais le générique par défaut ;
   stats   ses tokens par jour et par modèle, tout ce que la base garde
           ([stats].retention_days) : une requête vaut un « prompt », sans
           notion de session.
@@ -65,7 +69,26 @@ async def _limits() -> list[dict]:
             out.append({"label": f"{b.name} {BUDGET_LABELS.get(f['kind'], f['kind'])}",
                         "title": "Monthly", "percent": f["used_percent"] / 100,
                         "resetsAt": f["reset_at"] or ""})
+        for q in backends.quota_view(b)["buckets"]:
+            if q.get("source") == "générique":
+                continue
+            windows = [(title, _filled(q[k])) for title, k in (("Minute", "minute"),
+                                                               ("Daily", "day"))]
+            windows = [w for w in windows if w[1] is not None]
+            used = q["minute"]["requests"] or q["day"]["requests"]
+            if windows and (used or q.get("source") == "en-têtes"):
+                title, percent = max(windows, key=lambda w: w[1])
+                out.append({"label": f"{b.name} {q['name']}", "title": title,
+                            "percent": percent, "resetsAt": ""})
     return out
+
+
+def _filled(window: dict) -> float | None:
+    """La part prise d'une fenêtre du limiteur, requêtes ou tokens (la plus
+    haute) ; None sans plafond."""
+    parts = [used / cap for used, cap in ((window["requests"], window["max_requests"]),
+                                          (window["tokens"], window["max_tokens"])) if cap]
+    return min(max(parts), 1.0) if parts else None
 
 
 def _stats(rows, tz) -> dict:

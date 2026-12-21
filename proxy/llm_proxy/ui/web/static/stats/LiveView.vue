@@ -24,6 +24,9 @@ const { ref, computed, watch, onMounted, onUnmounted } = Vue;
 const REFRESH_MS = 5_000;
 const LIMITS_MS = 30_000;
 
+// La fenêtre d'une jauge de bucket (agent_usage : title).
+const PERIODS = { Minute: " · sur la minute", Daily: " · sur la journée" };
+
 /** Une part (0 à 1) en pourcentage ; deux décimales sous 1 %. */
 function percent(p) {
   if (p > 0 && p < 0.0001) return "< 0,01 %";
@@ -85,7 +88,7 @@ const LiveView = {
       return d && !isNaN(d.getTime()) ? ` · réinitialisation le ${d.toLocaleDateString("fr-FR")}` : "";
     };
     const left = (deadline) => timeLeft(deadline - now.value);
-    return { live, limits, error, admin, minutes, resets, left, percent, num, dur, sourceLabel };
+    return { live, limits, error, admin, minutes, resets, left, percent, num, dur, sourceLabel, PERIODS };
   },
 };
 
@@ -103,7 +106,7 @@ export default LiveView;
             <span class="quota-bar" role="meter" :aria-label="l.label"
                   :aria-valuenow="Math.round(l.percent * 100)" aria-valuemin="0" aria-valuemax="100">
               <i :style="{ width: (l.percent * 100) + '%' }" :class="{ high: l.percent >= 0.8 }"></i></span>
-            <span class="quota-text long">{{ percent(l.percent) }}{{ resets(l.resetsAt) }}</span>
+            <span class="quota-text long">{{ percent(l.percent) }}{{ PERIODS[l.title] || "" }}{{ resets(l.resetsAt) }}</span>
           </div>
         </div></div>
       </section>
