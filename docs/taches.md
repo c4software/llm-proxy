@@ -64,11 +64,12 @@ jamais aux clients d'API ni au chat de la page.
 
 La réponse est rangée entière dans la conversation : le tour suivant
 retrouve les appels d'outils et le bac de `code_execution` du précédent.
-Seuls les échanges d'outils des `[tasks].full_rounds` derniers tours
-(2 par défaut) sont renvoyés entiers au modèle ; ceux des tours plus
-anciens le sont condensés : d'un résultat d'outil, ou d'une chaîne de ses
-arguments, de plus de 1000 caractères, il ne reçoit que les 500 premiers
-et la taille du reste. Les fichiers du bac, eux, restent entiers.
+Seuls les `[tasks].full_rounds` derniers échanges d'outils (2 par
+défaut) sont renvoyés entiers au modèle ; un tour qui n'appelle aucun
+outil du proxy n'en produit pas. Les échanges plus anciens le sont
+condensés : d'un résultat d'outil, ou d'un argument texte de premier
+niveau, de plus de 1000 caractères, il ne reçoit que les 500 premiers et
+la taille du reste. Les fichiers du bac, eux, restent entiers.
 
 La première fois que le modèle dit la tâche finie, le proxy lui demande de
 la vérifier (relire, tester, chercher ce qui manque) avant de l'accepter :

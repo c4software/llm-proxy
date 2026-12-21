@@ -288,11 +288,11 @@ def test_l_avancement_d_un_tour_est_range_pendant_le_tour(loop, monkeypatch):
 
 
 def test_les_outils_des_tours_anciens_sont_rejoues_condenses(loop, monkeypatch):
-    """[tasks].full_rounds : les échanges d'outils des derniers tours sont
-    rejoués entiers, ceux des plus anciens condensés — le début des
-    résultats et des longs arguments, en JSON valide ; la mémoire du
-    proxy, elle, les garde entiers (une tâche suivante, plus large, les
-    relit entiers)."""
+    """[tasks].full_rounds : les derniers échanges d'outils sont rejoués
+    entiers, les plus anciens condensés — le début des résultats et des
+    longs arguments, en JSON valide ; la mémoire du proxy, elle, les garde
+    entiers (une tâche suivante, plus large, les relit entiers) ; hors
+    tâche, rien n'est condensé."""
     monkeypatch.setattr(tasks, "FULL_ROUNDS", 1)
     monkeypatch.setattr(webhook_turn, "chat_tool_groups", lambda: [{"type": "web_search"}])
     loop.hosted.result = tools.Result("R" * 3000)
@@ -321,6 +321,17 @@ def test_les_outils_des_tours_anciens_sont_rejoues_condenses(loop, monkeypatch):
     assert len(args[0]) < 700 and args[1] == json.loads(page)["url"]
     results, _ = replayed(loop.sent[2])             # tour 2 : le tour 1 entier
     assert results == ["R" * 3000]
+
+    # La même conversation, par une requête ordinaire (pas un tour de
+    # tâche) : les deux échanges reviennent entiers.
+    seen = [m for m in loop.sent[4]["messages"] if m["role"] != "tool" and not m.get("tool_calls")]
+    loop.sent.clear()
+    loop.replies = replies(text("Ok."))
+    r = loop.client.post("/v1/chat/completions", headers=bearer("sk-a"), json={
+        "model": "essai/m", "messages": seen, "tools": [{"type": "web_search"}]})
+    assert r.status_code == 200, r.text
+    results, _ = replayed(loop.sent[0])
+    assert results == ["R" * 3000] * 2, [len(r) for r in results]
 
     monkeypatch.setattr(tasks, "FULL_ROUNDS", 10)
     loop.sent.clear()

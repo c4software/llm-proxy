@@ -509,7 +509,7 @@ dans une conversation de la page. Voir [Tâches longues](taches.md).
 | `parallel` | `2` | Tours de tâches menés en même temps, tous comptes confondus |
 | `max_rounds` | `120` | Tours au plus par tâche ; au-delà, elle se clôt `incomplete` |
 | `verify_nudges` | `1` | Relances de vérification avant d'accepter une tâche dite finie |
-| `full_rounds` | `2` | Tours dont les échanges d'outils sont renvoyés entiers au modèle ; ceux des tours plus anciens le sont condensés. `0` : tous condensés |
+| `full_rounds` | `2` | Derniers échanges d'outils renvoyés entiers au modèle ; les plus anciens le sont condensés. `0` : tous condensés |
 | `retries` | `3` | Réessais d'un tour en erreur passagère (429, 5xx, panne) ; au-delà, `failed` |
 
 ## `[tools.net]`

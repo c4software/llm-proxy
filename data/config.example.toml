@@ -551,9 +551,9 @@ parallel = 2
 max_rounds = 120
 # Relances de vérification avant d'accepter une tâche dite finie.
 verify_nudges = 1
-# Tours dont les échanges d'outils sont renvoyés entiers au modèle ; ceux
-# des tours plus anciens le sont condensés (début des résultats et des
-# longs arguments), pour contenir le contexte.
+# Derniers échanges d'outils renvoyés entiers au modèle ; les plus anciens
+# le sont condensés (début des résultats et des longs arguments), pour
+# contenir le contexte.
 full_rounds = 2
 # Réessais d'un tour en erreur passagère (429, 5xx, panne) ; au-delà,
 # « failed ».

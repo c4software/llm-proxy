@@ -114,8 +114,8 @@ async def chat(request: Request, page: bool = False, raw: bytes | None = None):
             # Les échanges cachés des réponses précédentes, absents de
             # l'historique du client, reprennent leur place ([chat].memory),
             # cloisonnés par client. Incognito : rien n'est réinséré ni rangé.
-            # Un tour de tâche longue : les échanges des tours anciens
-            # condensés ([tasks].full_rounds).
+            # Un tour de tâche longue : les échanges anciens condensés
+            # ([tasks].full_rounds).
             found = 0 if INCOGNITO.get() else chat_api.restore(
                 payload, ctx, request_owner(request),
                 tasks.FULL_ROUNDS if finish_task.CURRENT.get() is not None else None)

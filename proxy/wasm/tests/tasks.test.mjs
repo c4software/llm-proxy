@@ -73,7 +73,7 @@ test("la durée de /task se lit en minutes ou en heures", () => {
 });
 
 test("en incognito, /task ne lance rien", async () => {
-  const f = stubFetch(() => json({ tasks: [], max_minutes: 60, max_running: 1 }));
+  const f = stubFetch(() => json({ tasks: [], max_minutes: 240, max_running: 1 }));
   try {
     const status = Vue.ref("");
     const t = useChatTasks({ current: Vue.ref({ id: "c1", incognito: true, messages: [] }),

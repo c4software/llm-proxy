@@ -50,7 +50,8 @@ messages `tool`, tels qu'envoyés au backend) sous un condensé des messages
 de la requête et de la réponse finale. À la requête suivante, l'échange
 est réinséré avant chaque message assistant dont le condensé est connu, et
 ce message reprend le texte du DERNIER tour : le backend reçoit à l'octet
-près ce qu'il a vu pendant la boucle.
+près ce qu'il a vu pendant la boucle — sauf, dans un tour de tâche
+longue, les échanges anciens, condensés (restore, `full`).
   * Le condensé (`_canon`) ne retient par message que le rôle, le texte
     (chaîne ou parties `text`, espaces de bord retirés), les identifiants
     de `tool_calls` et le `tool_call_id`. Les messages `system` /
