@@ -40,10 +40,10 @@ ENV LANG=C.UTF-8
 # La base d'un bac, le reste à la demande par `devbox dev-env` (mise :
 # Go, Rust, Java…). `timeout`, `find`, `tar` servent aussi à sandbox.py et
 # à l'archive du dossier de travail des tâches (proxy), Python au relais
-# (forward.py). PHP en paquets : dev-box ne le tient pas par mise. Ni gcc
-# ni C/C++ : mise ne les installe pas.
+# (forward.py). PHP en paquets : dev-box ne le tient pas par mise. gcc :
+# l'éditeur de liens de Rust (cc), et de quoi compiler C et C++.
 RUN pacman -Syu --noconfirm --needed --disable-sandbox \
-      python python-pip nodejs npm \
+      python python-pip nodejs npm gcc \
       php composer php-sqlite \
       jq sqlite bc file zip unzip gawk which \
       mise git curl xz \

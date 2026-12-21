@@ -345,7 +345,7 @@ async def main() -> int:
             out = await run("clientA", "", "python", (
                 "exec(open('/usr/local/share/sandbox/check.py').read())"), t=180)
             verdict("12. contenu du bac (check.py) : bibliothèques Python, "
-                    "commandes, Node.js, PHP, devbox dev-env", out.exit_code == 0, out,
+                    "commandes, Node.js, PHP, cc, devbox dev-env", out.exit_code == 0, out,
                     out.output.strip()[-400:])
 
 

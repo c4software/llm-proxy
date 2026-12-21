@@ -49,7 +49,8 @@ PACKAGE_HOSTS = (
 )
 # Les sources des outils que `devbox dev-env` installe par mise : ses
 # listes de versions, les publications GitHub (Python, Bun, Zig, Scala…),
-# et les sites des langages (Node.js, Rust, Go, Java, Deno, .NET, Ruby,
+# et les sites des langages (Node.js, Rust — rustup par sh.rustup.rs, puis
+# sa chaîne par static.rust-lang.org —, Go, Java, Deno, .NET, Ruby,
 # Clojure, Maven). GitHub y est : on y héberge n'importe quoi — c'est le
 # prix de ces installations, la liste reste réglable (SANDBOX_EGRESS_HOSTS).
 DEVBOX_HOSTS = (
@@ -57,7 +58,7 @@ DEVBOX_HOSTS = (
     "github.com", "api.github.com", "codeload.github.com",
     "objects.githubusercontent.com", "release-assets.githubusercontent.com",
     "raw.githubusercontent.com",
-    "nodejs.org", "static.rust-lang.org", "dl.google.com", "go.dev",
+    "nodejs.org", "sh.rustup.rs", "static.rust-lang.org", "dl.google.com", "go.dev",
     "api.adoptium.net", "download.java.net",
     "dl.deno.land", "ziglang.org",
     "builds.dotnet.microsoft.com", "dotnetcli.azureedge.net",

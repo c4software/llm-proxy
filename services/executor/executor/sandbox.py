@@ -114,7 +114,8 @@ LANGS = {
     "php": ("php",),
     # Go et Rust ne sont pas dans l'image de base : `devbox dev-env go` ou
     # `rust` les installe (mise, sortie ouverte), leurs shims sont dans le
-    # PATH du bac. Un seul fichier, la bibliothèque standard.
+    # PATH du bac ; Rust lie par cc (gcc, dans l'image). Un seul fichier,
+    # la bibliothèque standard.
     "go": _compiled("go", '(cd "$d" && go build -o main main.go)'),
     "rust": _compiled("rs", 'rustc --edition 2021 -o "$d/main" "$d/main.rs"'),
 }

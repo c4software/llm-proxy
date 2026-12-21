@@ -380,7 +380,8 @@ max_per_user = 10
 
 # Exécution de code dans un BAC À SABLE, par le service `executor`
 # (services/executor/, activé par docker-compose.override.yml). Langages :
-# python, bash, javascript, c, cpp, go, rust. Un bac par conversation
+# python, bash, javascript, php ; go et rust une fois installés par
+# `devbox dev-env` (C et C++ par bash). Un bac par conversation
 # (fichiers gardés, expiration côté exécuteur) ; sans [chat].memory, un bac
 # par requête. Sur /v1/chat/completions ({"type": "code_execution"} ou
 # [chat].always) et POST /v1/tools/code_execution.

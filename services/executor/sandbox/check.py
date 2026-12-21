@@ -7,7 +7,8 @@ build échoue sinon), et relançable dans un vrai bac :
 N'écrit que dans le dossier courant et /tmp, comme un programme du modèle.
 
 Le bac de base est réduit : le shell, Python et ses bibliothèques de
-données, Node.js, PHP, et mise / `devbox dev-env` pour le reste — qui
+données, Node.js, PHP, gcc (l'éditeur de liens de Rust, C et C++), et
+mise / `devbox dev-env` pour le reste — qui
 s'installe à la demande, quand la sortie vers les dépôts est ouverte :
 rien de cela n'est contrôlé ici (pas de réseau au contrôle).
 """
@@ -24,6 +25,7 @@ COMMANDS = ("sh", "bash", "timeout", "touch", "find", "tar", "sleep",
             "cat", "mkdir", "rm", "mv", "mktemp", "gzip",
             "python3", "pip", "node", "npm", "php", "composer",
             "jq", "sqlite3", "bc", "file", "zip", "unzip", "gawk",
+            "cc", "gcc", "g++",
             "mise", "devbox", "dev-box-dev-env")
 
 # Chaque interpréteur lit un programme sur son entrée standard, comme
@@ -63,6 +65,19 @@ for name, (argv, program) in PROGRAMS.items():
         failed.append(f"{name} sur l'entrée standard: code {out.returncode}, "
                       f"{(out.stderr or out.stdout)[-200:]!r}")
 
+# cc : un exécutable lié, comme Rust le demande à son éditeur de liens.
+if shutil.which("cc"):
+    try:
+        run = subprocess.run(["cc", "-x", "c", "-", "-o", "/tmp/_check_c"],
+                             input=b'#include <stdio.h>\nint main(void){printf("%d\\n",6*7);}',
+                             capture_output=True)
+        if run.returncode == 0:
+            run = subprocess.run(["/tmp/_check_c"], capture_output=True)
+        if run.returncode != 0 or run.stdout.strip() != b"42":
+            failed.append(f"cc: code {run.returncode}, {(run.stderr or run.stdout)[-200:]!r}")
+    except OSError as exc:
+        failed.append(f"cc: {type(exc).__name__}: {exc}")
+
 # `devbox dev-env` : le script de dev-box, sa bibliothèque et ses recettes
 # se chargent (la liste ne télécharge rien).
 if shutil.which("devbox"):
@@ -76,4 +91,4 @@ if failed:
     sys.exit("bac à sable INCOMPLET :\n  " + "\n  ".join(failed))
 print(f"bac à sable complet : Python {sys.version.split()[0]}, "
       f"{len(MODULES)} modules, {len(COMMANDS)} commandes, {', '.join(PROGRAMS)} sur l'entrée "
-      f"standard, devbox dev-env prêt")
+      f"standard, cc, devbox dev-env prêt")

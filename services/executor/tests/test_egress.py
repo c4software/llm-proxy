@@ -26,6 +26,9 @@ def test_liste_des_hotes():
     assert not allowed("evilexample.org", hosts)
     assert not allowed("pypi.org.evil.com", hosts)
     assert parse_hosts("") == egress.DEFAULT_HOSTS
+    # `devbox dev-env rust` : rustup (mise le prend là), puis sa chaîne.
+    for host in ("sh.rustup.rs", "static.rust-lang.org", "index.crates.io"):
+        assert allowed(host, egress.DEFAULT_HOSTS), host
     assert public(PUBLIC_IP) and public("2606:4700::1111")
     for addr in ("127.0.0.1", "10.1.2.3", "192.168.1.1", "172.18.0.2",
                  "169.254.169.254", "100.64.0.1", "::1", "fd00::1",

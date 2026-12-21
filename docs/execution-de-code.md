@@ -97,6 +97,7 @@ sont tirés à chaque construction.
 Préinstallé :
 
 - le shell : bash, jq, sqlite3, zip, gawk… ;
+- gcc (C, C++, et l'éditeur de liens de Rust) ;
 - Python (celui d'Arch) et ses bibliothèques de données : numpy, pandas,
   scipy, sympy, scikit-learn, networkx, matplotlib, seaborn, pillow,
   openpyxl, python-docx, pypdf, reportlab
@@ -127,11 +128,12 @@ docker compose build --pull executor
 | `php` | Le programme commence par `<?php` |
 | `go`, `rust` | Seulement avec la sortie, une fois installés par `devbox dev-env` |
 
-C et C++ ne sont pas offerts (mise n'installe pas gcc). Pour Go et Rust, le
-modèle donne **un fichier source** : l'exécuteur le compile sous `/tmp` et
-l'exécute, dans le délai de l'appel. Ni le source ni le binaire ne sont des
-fichiers produits. Pour un projet à plusieurs fichiers (`go build`, cargo),
-passer par `bash`.
+C et C++ n'ont pas de `language` : gcc est dans l'image (éditeur de liens
+de Rust) et les compile par `bash`. Pour Go et Rust, le modèle donne **un
+fichier source** : l'exécuteur le compile sous `/tmp` et l'exécute, dans
+le délai de l'appel. Ni le source ni le binaire ne sont des fichiers
+produits. Pour un projet à plusieurs fichiers (`go build`, cargo), passer
+par `bash`.
 
 Une première compilation Go dans un bac prend environ 8,6 s (cache de la
 bibliothèque standard), 0,6 s ensuite.
@@ -275,12 +277,12 @@ hôtes.
   - vers un hôte de la liste ; le nom est résolu par l'exécuteur, et toutes
     ses adresses doivent être publiques.
 - **Liste par défaut** : `pypi.org`, `files.pythonhosted.org`,
-  `registry.npmjs.org`, `index.crates.io`, `static.crates.io`,
-  `crates.io`, `proxy.golang.org`, `sum.golang.org`, Packagist, et les
-  sources de mise pour `devbox dev-env` : ses listes de versions,
-  **GitHub** (releases), nodejs.org, static.rust-lang.org, dl.google.com,
-  Adoptium, Deno, Zig, .NET, Ruby, Clojure, Maven. La changer avec
-  `SANDBOX_EGRESS_HOSTS` (`*.domaine` pour des sous-domaines).
+  `registry.npmjs.org`, `index.crates.io`, `static.crates.io`, `crates.io`,
+  `proxy.golang.org`, `sum.golang.org`, Packagist, et les sources de mise
+  pour `devbox dev-env` : ses listes de versions, **GitHub** (releases),
+  nodejs.org, sh.rustup.rs et static.rust-lang.org (rustup, puis la chaîne
+  Rust), dl.google.com, Adoptium, Deno, Zig, .NET, Ruby, Clojure, Maven. La
+  changer avec `SANDBOX_EGRESS_HOSTS` (`*.domaine` pour des sous-domaines).
 - **Bornes par bac** : 500 Mo dans les deux sens, 16 connexions
   simultanées, 60 s d'inactivité.
 - **Journal** : chaque refus, et le bilan de chaque bac à sa destruction
@@ -503,7 +505,7 @@ grep -E "bac à sable|podman version" /tmp/build-executor.log
 ```
 
 Attendu : « bac à sable complet : Python 3.x, 15 modules, … commandes,
-… sur l'entrée standard, devbox dev-env prêt », puis `podman version 5.x`.
+… sur l'entrée standard, cc, devbox dev-env prêt », puis `podman version 5.x`.
 En cas d'échec, le contrôle nomme ce qui manque. Image d'environ 2 Go ;
 premier build de plusieurs minutes. Au-delà de ~100 Mo de cache de Go,
 monter `SANDBOX_TMP_SIZE` ; au-delà de ~20 s pour Go, monter
