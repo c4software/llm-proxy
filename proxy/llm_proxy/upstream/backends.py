@@ -432,7 +432,7 @@ def _bucket(lim, caps: dict | None = None) -> dict:
         snap = lim.snapshot()
         live = time.monotonic() < lim.left_until
         return {"source": snap["limits_source"], "minute": snap["minute"], "day": snap["day"],
-                "remaining": dict(lim.left) if live else {}}
+                "remaining": dict(lim.left) if live else {}, "used_ago": snap["used_ago"]}
     caps = {k: quotas.with_margin(caps[k]) for k in limits.KINDS if (caps or {}).get(k)}
     window = lambda r, t: {"requests": 0, "tokens": 0, "frees_in": 0.0,
                            "max_requests": caps.get(r) or None, "max_tokens": caps.get(t) or None}

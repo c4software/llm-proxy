@@ -48,8 +48,9 @@ leur backend n'y paraissent pas ; ils sont comptés dans les
 statistiques. La vue montre :
 
 - **Limites** du client de la page : la part équitable, le forfait
-  mensuel de ses backends à quotas et leurs buckets aux plafonds connus
-  (la fenêtre la plus remplie, minute ou journée), en jauges (le
+  mensuel de ses backends à quotas et ceux de leurs buckets aux plafonds
+  connus servis dans les 15 dernières minutes (avec leur limite la plus
+  remplie, minute ou journée), en jauges (le
   [périmètre](statistiques.md#usage-dun-compte-omarchy) de
   `/v1/usage/agent`) ;
 - **Sur le proxy** : requêtes en cours, requêtes, tokens et erreurs de la

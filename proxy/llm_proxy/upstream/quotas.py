@@ -230,6 +230,7 @@ class Limiter:
         self.own_generic = False
         self.left: dict[str, int] = {}   # restants annoncés par les en-têtes
         self.left_until = 0.0            # … montrés jusque-là
+        self.used_at: float | None = None   # la dernière place prise (monotone)
 
     def update(self, rpm: int, tpm: int, rpd: int, tpd: int, source: str) -> None:
         old = (self.minute.max_req, self.minute.max_tok,
@@ -328,7 +329,7 @@ class Limiter:
                         if gone():
                             raise ClientGone()
                     waited += step
-                now = time.monotonic()
+                now = self.used_at = time.monotonic()
                 minute = self.minute.record(now, cost)
                 day = self.day.record(now, cost)
                 if ticket is not None and (minute or day):
@@ -378,6 +379,10 @@ class Limiter:
             "limits_source": self.source,
             "minute": self.minute.snapshot(),
             "day": self.day.snapshot(),
+            # Depuis combien de secondes une requête y a pris place (None :
+            # jamais depuis le démarrage).
+            "used_ago": None if self.used_at is None
+            else round(max(now - self.used_at, 0.0), 1),
         }
 
 

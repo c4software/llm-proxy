@@ -20,7 +20,7 @@ from llm_proxy.storage import backends as user_backends, conversations
 from llm_proxy.surfaces import omarchy
 from llm_proxy.tools import webhook as slack
 from llm_proxy.ui import dashboard, webhook_routes
-from llm_proxy.upstream import backends, relaying
+from llm_proxy.upstream import activity, backends, quotas, relaying
 
 # Le vrai envoi au backend, avant que la fixture `proxy` ne le remplace :
 # ici, c'est l'adresse et les en-têtes reçus par le backend qui comptent.
@@ -548,15 +548,13 @@ def test_l_admin_voit_le_forfait_mensuel_d_un_compte_mistral(env, monkeypatch):
                        for h in sorted(hosts + ("panne", "perso"))]
 
 
-def test_le_forfait_figure_dans_l_usage_de_son_proprietaire_seul(env, stats_db):
+def test_le_forfait_figure_dans_l_usage_de_son_proprietaire_seul(env, stats_db, monkeypatch):
     """L'enregistrement d'usage (ui/agent_usage.py) porte le forfait
     mensuel des backends à quotas du compte, une jauge « Monthly » par
     forfait avec sa réinitialisation, et une jauge par bucket aux
-    plafonds connus, sa fenêtre la plus remplie : celui d'un modèle dont
-    les en-têtes ont donné les plafonds toujours, celui d'une règle
-    seulement quand il compte des requêtes, jamais le générique par
-    défaut ; pas ceux du backend d'un autre compte, même partagé ni pour
-    l'admin."""
+    plafonds connus (en-têtes, règle ; jamais le générique par défaut)
+    servi dans la fenêtre d'En direct, sa fenêtre la plus remplie ; pas
+    ceux du backend d'un autre compte, même partagé ni pour l'admin."""
     alice, bob, _ = admin_and_user(env)
     alice.post("/ui/backends", json={**MINE, "shared": True, "quotas": True})
     bid = bob.post("/ui/backends", json={**MINE, "name": "abob"}).json()["backend"]["id"]
@@ -579,15 +577,24 @@ def test_le_forfait_figure_dans_l_usage_de_son_proprietaire_seul(env, stats_db):
     st.observe(lim, told, time.monotonic())
     gauge = lambda label, title, used: {"label": f"perso {label}", "title": title,
                                         "percent": used, "resetsAt": ""}
-    assert limits(alice)[2:] == [gauge("gpt-x", "Minute", 0.0)], "rule unused: hidden"
+    assert limits(alice)[2:] == [], "never used: hidden"
     asyncio.run(lim.acquire(450))                         # 450 / 900 tokens, 1 / 9 requêtes
     asyncio.run(rule.acquire(10))                         # 1 / 9 par jour, 1 / 90 la minute
     assert limits(alice)[2:] == [gauge("regle-*", "Daily", 1 / 9),
                                  gauge("gpt-x", "Minute", 0.5)]
     other = states["abob"].get_limiter({"model": "gpt-x"})
     states["abob"].observe(other, told, time.monotonic())
+    asyncio.run(other.acquire(9))
     assert len(limits(alice)) == 4, "not abob's"
-    assert limits(bob)[2:] == [{**gauge("gpt-x", "Minute", 0.0), "label": "abob gpt-x"}]
+    assert limits(bob)[2:] == [{**gauge("gpt-x", "Minute", 1 / 9), "label": "abob gpt-x"}]
+    # Montrés tant qu'ils ont servi dans la fenêtre d'En direct (la minute
+    # passée, à 0 %), plus ensuite.
+    real, offset = time.monotonic, [activity.WINDOW - 30]
+    monkeypatch.setattr(quotas.time, "monotonic", lambda: real() + offset[0])
+    assert limits(alice)[2:] == [gauge("regle-*", "Daily", 1 / 9),
+                                 gauge("gpt-x", "Minute", 0.0)]
+    offset[0] = activity.WINDOW + 1
+    assert (limits(alice)[2:], limits(bob)[2:]) == ([], [])
 
 
 def test_relire_les_limites_ne_martele_pas_l_amont(env):

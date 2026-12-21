@@ -11,11 +11,10 @@ proxy ouvert.
 
   limits  la part équitable du compte (une heure glissante), le forfait
           mensuel des backends à quotas qui sont les siens (ceux du TOML
-          aussi pour un admin), et leurs buckets aux plafonds connus, la
-          fenêtre la plus remplie : ceux des en-têtes toujours (un backend
-          sans autres limites lisibles), ceux du compte, d'une règle ou
-          d'une famille quand une fenêtre compte des requêtes (Albert a
-          des dizaines de routeurs) ; jamais le générique par défaut ;
+          aussi pour un admin), et leurs buckets aux plafonds connus
+          (compte, règle, famille, en-têtes ; pas le générique par
+          défaut) servis depuis moins de activity.WINDOW s, la fenêtre la
+          plus remplie ;
   stats   ses tokens par jour et par modèle, tout ce que la base garde
           ([stats].retention_days) : une requête vaut un « prompt », sans
           notion de session.
@@ -32,7 +31,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..access import accounts, fairshare
 from ..storage import stats
-from ..upstream import backends, relaying
+from ..upstream import activity, backends, relaying
 from .usage_api import client_keys
 
 router = APIRouter()
@@ -70,13 +69,13 @@ async def _limits() -> list[dict]:
                         "title": "Monthly", "percent": f["used_percent"] / 100,
                         "resetsAt": f["reset_at"] or ""})
         for q in backends.quota_view(b)["buckets"]:
-            if q.get("source") == "générique":
+            ago = q.get("used_ago")
+            if q.get("source") == "générique" or ago is None or ago >= activity.WINDOW:
                 continue
             windows = [(title, _filled(q[k])) for title, k in (("Minute", "minute"),
                                                                ("Daily", "day"))]
             windows = [w for w in windows if w[1] is not None]
-            used = q["minute"]["requests"] or q["day"]["requests"]
-            if windows and (used or q.get("source") == "en-têtes"):
+            if windows:
                 title, percent = max(windows, key=lambda w: w[1])
                 out.append({"label": f"{b.name} {q['name']}", "title": title,
                             "percent": percent, "resetsAt": ""})
