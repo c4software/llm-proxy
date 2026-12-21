@@ -73,7 +73,8 @@ def test_niveaux_de_reflexion_annonces_ou_declares():
     annonce (le bloc `metadata` de llama-swap, meta.llamaswap.
     reasoning_efforts), filtrés aux niveaux connus ; un motif de
     `model_efforts` l'emporte ; ni l'un ni l'autre : non dits. Un alias suit
-    son modèle."""
+    son modèle. Ils figurent sur l'entrée du catalogue (`reasoning_efforts`),
+    pour les clients."""
     data = [
         {"id": "qwen", "aliases": ["q"], "meta": {"llamaswap": {
             "type": "model", "reasoning_efforts": ["none", "LOW", "fort", "xhigh"]}}},
@@ -81,9 +82,32 @@ def test_niveaux_de_reflexion_annonces_ou_declares():
         {"id": "brut"},
     ]
     b = serving(data, model_efforts={"deep*": ["low", "high"]})
-    asyncio.run(catalog.fetch_models(b))
+    entries = asyncio.run(catalog.fetch_models(b))
     assert [b.efforts_of(m) for m in ("qwen", "Q", "deepseek", "brut")] == [
         ["none", "low", "xhigh"], ["none", "low", "xhigh"], ["low", "high"], None]
+    assert {e["id"]: e.get("reasoning_efforts", "absent") for e in entries} == {
+        f"{b.name}/qwen": ["none", "low", "xhigh"], f"{b.name}/deepseek": ["low", "high"],
+        f"{b.name}/brut": "absent"}
+
+
+def test_sortie_maximale_quand_elle_est_connue():
+    """`max_output_tokens` : un modèle de llama.cpp (contexte tiré de
+    --ctx-size ou de meta) peut répondre sur tout son contexte ; le plafond
+    du backend borne tout modèle ; un contexte annoncé par le backend
+    (vLLM, Mistral) ne dit rien de la sortie : absente sans plafond ; jamais
+    au-delà du contexte."""
+    data = [
+        {"id": "args", "status": {"args": ["--ctx-size", "65536"]}},
+        {"id": "meta", "meta": {"n_ctx": 524288}},
+        {"id": "vllm", "max_context_length": 128000},
+        {"id": "brut"},
+    ]
+    sans = {e["id"]: e.get("max_output_tokens", "absent")
+            for e in asyncio.run(catalog.fetch_models(serving(data)))}
+    assert sans == {"cat/args": 65536, "cat/meta": 524288, "cat/vllm": "absent", "cat/brut": "absent"}
+    avec = {e["id"]: e.get("max_output_tokens", "absent")
+            for e in asyncio.run(catalog.fetch_models(serving(data, name="cap", max_tokens=200000)))}
+    assert avec == {"cap/args": 65536, "cap/meta": 200000, "cap/vllm": 128000, "cap/brut": 200000}
 
 
 def test_architecture_a_la_forme_d_openrouter():

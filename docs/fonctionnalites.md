@@ -21,7 +21,13 @@ réglage et outil.
   quelles, sinon déduites du `type` (Albert, Mistral, llama-swap) —
   `image-text-to-text` donne `text+image->text`. Les clients s'en servent
   pour savoir si un modèle lit les images (extensions de pi, omp,
-  OpenCode).
+  OpenCode). Une entrée porte aussi `reasoning_efforts` quand les niveaux
+  de réflexion du modèle sont connus
+  ([`model_efforts`](configuration.md#backendsnom)), et
+  `max_output_tokens` quand sa plus longue réponse l'est : la plus petite
+  valeur parmi le plafond `max_tokens` du backend, la sortie maximale
+  annoncée (Anthropic) et le contexte d'un modèle de llama.cpp, jamais
+  au-delà de son contexte.
 - **Limiteur de quotas** (`quotas = true`) : retarde les requêtes pour
   rester sous des limites minute et jour : celles du compte (Albert,
   `/v1/limits`), celles qu'annoncent les en-têtes des réponses (Mistral,

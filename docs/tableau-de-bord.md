@@ -385,9 +385,13 @@ Les deux extensions lisent `LLM_PROXY_URL` et `LLM_PROXY_API_KEY` dans
 l'environnement ; ces valeurs ne sont pas écrites dans les fichiers. Sous
 Windows, sans profil du shell, la page définit ces variables au niveau
 utilisateur avec PowerShell (clé saisie de manière masquée).
-`LLM_PROXY_MAX_TOKENS`, facultative, règle le plafond de génération de
-chaque modèle (un entier positif ; 32768 par défaut, borné par son
-contexte). Si `/model` ne propose aucun modèle `llmproxy`, exécuter
+Le plafond de génération d'un modèle est sa sortie maximale quand le
+catalogue la donne (`max_output_tokens`, voir
+[Fonctionnalités](fonctionnalites.md)) ; sinon `LLM_PROXY_MAX_TOKENS`,
+facultative (un entier positif ; 32768 par défaut), toujours borné par son
+contexte. L'extension de pi ne propose que les niveaux de réflexion du
+modèle quand le catalogue les donne (`reasoning_efforts`). Si `/model`
+ne propose aucun modèle `llmproxy`, exécuter
 `omp models llmproxy` (ou `pi --list-models llmproxy`) pour afficher
 l'erreur de l'extension, qui n'apparaît pas dans l'interface : adresse
 injoignable (`ECONNREFUSED`, nom d'hôte inconnu) ou clé refusée

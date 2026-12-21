@@ -45,6 +45,24 @@ def _model_max_context(m: dict) -> int | None:
     return None
 
 
+def _model_max_output(m: dict, b: Backend) -> int | None:
+    """La plus longue réponse que le modèle d'une entrée /v1/models peut
+    rendre, quand elle est connue : le plafond du backend
+    ([backends.<nom>].max_tokens), la sortie maximale que le catalogue
+    annonce (Anthropic), et pour un modèle de llama.cpp (contexte tiré de
+    status.args ou de meta, pas de max_context_length) son contexte, sa
+    seule borne ; la plus petite, jamais au-delà du contexte. None :
+    inconnue."""
+    ctx = _model_max_context(m)
+    known = [b.max_tokens, b.model_max_out.get(str(m["id"]).lower())]
+    if not isinstance(m.get("max_context_length"), int):
+        known.append(ctx)
+    known = [n for n in known if isinstance(n, int) and n > 0]
+    if not known:
+        return None
+    return min(known + ([ctx] if isinstance(ctx, int) and ctx > 0 else []))
+
+
 # Types d'un modèle de CONVERSATION : ceux qu'on peut proposer en exemple
 # à un client de chat (tableau de bord, /healthz `chat_models`).
 CHAT_TYPES = ("text-generation", "image-text-to-text")
@@ -307,6 +325,7 @@ async def _read_models(b: Backend, headers: dict) -> list | None:
             "costs": costs if isinstance(costs, dict)
             else {"prompt_tokens": 0.0, "completion_tokens": 0.0},
             "max_context_length": _model_max_context(m),
+            **({"max_output_tokens": out} if (out := _model_max_output(m, b)) else {}),
             "aliases": [
                 f"{b.name}/{a}" for a in (m.get("aliases") or [])
                 if isinstance(a, str)
@@ -317,6 +336,11 @@ async def _read_models(b: Backend, headers: dict) -> list | None:
                  for a in m.get("aliases") or [] if isinstance(a, str)}
     b.model_types = types
     b.announced_efforts = announced
+    # Les niveaux de réflexion de chaque modèle (efforts_of : `model_efforts`,
+    # sinon le catalogue), quand ils sont dits : un client n'envoie que ceux-là.
+    for e in entries:
+        if (levels := b.efforts_of(e["id"][len(b.name) + 1:])) is not None:
+            e["reasoning_efforts"] = levels
     return entries
 
 

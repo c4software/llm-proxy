@@ -7,9 +7,10 @@ import type { ExtensionAPI, ProviderModelConfig } from "@earendil-works/pi-codin
 const ENDPOINT = (process.env.LLM_PROXY_URL || "http://llmproxy").replace(/\/+$/, "");
 const API_KEY = process.env.LLM_PROXY_API_KEY || process.env.LLM_PROXY_KEY || "unused";
 
-// Le catalogue ne donne pas de plafond de génération : on plafonne nous-mêmes,
-// 32768 sauf LLM_PROXY_MAX_TOKENS (un entier positif). Le raisonnement d'une
-// seule requête en thinking xhigh peut dépasser 16k.
+// pi envoie toujours un max_tokens : la sortie maximale du modèle quand le
+// catalogue la donne (max_output_tokens), sinon 32768 sauf
+// LLM_PROXY_MAX_TOKENS (un entier positif). Le raisonnement d'une seule
+// requête en thinking xhigh peut dépasser 16k.
 const DEFAULT_MAX_TOKENS = (() => {
   const raw = (process.env.LLM_PROXY_MAX_TOKENS ?? "").trim();
   const n = /^\d+$/.test(raw) ? Number(raw) : 0;
@@ -24,8 +25,11 @@ interface ProxyModel {
   architecture?: { input_modalities?: string[]; output_modalities?: string[] };
   aliases?: string[];
   max_context_length?: number | null;
+  max_output_tokens?: number;
   owned_by?: string;
   costs?: { prompt_tokens?: number; completion_tokens?: number };
+  // Les niveaux de réflexion du modèle, quand le proxy les connaît.
+  reasoning_efforts?: string[];
 }
 
 interface ModelInfo {
@@ -34,6 +38,7 @@ interface ModelInfo {
   contextWindow: number;
   maxTokens: number;
   costs: { input: number; output: number };
+  efforts?: string[];
 }
 
 /** Number(undefined) donne NaN, pas undefined : ?? ne rattrape rien. */
@@ -42,9 +47,19 @@ function num(value: unknown, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+// Les niveaux de pi offerts par défaut ; un modèle dont le proxy donne les
+// niveaux (reasoning_efforts) n'offre que ceux-là : pi ramène un niveau
+// demandé qu'il n'a pas au plus proche qu'il a, au lieu de l'envoyer tel quel.
+const DEFAULT_LEVELS = { off: "off", minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: null };
+const PI_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+function levelMap(efforts?: string[]): Record<string, string | null> {
+  if (!efforts || !efforts.length) return DEFAULT_LEVELS;
+  return { off: "off", ...Object.fromEntries(PI_LEVELS.map((l) => [l, efforts.includes(l) ? l : null])) };
+}
+
 const THINKING: Partial<ProviderModelConfig> = {
   reasoning: true,
-  thinkingLevelMap: { off: "off", minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: null },
   compat: {
     thinkingFormat: "chat-template",
     chatTemplateKwargs: {
@@ -77,11 +92,13 @@ export default async function (pi: ExtensionAPI) {
           input: (m.architecture?.input_modalities ?? ["text"])
             .filter((x): x is "text" | "image" => x === "text" || x === "image"),
           contextWindow,
-          maxTokens: Math.min(DEFAULT_MAX_TOKENS, contextWindow),
+          maxTokens: Math.min(num(m.max_output_tokens, DEFAULT_MAX_TOKENS), contextWindow),
           costs: {
             input: num(m.costs?.prompt_tokens, 0),
             output: num(m.costs?.completion_tokens, 0),
           },
+          efforts: Array.isArray(m.reasoning_efforts)
+            ? m.reasoning_efforts.filter((x): x is string => typeof x === "string") : undefined,
         };
       })
       .sort((a, b) => a.id.localeCompare(b.id));
@@ -116,6 +133,7 @@ export default async function (pi: ExtensionAPI) {
       contextWindow: m.contextWindow,
       maxTokens: m.maxTokens,
       ...THINKING,
+      thinkingLevelMap: levelMap(m.efforts),
     })),
   });
 }

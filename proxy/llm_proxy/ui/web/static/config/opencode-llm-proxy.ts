@@ -17,7 +17,9 @@ const ENDPOINT = (process.env.LLM_PROXY_URL || "http://llmproxy").replace(/\/+$/
 const API_KEY = process.env.LLM_PROXY_API_KEY || process.env.LLM_PROXY_KEY || "unused"
 const PROVIDER = "llmproxy"
 const DEFAULT_CONTEXT = 128_000
-// Plafond de génération : 32768 sauf LLM_PROXY_MAX_TOKENS (un entier positif).
+// Plafond de génération : la sortie maximale du modèle quand le catalogue la
+// donne (max_output_tokens), sinon 32768 sauf LLM_PROXY_MAX_TOKENS (un entier
+// positif).
 const MAX_OUTPUT = (() => {
   const raw = (process.env.LLM_PROXY_MAX_TOKENS ?? "").trim()
   const n = /^\d+$/.test(raw) ? Number(raw) : 0
@@ -39,6 +41,7 @@ interface ProxyModel {
   // Forme d'OpenRouter et de llama.cpp, que le proxy donne à chaque modèle.
   architecture?: { input_modalities?: string[]; output_modalities?: string[] }
   max_context_length?: number | null
+  max_output_tokens?: number
 }
 
 function num(value: unknown, fallback: number): number {
@@ -68,7 +71,7 @@ async function discover(): Promise<Model.Info[]> {
           input: m.architecture?.input_modalities ?? ["text"],
           output: m.architecture?.output_modalities ?? ["text"],
         },
-        limit: { context, output: Math.min(MAX_OUTPUT, context) },
+        limit: { context, output: Math.min(num(m.max_output_tokens, MAX_OUTPUT), context) },
       }
     })
 }

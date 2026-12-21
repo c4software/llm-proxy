@@ -121,13 +121,18 @@ def test_requete_sans_capabilities():
 def test_catalogue(claude):
     """Les modèles d'Anthropic préfixés, avec contexte et modalités ; les
     efforts que chacun accepte (capabilities.effort) sont ses niveaux de
-    réflexion annoncés."""
+    réflexion annoncés, sa sortie maximale (max_tokens) sa
+    `max_output_tokens`."""
     data = {m["id"]: m for m in claude.client.get("/v1/models").json()["data"]}
     opus = data["claude/claude-opus-5-5"]
     assert opus["max_context_length"] == 1000000
     assert opus["type"] == "image-text-to-text"
     assert opus["architecture"]["modality"] == "text+image->text"
     assert opus["owned_by"] == "anthropic"
+    haiku = data["claude/claude-haiku-4-5"]
+    assert (opus["max_output_tokens"], haiku["max_output_tokens"]) == (128000, 64000)
+    assert opus["reasoning_efforts"] == ["low", "high", "max"]
+    assert "reasoning_efforts" not in haiku
     b = backends.BACKENDS["claude"]
     assert b.efforts_of("claude-opus-5-5") == ["low", "high", "max"]
     assert b.efforts_of("claude-haiku-4-5") is None
