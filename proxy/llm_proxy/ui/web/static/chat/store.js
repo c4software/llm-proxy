@@ -221,9 +221,19 @@ export const ChatStore = (() => {
           state.storageWarning = "";
         } catch (e) {
           // Une tâche longue écrit dans la conversation (ui/task_turn.py) :
-          // le changement d'ici n'est pas gardé, la version du proxy revient.
+          // le changement d'ici n'est pas gardé, la version du proxy revient
+          // — sauf le titre, que le proxy laisse changer.
           if (e.status === 409 && e.type === "task_running") {
-            state.storageWarning = `« ${c.title} » : une tâche longue est en cours, la modification n'est pas gardée.`;
+            const before = saved.has(c.id) ? JSON.parse(saved.get(c.id)) : null;
+            const renamed = before && c.title && c.title !== before.title;
+            const only = renamed && JSON.stringify({ ...toRaw(c), title: before.title }) === saved.get(c.id);
+            try {
+              if (renamed) await history.retitle(c.id, c.title);
+              state.storageWarning = only ? ""
+                : `« ${c.title} » : une tâche longue est en cours, la modification n'est pas gardée.`;
+            } catch (err) {
+              state.storageWarning = "Titre non enregistré : " + err.message;
+            }
             await reload(c.id);
           } else if (e.status === 409) state.conflict = { id: c.id, title: c.title };
           else state.storageWarning = `« ${c.title} » n'est pas enregistrée : ${e.message}`;

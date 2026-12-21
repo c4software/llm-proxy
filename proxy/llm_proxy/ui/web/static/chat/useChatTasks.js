@@ -21,7 +21,7 @@
 */
 import * as Vue from "vue";
 import { call } from "../lib/http.js";
-import { minutesText, timeLeft } from "../lib/format.js";
+import { minutesText, timeLeft, titleOf } from "../lib/format.js";
 
 const { ref, computed, watch } = Vue;
 
@@ -106,6 +106,9 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
     } else {
       try {
         // La conversation enregistrée d'abord, même vide : la tâche y écrit.
+        // Neuve, elle prend pour titre le début de la consigne (comme un
+        // premier message du chat).
+        if (!c.messages.length) c.title = titleOf(m[2]);
         await save(c);
         const t = await call("POST", "/ui/tasks",
           { conversation: c.id, prompt: m[2].trim(), minutes, model: c.model });

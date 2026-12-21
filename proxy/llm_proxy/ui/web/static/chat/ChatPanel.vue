@@ -90,7 +90,7 @@ import { setOpener as setLinuxOpener, vm as linuxVm } from "./tools/sandbox/linu
 import { setWaker } from "./tools/device/notifications.js";
 import { download } from "../lib/files.js";
 import { Markdown } from "../lib/markdown.js";
-import { num, size } from "../lib/format.js";
+import { num, size, titleOf } from "../lib/format.js";
 import * as Compact from "./compact.js";
 import * as prompts from "../lib/prompts.js";
 import * as api from "./api.js";
@@ -589,8 +589,7 @@ const ChatPanel = {
       c.messages.push({ id: item.id, role: "user", content: item.content,
                         attachments: item.attachments, ...(item.wakeup ? { wakeup: item.wakeup } : {}) });
       if (c.messages.length === 1) {
-        const first = item.content || item.attachments.map((a) => a.name).join(", ");
-        c.title = first.replace(/\s+/g, " ").slice(0, 60) + (first.length > 60 ? "…" : "");
+        c.title = titleOf(item.content || item.attachments.map((a) => a.name).join(", "));
       }
       pinned = true;
       if (near && !(await compact(c, "", true, c.messages.length - 1))) {

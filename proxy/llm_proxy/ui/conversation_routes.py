@@ -13,6 +13,8 @@ ne peut pas les déclencher.
   PUT    /ui/conversations/{id}     crée ou remplace (le document entier) →
                                     {id, saved, rev} ; If-Match: <rev> : 409
                                     si elle a changé depuis (autre onglet)
+  PATCH  /ui/conversations/{id}     {title} : le titre seul → {id, rev} ;
+                                    permis pendant une tâche longue
   DELETE /ui/conversations/{id}     supprime, images et courses rangées
                                     comprises
   POST   /ui/assets                 garde une image ou un audio : {conversation, name,
@@ -130,6 +132,25 @@ async def ui_conversation_save(request: Request, cid: str):
     rev, bad = await run(conversations.save, ui_client(request), cid,
                          parse_json(await request.body()), base)
     return bad if bad is not None else {"id": cid, "saved": True, "rev": rev}
+
+
+@router.patch("/ui/conversations/{cid}")
+async def ui_conversation_retitle(request: Request, cid: str):
+    """{"title"} : le titre seul, permis pendant une tâche longue."""
+    if (off := closed()) is not None:
+        return off
+    if (bad := json_only(request)) is not None:
+        return bad
+    body = parse_json(await request.body())
+    title = body.get("title") if isinstance(body, dict) else None
+    if not isinstance(title, str):
+        return error_response("openai", 400, "invalid_request_error", "`title` attendu")
+    rev, bad = await run(conversations.retitle, ui_client(request), cid, title)
+    if bad is not None:
+        return bad
+    if rev is None:
+        return error_response("openai", 404, "not_found", "conversation inconnue")
+    return {"id": cid, "rev": rev}
 
 
 @router.delete("/ui/conversations/{cid}")

@@ -54,6 +54,7 @@ from . import files
 
 DB_PATH = config.resolve(config.text("ui.conversations_database", "conversations.db"))
 MAX_DOC_BYTES = config.integer("ui.conversation_max_bytes", 20_000_000)
+MAX_TITLE = 200                # caractères du titre gardé
 MAX_ASSET_BYTES = config.integer("ui.asset_max_bytes", 20_000_000)
 MAX_TOTAL_BYTES = config.integer("ui.history_max_bytes", 2_000_000_000)
 ASSET_PATH = "/ui/assets/"
@@ -262,7 +263,7 @@ def save(owner: str, cid: str, doc, base: int | None = None) -> int:
     if size > MAX_DOC_BYTES:
         raise HistoryError(f"conversation trop grande ({size} octets, "
                            f"{MAX_DOC_BYTES} au plus)", 413)
-    title = str(doc.get("title") or "")[:200]
+    title = str(doc.get("title") or "")[:MAX_TITLE]
     now = time.time()
     created = stamp(doc.get("created"), now)
     updated = stamp(doc.get("updated"), now)
@@ -291,6 +292,36 @@ def save(owner: str, cid: str, doc, base: int | None = None) -> int:
         if stale:
             _reclaim(c)
         return rev
+    return _run(q)
+
+
+def retitle(owner: str, cid: str, title: str) -> int | None:
+    """Le seul titre de la conversation changé, sur sa dernière révision
+    (rien d'autre du document) → sa nouvelle révision ; None si inconnue.
+    Permis pendant une tâche longue : celle-ci relit la conversation avant
+    chaque écriture (webhook_turn)."""
+    _check_id(cid)
+    title = str(title).strip()[:MAX_TITLE].rstrip()
+    if not title:
+        raise HistoryError("titre vide")
+
+    def q(c):
+        row = c.execute("SELECT doc, rev FROM conversations WHERE owner = ? AND id = ?",
+                        (owner, cid)).fetchone()
+        if not row:
+            return None
+        try:
+            doc = json.loads(row[0])
+        except ValueError:
+            return None
+        if not isinstance(doc, dict):
+            return None
+        doc["title"] = title
+        c.execute("UPDATE conversations SET title = ?, doc = ?, rev = ? "
+                  "WHERE owner = ? AND id = ?",
+                  (title, json.dumps(doc, ensure_ascii=False, separators=(",", ":")),
+                   row[1] + 1, owner, cid))
+        return row[1] + 1
     return _run(q)
 
 

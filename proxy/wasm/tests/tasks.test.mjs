@@ -53,6 +53,7 @@ test("/task lance la tâche après l'enregistrement ; elle bloque jusqu'à son i
     assert.deepEqual(f.asked.at(-1), ["POST", "/ui/tasks",
       { conversation: "c1", prompt: "Fais f().", minutes: 20, model: "essai/m" }]);
     assert.deepEqual(order, ["persist", "post"], "la conversation enregistrée d'abord");
+    assert.equal(current.value.title, "Fais f().", "neuve, elle prend le début de la consigne");
     assert.equal(t.running.value.id, "t1");
     assert.equal(t.left.value, "20 min", "arrondi à la minute supérieure");
     current.value = { id: "c2", messages: [] };

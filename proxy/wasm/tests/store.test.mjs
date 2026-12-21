@@ -26,6 +26,12 @@ globalThis.fetch = async (url, opts = {}) => {
     server.set(m[1], { doc: JSON.parse(opts.body), rev: rev + 1 });
     return json(200, { id: m[1], saved: true, rev: rev + 1 });
   }
+  if (opts.method === "PATCH" && m) {          // le titre seul, même pendant une tâche
+    const cur = server.get(m[1]);
+    if (!cur) return json(404, { error: { message: "inconnue" } });
+    server.set(m[1], { doc: { ...cur.doc, title: JSON.parse(opts.body).title }, rev: cur.rev + 1 });
+    return json(200, { id: m[1], rev: cur.rev + 1 });
+  }
   if ((!opts.method || opts.method === "GET") && m) {
     const cur = server.get(m[1]);
     return cur ? json(200, { ...cur.doc, rev: cur.rev }) : json(404, { error: { message: "inconnue" } });
@@ -121,6 +127,25 @@ test("pendant une tâche longue, un changement d'ici n'est pas gardé : la versi
   } finally { busy.delete(conv.id); }
 });
 
+test("pendant une tâche longue, le titre changé est gardé, sans le reste", async () => {
+  const c = S.state.convs.find((x) => x.id === conv.id);
+  const messages = server.get(conv.id).doc.messages;
+  busy.add(conv.id);
+  try {
+    c.title = "Renommée pendant la tâche";
+    await S.persist();
+    assert.equal(server.get(conv.id).doc.title, "Renommée pendant la tâche");
+    assert.equal(S.state.storageWarning, "", "rien d'autre n'était changé");
+    const now = S.state.convs.find((x) => x.id === conv.id);
+    now.title = "Encore";
+    now.messages.push({ role: "user", content: "pendant la tâche" });
+    await S.persist();
+    assert.equal(server.get(conv.id).doc.title, "Encore");
+    assert.deepEqual(server.get(conv.id).doc.messages, messages, "le message, lui, n'est pas gardé");
+    assert.match(S.state.storageWarning, /tâche longue/);
+  } finally { busy.delete(conv.id); }
+});
+
 test("saveNow enregistre une conversation encore vide, et dit son échec", async () => {
   const c = S.newConv();
   const fresh = S.state.convs.find((x) => x.id === (c ? c.id : S.state.currentId));
@@ -128,7 +153,7 @@ test("saveNow enregistre une conversation encore vide, et dit son échec", async
   assert.deepEqual(server.get(fresh.id).doc.messages, []);
   busy.add(fresh.id);
   try {
-    fresh.title = "renommée";
+    fresh.messages.push({ role: "user", content: "pendant la tâche" });
     await assert.rejects(S.saveNow(fresh));
   } finally { busy.delete(fresh.id); }
 });

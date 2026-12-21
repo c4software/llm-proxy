@@ -778,6 +778,29 @@ def test_pendant_une_tache_la_page_n_ecrit_pas_dans_sa_conversation(page):
     assert r.status_code == 200, "une autre conversation reste libre"
 
 
+def test_pendant_une_tache_la_page_renomme_sa_conversation(page):
+    """Le titre seul change, même pendant une tâche, sur une nouvelle
+    révision (la tâche relit avant d'écrire) ; le reste du document reste
+    celui du proxy. Un autre compte ne renomme pas la conversation ; un
+    titre vide est refusé."""
+    me, bob = digest(KEY), digest("sk-bob")
+    save_conv(me, messages=[{"id": "m1", "role": "user", "content": "x"}])
+    save_conv(bob, "b" * 16)
+    new(me)
+    rev = conversations.get(me, CID)["rev"]
+    r = page.client.patch(f"/ui/conversations/{CID}", json={"title": "  Moteur SQL  "})
+    assert r.status_code == 200 and r.json()["rev"] == rev + 1
+    doc = conversations.get(me, CID)
+    assert (doc["title"], doc["messages"][0]["id"], doc["rev"]) == ("Moteur SQL", "m1", rev + 1)
+    assert conversations.summaries(me, 5)[0]["title"] == "Moteur SQL"
+    page.client.patch(f"/ui/conversations/{CID}", json={"title": "x" * 300})
+    assert conversations.get(me, CID)["title"] == "x" * conversations.MAX_TITLE
+    for body, status in (({"title": " "}, 400), ({}, 400), ({"title": 123}, 400)):
+        assert page.client.patch(f"/ui/conversations/{CID}", json=body).status_code == status, body
+    assert page.client.patch("/ui/conversations/" + "b" * 16, json={"title": "t"}).status_code == 404
+    assert conversations.get(bob, "b" * 16)["title"] == "T", "celle de bob, intacte"
+
+
 def test_sur_un_proxy_ouvert_pas_de_tache(proxy, monkeypatch):
     monkeypatch.setattr(auth, "PROXY_API_KEYS", [])
     hosted_chat(monkeypatch)

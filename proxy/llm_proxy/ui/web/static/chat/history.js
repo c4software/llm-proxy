@@ -11,6 +11,7 @@
     save(conv, o)    le document entier, après avoir envoyé ses images →
                      { text : le JSON envoyé, rev : sa révision } ;
                      o.rev : celle sur laquelle il s'appuie (409 sinon)
+    retitle(id, t)   le titre seul (permis pendant une tâche longue) → rev
     drop(id)         supprime (images comprises)
 
   Les IMAGES (jointes, générées) et l'AUDIO (réponse d'un modèle de
@@ -91,6 +92,11 @@ export async function save(conv, { rev = null, keepalive = false } = {}) {
   const r = await call("PUT", "/ui/conversations/" + encodeURIComponent(conv.id), undefined, {
     raw: text, keepalive, headers: rev !== null ? { "if-match": String(rev) } : {} });
   return { text, rev: r && Number.isInteger(r.rev) ? r.rev : null };
+}
+
+export async function retitle(id, title) {
+  const r = await call("PATCH", "/ui/conversations/" + encodeURIComponent(id), { title });
+  return r && Number.isInteger(r.rev) ? r.rev : null;
 }
 
 export async function drop(id) {

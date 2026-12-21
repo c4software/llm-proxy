@@ -1,7 +1,7 @@
 // Les formats d'affichage de la page (web/static/lib/format.js).
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { clock, minutesText, timeLeft } from "../../llm_proxy/ui/web/static/lib/format.js";
+import { clock, minutesText, timeLeft, titleOf } from "../../llm_proxy/ui/web/static/lib/format.js";
 
 test("clock : minutes et secondes, arrondies d'abord (jamais « :60 »)", () => {
   for (const [s, want] of [[0, "0:00"], [5.2, "0:05"], [59.4, "0:59"], [59.6, "1:00"],
@@ -18,5 +18,13 @@ test("le temps restant s'écrit comme le proxy : à la minute supérieure, en se
   for (const [seconds, text] of [[1200.4, "20 min"], [1199.6, "20 min"], [59 * 60 + 1, "1 h 00"],
     [0.5, "0 min"], [-5, "0 min"]]) {
     assert.equal(timeLeft(seconds), text, String(seconds));
+  }
+});
+
+test("le titre tiré d'un premier message tient sur une ligne, 60 caractères", () => {
+  for (const [text, title] of [["  Fais\n\n f().  ", "Fais f()."],
+                               ["a".repeat(61), "a".repeat(60) + "…"],
+                               ["a ".repeat(30) + "\n".repeat(10), ("a ".repeat(30)).trim()]]) {
+    assert.equal(titleOf(text), title, JSON.stringify(text));
   }
 });

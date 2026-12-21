@@ -136,8 +136,10 @@ résultat) ; la page la relit toutes les 3 secondes. Tant qu'elle est
 vide, elle indique « relecture du contexte (≈ N tokens) » : le modèle relit
 l'historique avant d'écrire. La saisie y est
 bloquée : le proxy refuse aussi d'y enregistrer un message ou une
-modification (`409`, type `task_running`). Arrêter la tâche range sa
-réponse en cours comme interrompue.
+modification (`409`, type `task_running`), sauf le titre, qui se change
+à part (`PATCH /ui/conversations/{id}`). Arrêter la tâche range sa
+réponse en cours comme interrompue. Une conversation neuve lancée par
+`/task` prend pour titre le début de la consigne.
 
 Hors tâche, une conversation qui a une archive de son
 [dossier de travail](#dossier-de-travail) affiche un lien pour la
