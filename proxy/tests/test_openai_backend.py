@@ -13,6 +13,7 @@ import httpx2
 import pytest
 
 from fakes import chat_doc, chunk, fake_backend, hosted_chat, stream, tool_call, usage
+from llm_proxy.access import auth
 from llm_proxy.upstream import openai, relaying
 
 REAL_SEND = relaying.send_upstream
@@ -28,14 +29,17 @@ def text(value):
 
 class Pieces(httpx2.AsyncByteStream):
     """Un corps livré par morceaux de `size` octets, comme sur le réseau :
-    des lignes (et des caractères UTF-8) coupées entre deux morceaux."""
+    des lignes (et des caractères UTF-8) coupées entre deux morceaux ;
+    `cut` : la connexion coupée après eux."""
 
-    def __init__(self, data: bytes, size: int):
-        self.data, self.size = data, size
+    def __init__(self, data: bytes, size: int, cut: bool = False):
+        self.data, self.size, self.cut = data, size, cut
 
     async def __aiter__(self):
         for i in range(0, len(self.data), self.size):
             yield self.data[i:i + self.size]
+        if self.cut:
+            raise httpx2.ReadError("coupé")
 
 
 @pytest.fixture
@@ -210,7 +214,8 @@ def gpt(proxy, monkeypatch):
             return httpx2.Response(200, json={"data": proxy.catalog})
         proxy.sent.append((request.url.path, json.loads(request.content)))
         status, body, kind = proxy.replies.pop(0)
-        return httpx2.Response(status, stream=Pieces(body, 9),
+        return httpx2.Response(status, stream=body if isinstance(body, Pieces)
+                               else Pieces(body, 9),
                                headers={"content-type": kind,
                                         "x-ratelimit-limit-requests": "500",
                                         "x-ratelimit-remaining-requests": "499"})
@@ -230,8 +235,9 @@ TOOLS = [{"type": "function", "function": {
     "parameters": {"type": "object", "properties": {"chemin": {"type": "string"}}}}}]
 
 
-def asked(env, model="oa/gpt-x", stream_=False, **extra):
-    return env.client.post("/v1/chat/completions", json={
+def asked(env, model="oa/gpt-x", stream_=False, key=None, **extra):
+    return env.client.post("/v1/chat/completions", headers={
+        "Authorization": f"Bearer {key}"} if key else {}, json={
         "model": model, "stream": stream_, "temperature": 0.2, **extra,
         "messages": extra.get("messages") or [
             {"role": "system", "content": "Sois bref."},
@@ -240,11 +246,12 @@ def asked(env, model="oa/gpt-x", stream_=False, **extra):
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}]})
 
 
-def test_un_refus_qui_renvoie_vers_responses_y_rejoue_la_requete(gpt):
+def test_un_refus_qui_renvoie_vers_responses_y_rejoue_la_requete(gpt, monkeypatch):
     """chat/completions refuse outils et réflexion ensemble en renvoyant
     vers /v1/responses : la requête y est rejouée, traduite, et la réponse
     revient au client en chat/completions ; le modèle y passe ensuite
-    directement. Un autre 400 arrive tel quel au client."""
+    directement, la réflexion rejouée pour le même client seulement. Un
+    autre 400 arrive tel quel au client."""
     done = {"id": "resp_1", "object": "response", "status": "completed", "model": "gpt-x",
             "output": [
                 {"type": "reasoning", "id": "rs_1", "encrypted_content": "CHIFFRE",
@@ -300,6 +307,15 @@ def test_un_refus_qui_renvoie_vers_responses_y_rejoue_la_requete(gpt):
          "arguments": '{"chemin": "a.txt"}'},
         {"type": "function_call_output", "call_id": "call_1", "output": "contenu"}]
 
+    # Un autre client qui reprend le même id d'appel : rien de la réflexion
+    # du premier.
+    monkeypatch.setattr(auth, "PROXY_API_KEYS", ["sk-autre"])
+    gpt.replies.append((200, json.dumps({**done, "output": []}).encode(), "application/json"))
+    r = asked(gpt, tools=TOOLS, reasoning_effort="high", messages=history, key="sk-autre")
+    assert r.status_code == 200, r.text
+    assert "CHIFFRE" not in json.dumps(gpt.sent[-1][1])
+    monkeypatch.setattr(auth, "PROXY_API_KEYS", [])
+
     other = b'{"error": {"message": "context too long", "type": "invalid_request_error"}}'
     gpt.replies.append((400, other, "application/json"))
     r = asked(gpt, model="oa/gpt-y")
@@ -312,8 +328,9 @@ def test_le_flux_de_responses_devient_celui_de_chat(gpt):
     séparées), texte, appel d'outil et ses arguments, fin `tool_calls`,
     usage, [DONE] ; la réflexion chiffrée des éléments finis est rejouée au
     tour suivant. Une réponse coupée par la borne de sortie finit sur
-    `length`, même au milieu d'un appel ; un flux coupé avant sa fin, sur
-    une erreur."""
+    `length`, même au milieu d'un appel ; un flux coupé avant sa fin ou en
+    échec, et une réponse JSON en échec ou coupée (alors rendue en 502),
+    sur une erreur comptée 502."""
     gpt.catalog = [{"id": "gpt-x", "api": {"responses": {}}}]
     call = {"type": "function_call", "id": "fc_1", "call_id": "call_9", "name": "lire",
             "arguments": ""}
@@ -378,17 +395,84 @@ def test_le_flux_de_responses_devient_celui_de_chat(gpt):
         {"type": "response.output_text.delta", "delta": "Début"}), SSE))
     r = asked(gpt, stream_=True)
     assert b'"error"' in r.content and r.content.endswith(b"data: [DONE]\n\n")
+    assert gpt.lines[-1][4] == 502
+
+    gpt.replies.append((200, sse(
+        {"type": "response.created", "response": {"model": "gpt-x"}},
+        {"type": "response.failed", "response": {"error": "Panne."}}), SSE))
+    r = asked(gpt, stream_=True)
+    assert b"Panne." in r.content and r.content.endswith(b"data: [DONE]\n\n")
+    assert gpt.lines[-1][4] == 502
+
+    gpt.replies.append((200, json.dumps({"status": "failed", "output": [], "error": {
+        "code": "server_error", "message": "Panne."}}).encode(), "application/json"))
+    r = asked(gpt)
+    assert (r.status_code, r.json()) == (
+        502, {"error": {"message": "Panne.", "type": "server_error"}})
+    assert gpt.lines[-1][4] == 502
+
+    gpt.replies.append((200, Pieces(b'{"status": "comp', 9, cut=True), "application/json"))
+    r = asked(gpt)
+    assert (r.status_code, gpt.lines[-1][4]) == (502, 502), "corps JSON coupé"
 
 
 def test_un_modele_servi_par_chat_y_reste(gpt):
     """Un catalogue multi-protocoles : le modèle que chat/completions sert
-    y reste ; celui que seul Responses sert y passe."""
+    y reste ; celui que seul Responses sert y passe, par son nom comme par
+    un alias. Sans effort demandé, il réfléchit à son niveau par défaut :
+    résumé et réflexion chiffrée demandés, sans `temperature` ; avec
+    l'effort `none`, ni l'un ni l'autre, `temperature` gardée."""
     gpt.catalog = [{"id": "gpt-x", "api": {"chat-completions": {}, "responses": {}}},
-                   {"id": "gpt-r", "api": {"responses": {}}}]
-    for model, path in (("oa/gpt-x", "/v1/chat/completions"), ("oa/gpt-r", "/v1/responses")):
+                   {"id": "gpt-r", "aliases": ["gpt-r-latest"], "api": {"responses": {}}}]
+    for model, path in (("oa/gpt-x", "/v1/chat/completions"), ("oa/gpt-r", "/v1/responses"),
+                        ("oa/gpt-r-latest", "/v1/responses")):
         gpt.replies.append((200, chat_doc({"role": "assistant", "content": "ok"}, "stop", 1, 1)
                             if path.endswith("completions") else json.dumps({
                                 "status": "completed", "output": [], "usage": {}}).encode(),
                             "application/json"))
         assert asked(gpt, model=model).status_code == 200, model
-        assert gpt.sent[-1][0] == path, model
+        assert [p for p, _ in gpt.sent] == [path], model
+        if path == "/v1/responses":
+            body = gpt.sent[0][1]
+            assert (body["reasoning"], body["include"], "temperature" in body) == \
+                ({"summary": "auto"}, ["reasoning.encrypted_content"], False), model
+        gpt.sent.clear()
+    gpt.replies.append((200, json.dumps({"status": "completed", "output": [],
+                                         "usage": {}}).encode(), "application/json"))
+    asked(gpt, model="oa/gpt-r", reasoning_effort="none")
+    assert {k: gpt.sent[0][1].get(k) for k in ("reasoning", "include", "temperature")} == \
+        {"reasoning": {"effort": "none"}, "include": None, "temperature": 0.2}
+
+
+def test_la_boucle_des_outils_heberges_reste_sur_responses(gpt):
+    """Un outil hébergé appelé par un modèle que seul Responses sert : le
+    tour suivant de la boucle, qui part sans modèle au compte, y passe
+    aussi ; en flux, un tour suivant coupé avant sa fin compte la réponse
+    502."""
+    gpt.catalog = [{"id": "gpt-r", "api": {"responses": {}}}]
+    gpt.replies += [
+        (200, json.dumps({"status": "completed", "usage": {}, "output": [
+            {"type": "function_call", "id": "fc_1", "call_id": "call_w", "name": "web_search",
+             "arguments": '{"query": "llama"}'}]}).encode(), "application/json"),
+        (200, json.dumps({"status": "completed", "usage": {}, "output": [
+            {"type": "message", "content": [{"type": "output_text", "text": "Voilà."}]}]}).encode(),
+         "application/json")]
+    r = asked(gpt, model="oa/gpt-r", tools=[{"type": "web_search"}])
+    assert r.status_code == 200, r.text
+    assert r.json()["choices"][0]["message"]["content"] == "Voilà."
+    assert [p for p, _ in gpt.sent] == ["/v1/responses", "/v1/responses"]
+
+    call = {"type": "function_call", "id": "fc_2", "call_id": "call_v", "name": "web_search",
+            "arguments": '{"query": "llama"}'}
+    gpt.replies += [
+        (200, sse({"type": "response.created", "response": {"model": "gpt-r"}},
+                  {"type": "response.output_item.added", "output_index": 0, "item": call},
+                  {"type": "response.function_call_arguments.delta", "output_index": 0,
+                   "delta": call["arguments"]},
+                  {"type": "response.completed", "response": {
+                      "status": "completed", "output": [call], "usage": {}}}), SSE),
+        (200, sse({"type": "response.created", "response": {"model": "gpt-r"}},
+                  {"type": "response.output_text.delta", "delta": "Voi"}), SSE)]
+    r = asked(gpt, model="oa/gpt-r", stream_=True, tools=[{"type": "web_search"}])
+    assert b'"error"' in r.content
+    assert gpt.lines[-1][4] == 502

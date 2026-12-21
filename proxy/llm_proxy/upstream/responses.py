@@ -5,7 +5,8 @@ entier : le reste du proxy continue de parler chat/completions.
 
 Un modèle y passe de lui-même (relaying.send_upstream), sans réglage :
   * son catalogue dit qu'il n'est servi que par Responses (champ `api`
-    d'un catalogue multi-protocoles : OpenCode Zen) ;
+    d'un catalogue multi-protocoles : OpenCode Zen), demandé par son nom
+    ou un alias ;
   * ou l'amont refuse une requête chat/completions en renvoyant vers
     /v1/responses (GPT-6 : outils et `reasoning_effort` ensemble) : la
     requête est rejouée aussitôt par Responses, et le modèle retenu
@@ -17,16 +18,21 @@ L'adaptateur se tient au seul point de sortie, comme upstream/anthropic.py :
   * la réponse (JSON, ou flux SSE) est retraduite en chat/completions.
 
 Ce que la traduction ajoute :
-  * `reasoning_effort` → `reasoning.effort`, avec le RÉSUMÉ de la réflexion
-    demandé (`summary: "auto"`), rendu en `reasoning_content` ;
+  * `reasoning_effort` → `reasoning.effort` ; sauf effort `none`, le
+    RÉSUMÉ de la réflexion demandé (`summary: "auto"`), rendu en
+    `reasoning_content`, sans effort demandé aussi (niveau par défaut du
+    modèle) ;
   * la réflexion CHIFFRÉE (`include: reasoning.encrypted_content`) des tours
-    qui appellent des outils, gardée en mémoire et rejouée devant ces
-    appels quand le client renvoie l'historique (il ne la garde pas) ;
-  * l'usage : tokens lus du cache (`cached_tokens`) et de réflexion.
+    qui appellent des outils, gardée en mémoire par client et backend et
+    rejouée devant ces appels quand le client renvoie l'historique (il ne
+    la garde pas) ;
+  * l'usage : tokens lus du cache (`cached_tokens`) et de réflexion ;
+  * une réponse en échec ou un flux coupé : une erreur au client, et
+    `failed` pour que le relais compte 502.
 
 Retirés : `stop`, `n`, `logprobs`, `seed`, `user` (sans équivalent), et
-`temperature` / `top_p` quand une réflexion est demandée (les modèles à
-réflexion les refusent).
+`temperature` / `top_p` sauf effort `none` (les modèles à réflexion les
+refusent).
 """
 
 import copy
@@ -65,13 +71,15 @@ def only_responses(api) -> bool:
 
 # ── la réflexion à rejouer ──────────────────────────────────────────────
 # Les éléments `reasoning` (chiffrés) d'un tour qui appelle des outils,
-# indexés par l'id de son premier appel. Mémoire bornée, perdue au
-# redémarrage : la requête passe alors sans cette réflexion.
-_TURNS: "OrderedDict[str, list]" = OrderedDict()
+# indexés par sa portée (le client et le backend : relaying.turn_scope) et
+# l'id de son premier appel — un autre client qui reprendrait cet id n'y
+# a pas accès. Mémoire bornée, perdue au redémarrage : la requête passe
+# alors sans cette réflexion.
+_TURNS: "OrderedDict[tuple[str, str], list]" = OrderedDict()
 _TURNS_MAX = 4096
 
 
-def _remember(items: list) -> None:
+def _remember(items: list, scope: str) -> None:
     calls = [i for i in items if isinstance(i, dict) and i.get("type") == "function_call"
              and i.get("call_id")]
     thoughts = [{"type": "reasoning", "id": i.get("id"),
@@ -81,7 +89,7 @@ def _remember(items: list) -> None:
                 and i.get("encrypted_content")]
     if not calls or not thoughts:
         return
-    key = calls[0]["call_id"]
+    key = (scope, calls[0]["call_id"])
     _TURNS[key] = thoughts
     _TURNS.move_to_end(key)
     while len(_TURNS) > _TURNS_MAX:
@@ -117,7 +125,7 @@ def _user_content(content):
     return parts
 
 
-def _input(chat: list) -> tuple[str, list]:
+def _input(chat: list, scope: str) -> tuple[str, list]:
     """(instructions, input) : les messages système et développeur en
     instructions, le reste en éléments ; un tour d'appels d'outils précédé
     de sa réflexion connue."""
@@ -132,7 +140,7 @@ def _input(chat: list) -> tuple[str, list]:
         elif role == "assistant":
             calls = [c for c in msg.get("tool_calls") or [] if isinstance(c, dict)]
             if calls:
-                items += copy.deepcopy(_TURNS.get(str(calls[0].get("id") or ""), []))
+                items += copy.deepcopy(_TURNS.get((scope, str(calls[0].get("id") or "")), []))
             if (t := _text(msg.get("content"))).strip():
                 items.append({"role": "assistant", "content": t})
             for c in calls:
@@ -177,10 +185,10 @@ def _format(fmt) -> dict | None:
     return None
 
 
-def to_responses(payload: dict) -> dict:
+def to_responses(payload: dict, scope: str = "") -> dict:
     """La requête Responses d'une requête chat/completions (modèle déjà
-    sans préfixe)."""
-    instructions, items = _input(payload.get("messages") or [])
+    sans préfixe) ; `scope` : la portée de la réflexion à rejouer."""
+    instructions, items = _input(payload.get("messages") or [], scope)
     body = {"model": payload.get("model"), "input": items, "store": False}
     if instructions:
         body["instructions"] = instructions
@@ -209,12 +217,15 @@ def to_responses(payload: dict) -> dict:
             body["parallel_tool_calls"] = payload["parallel_tool_calls"]
     effort = _EFFORTS.get(str(payload.get("reasoning_effort") or "").lower()
                           or efforts.template_effort(payload.get("chat_template_kwargs")))
-    if effort:
-        body["reasoning"] = {"effort": effort}
-        if effort != "none":
-            body["reasoning"]["summary"] = "auto"
-            body["include"] = ["reasoning.encrypted_content"]
-    if not effort or effort == "none":
+    # Sans effort demandé, le modèle réfléchit à son niveau par défaut (les
+    # modèles que chat/completions ne sert pas en entier réfléchissent) :
+    # résumé et réflexion chiffrée demandés de même.
+    if effort == "none":
+        body["reasoning"] = {"effort": "none"}
+    else:
+        body["reasoning"] = {**({"effort": effort} if effort else {}), "summary": "auto"}
+        body["include"] = ["reasoning.encrypted_content"]
+    if effort == "none":
         for k in ("temperature", "top_p"):
             if isinstance(payload.get(k), (int, float)) and not isinstance(payload.get(k), bool):
                 body[k] = payload[k]
@@ -253,7 +264,18 @@ def _summary(item: dict) -> str:
                        if isinstance(s, dict) and s.get("text"))
 
 
-def from_response(resp: dict) -> dict:
+def failure(resp: dict) -> dict | None:
+    """L'erreur d'une réponse Responses en échec (`status: failed`, ou un
+    `error`), à la forme d'OpenAI ; None sinon."""
+    err = resp.get("error")
+    if resp.get("status") != "failed" and not err:
+        return None
+    err = err if isinstance(err, dict) else {}
+    return {"error": {"message": str(err.get("message") or "upstream response failed"),
+                      "type": str(err.get("code") or err.get("type") or "upstream_error")}}
+
+
+def from_response(resp: dict, scope: str = "") -> dict:
     """Une réponse Responses complète → chat.completion."""
     text, reasoning, calls = [], [], []
     for item in resp.get("output") or []:
@@ -273,7 +295,7 @@ def from_response(resp: dict) -> dict:
             calls.append({"id": item.get("call_id"), "type": "function",
                           "function": {"name": item.get("name"),
                                        "arguments": item.get("arguments") or "{}"}})
-    _remember(list(resp.get("output") or []))
+    _remember(list(resp.get("output") or []), scope)
     message = {"role": "assistant", "content": "".join(text) or None}
     if reasoning:
         message["reasoning_content"] = "\n\n".join(reasoning)
@@ -305,7 +327,9 @@ def _error_chunk(message: str, kind: str) -> bytes:
 class StreamTranslator:
     """Le flux SSE de Responses → le flux chat.completion.chunk."""
 
-    def __init__(self):
+    def __init__(self, scope: str = ""):
+        self._scope = scope
+        self.failed = False                  # fini sur une erreur : le relais compte 502
         self._buf = b""
         self._base = {"id": "chatcmpl-" + uuid.uuid4().hex,
                       "object": "chat.completion.chunk",
@@ -331,8 +355,10 @@ class StreamTranslator:
 
     def finish(self) -> bytes:
         """Le flux coupé avant sa fin : le client le sait."""
-        return b"" if self._done else _error_chunk("upstream stream ended early",
-                                                   "upstream_error")
+        if self._done:
+            return b""
+        self.failed = True
+        return _error_chunk("upstream stream ended early", "upstream_error")
 
     def _event(self, ev: dict) -> bytes:
         kind = ev.get("type")
@@ -373,13 +399,14 @@ class StreamTranslator:
             self._done = True
             resp = ev.get("response") or {}
             items = resp.get("output") or [self._items[i] for i in sorted(self._items)]
-            _remember(list(items))
+            _remember(list(items), self._scope)
             return (_chunk(self._base, {}, finish=_finish(resp, bool(self._calls)))
                     + _chunk(self._base, {}, usage=_usage(resp.get("usage")))
                     + b"data: [DONE]\n\n")
         if kind in ("response.failed", "error"):
-            self._done = True
+            self._done = self.failed = True
             err = (ev.get("response") or {}).get("error") or ev.get("error") or ev
+            err = err if isinstance(err, dict) else {"message": str(err)}
             return _error_chunk(str(err.get("message") or "upstream error"),
                                 str(err.get("code") or err.get("type") or "upstream_error"))
         return b""
@@ -389,7 +416,7 @@ class Upstream(Adapted):
     """La réponse de /v1/responses, vue comme une réponse chat/completions.
     Une erreur a déjà la forme d'OpenAI : elle passe telle quelle."""
 
-    def __init__(self, raw, stream: bool):
+    def __init__(self, raw, stream: bool, scope: str = ""):
         sse = stream and raw.status_code < 400 \
             and "text/event-stream" in raw.headers.get("content-type", "")
         headers = {k: v for k, v in raw.headers.items()
@@ -398,7 +425,27 @@ class Upstream(Adapted):
         headers["content-type"] = ("text/event-stream; charset=utf-8"
                                    if sse else "application/json")
         super().__init__(raw, sse, headers)
-        self._translator = StreamTranslator()
+        self._translator = StreamTranslator(scope)
+        self._scope = scope
+        self._failed = False
+        self._body: bytes | None = None
+
+    @property
+    def failed(self) -> bool:
+        return self._failed or self._translator.failed
+
+    async def prepare(self) -> None:
+        """Hors flux : le corps lu et traduit tout de suite, une réponse en
+        échec (ou illisible) portant alors 502 au lieu du 200 de l'amont."""
+        if not self._sse and self.status_code < 400:
+            self._body = self._whole(await self._raw.aread())
+            if self._failed:
+                self.status_code = 502
+
+    async def aread(self) -> bytes:
+        if self._body is None:
+            return await super().aread()
+        return self._body
 
     def _feed(self, chunk: bytes) -> bytes:
         return self._translator.feed(chunk)
@@ -410,7 +457,13 @@ class Upstream(Adapted):
         if self.status_code >= 400:
             return raw
         try:
-            return json.dumps(from_response(json.loads(raw)), ensure_ascii=False).encode()
+            doc = json.loads(raw)
+            if (err := failure(doc)) is not None:
+                self._failed = True
+                return json.dumps(err, ensure_ascii=False).encode()
+            return json.dumps(from_response(doc, self._scope), ensure_ascii=False).encode()
         except (ValueError, AttributeError) as exc:
             log.warning("[responses] réponse illisible : %s", exc)
-            return raw
+            self._failed = True
+            return json.dumps({"error": {"message": "upstream response unreadable",
+                                         "type": "upstream_error"}}).encode()

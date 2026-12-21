@@ -177,7 +177,8 @@ Le chat d'un modèle d'un backend `openai` passe par `/v1/responses` au
 lieu de `/v1/chat/completions`, sans réglage, dans deux cas :
 
 - son catalogue dit que seule l'API Responses le sert (champ `api` d'un
-  catalogue multi-protocoles) ;
+  catalogue multi-protocoles), qu'il soit demandé par son nom ou par un
+  alias ;
 - l'amont refuse une requête `chat/completions` (`400`) en renvoyant vers
   `/v1/responses` : c'est le cas d'OpenAI pour un modèle récent qui reçoit
   des outils et un `reasoning_effort` ensemble. La requête est rejouée
@@ -187,13 +188,17 @@ lieu de `/v1/chat/completions`, sans réglage, dans deux cas :
 La requête est traduite sans état (`store: false`), l'historique entier
 partant à chaque tour, et la réponse (JSON ou flux) retraduite en
 chat/completions pour toutes les surfaces. `reasoning_effort` devient
-`reasoning.effort` (`max` devient `xhigh`), avec le résumé de la réflexion
-demandé et rendu dans `reasoning_content`. La réflexion chiffrée d'un tour
-qui appelle des outils est gardée en mémoire (4 096 tours, perdus au
-redémarrage) et rejouée devant ces appels quand le client renvoie
-l'historique. Sont retirés `stop`, `n`, `logprobs`, `seed`, `user`, et
-`temperature` et `top_p` quand une réflexion est demandée. Les tokens lus
-du cache et ceux de réflexion sont comptés.
+`reasoning.effort` (`max` devient `xhigh`). Sauf avec l'effort `none`, le
+résumé de la réflexion est demandé et rendu dans `reasoning_content`, y
+compris sans effort demandé (le modèle réfléchit alors à son niveau par
+défaut). La réflexion chiffrée d'un tour qui appelle des outils est gardée
+en mémoire (4 096 tours, perdus au redémarrage) et rejouée devant ces
+appels quand le même client renvoie l'historique, vers le même backend.
+Sont retirés `stop`, `n`, `logprobs`, `seed`, `user`, et `temperature` et
+`top_p` sauf avec l'effort `none`. Les tokens lus du cache et ceux de
+réflexion sont comptés. Une réponse en échec (`status: failed`) ou un flux
+coupé avant sa fin rendent une erreur au client et comptent `502` dans les
+statistiques.
 
 ### Backend Anthropic
 
@@ -757,14 +762,15 @@ redémarrage. Un compte Groq de 1 440 requêtes par jour ou plus annonce des
 délais plus courts : il reste lu comme OpenAI, à la minute.
 
 Les plafonds annoncés remplacent, type par type, la limite générique du
-modèle de la requête, une fois la première réponse reçue. Ils ne remplacent
-ni une règle `limits`, ni une famille, ni les limites du compte Albert, ni
-le générique commun des modèles au-delà de 64 buckets. Ils sont gardés par
-backend et par modèle dans `conversations.db` : au démarrage suivant, le
-modèle a son bucket tout de suite, avec ces plafonds. Ceux d'un backend de
-compte supprimé sont effacés avec lui. *Configuration → Quotas* montre un
-backend sans limites de compte avant même sa première réponse, avec la
-mention que ses limites viendront de là.
+modèle de la requête, une fois la première réponse reçue. Ils ne
+remplacent ni une règle `limits`, ni une famille, ni les limites du compte
+Albert, ni le générique commun des modèles au-delà de 64 buckets. Ils sont
+gardés par backend et par modèle dans `conversations.db` : au démarrage
+suivant, le modèle a son bucket tout de suite, avec ces plafonds. Ceux
+d'un backend de compte suivent son renommage ; ils sont effacés avec lui,
+et quand son adresse change d'origine, ou sa clé ou ses en-têtes changent.
+*Configuration → Quotas* montre un backend sans limites de compte avant
+même sa première réponse, avec la mention que ses limites viendront de là.
 
 Le restant annoncé vaut pour tous les buckets qui ont au moins un plafond :
 l'amont compte aussi ce que le proxy ne voit pas (un autre client de la

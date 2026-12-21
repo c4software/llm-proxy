@@ -395,7 +395,11 @@ async def send_upstream(call: Call, request: Request, path: str,
         # réponse ou silence), avec l'Authorization du client s'il le faut.
         from .catalog import fetch_models   # import circulaire sinon
         await fetch_models(b, request)
-    via_responses = chat and call.plain_model.lower() in b.responses_models
+    # Le modèle lu dans le corps : les tours d'une boucle d'outils
+    # hébergés passent par un Call muet, sans modèle.
+    model = _body_model(body) if chat else ""
+    model = b.aliases.get(model, model)
+    via_responses = chat and bool(model) and model in b.responses_models
     if b.api == "anthropic":
         req = await _anthropic_request(call, path, body)
         if isinstance(req, JSONResponse):
@@ -424,9 +428,9 @@ async def send_upstream(call: Call, request: Request, path: str,
         except httpx2.HTTPError as exc:
             await upstream.aclose()
             return call.error(502, "proxy_error", f"upstream error body unreadable: {exc}")
-        if responses.wants_responses(upstream.status_code, excerpt):
+        if model and responses.wants_responses(upstream.status_code, excerpt):
             await upstream.aclose()
-            b.responses_models.add(call.plain_model.lower())
+            b.responses_models.add(model)
             log.info("[%s] %s : chat/completions renvoie vers /v1/responses, "
                      "le modèle y passe désormais", b.name, call.model_key)
             via_responses = True
@@ -455,7 +459,13 @@ async def send_upstream(call: Call, request: Request, path: str,
     if b.api == "anthropic":
         upstream = anthropic.Upstream(upstream, stream)
     elif via_responses:
-        upstream = responses.Upstream(upstream, stream)
+        upstream = responses.Upstream(upstream, stream, turn_scope(b))
+        # Une réponse JSON en échec : son statut est connu avant l'envoi.
+        try:
+            await upstream.prepare()
+        except httpx2.HTTPError as exc:
+            await upstream.aclose()
+            return call.error(502, "proxy_error", f"upstream response unreadable: {exc}")
     elif upstream.status_code < 400 and path.rstrip("/").endswith("chat/completions"):
         # Un `content` en liste (Mistral) ramené à une chaîne, la réflexion
         # en `reasoning_content`.
@@ -485,6 +495,23 @@ async def _send(call: Call, req) -> httpx2.Response | JSONResponse:
         return call.error(502, "proxy_error", f"upstream unreachable: {exc}")
 
 
+def _body_model(body: bytes) -> str:
+    """Le modèle d'un corps chat/completions (déjà sans préfixe), en
+    minuscules ; «» s'il n'y en a pas."""
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return ""
+    model = payload.get("model") if isinstance(payload, dict) else None
+    return model.lower() if isinstance(model, str) else ""
+
+
+def turn_scope(b: Backend) -> str:
+    """La portée de la réflexion gardée pour être rejouée : le client de
+    la requête et le backend (de quel compte, sous quel nom)."""
+    return json.dumps([fairshare.CLIENT.get() or "", b.owner or "", b.name])
+
+
 def _responses_request(call: Call, request: Request, body: bytes):
     """La requête /v1/responses d'un appel chat/completions (corps déjà
     ajusté au backend) : (requête, en flux ?)."""
@@ -492,7 +519,8 @@ def _responses_request(call: Call, request: Request, body: bytes):
         payload = json.loads(body)
     except ValueError:
         payload = {}
-    out = responses.to_responses(payload if isinstance(payload, dict) else {})
+    out = responses.to_responses(payload if isinstance(payload, dict) else {},
+                                 turn_scope(call.backend))
     return call.backend.client.build_request(
         "POST", responses.PATH, headers=clean_headers(request, call.backend),
         content=json.dumps(out, ensure_ascii=False).encode()), bool(out.get("stream"))
@@ -596,6 +624,10 @@ async def relay(call: Call, upstream: httpx2.Response, robinet,
         out = robinet.finish()
         if out:
             yield out
+        if getattr(upstream, "failed", False):
+            # La traduction a fini sur une erreur (flux Responses coupé,
+            # réponse en échec) : dite au client, comptée 502.
+            status, partial = 502, True
     except (asyncio.CancelledError, GeneratorExit):
         # Le client a raccroché en plein flux : 499, ce qui a été généré
         # jusque-là compté. Après la fin de la réponse (un client qui ferme

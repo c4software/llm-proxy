@@ -288,9 +288,9 @@ def update(owner: str | None, bid: str, body, reserved=frozenset(),
         kept = json.loads(old[5] or "{}") if same else {}
         heads = _headers(kept if f["headers"] is None else f["headers"], kept)
         _clash(c, f, owner, bid)
-        # Ses limites apprises suivent son nom ; une autre origine, un autre
-        # compte amont : oubliées.
-        if not same:
+        # Ses limites apprises suivent son nom ; une autre origine, une
+        # autre clé ou d'autres en-têtes, un autre compte amont : oubliées.
+        if not same or key != old[1] or json.loads(old[5] or "{}") != json.loads(heads):
             c.execute("DELETE FROM learned_limits WHERE owner = ? AND backend = ?",
                       (owner, old[7]))
         elif f["name"] != old[7]:
@@ -352,11 +352,16 @@ def learned(owner: str, backend: str) -> dict[str, dict]:
     return out
 
 
-def learn(owner: str, backend: str, model: str, caps: dict) -> None:
-    """Les plafonds appris d'un modèle, remplacés. BLOQUANT."""
+def learn(owner: str, backend: str, model: str, caps: dict,
+          account: bool = True) -> None:
+    """Les plafonds appris d'un modèle, remplacés. BLOQUANT. Ceux d'un
+    backend de compte (`account`) qui n'existe plus sous ce nom (supprimé,
+    renommé pendant qu'une réponse arrivait) ne sont pas rangés."""
     _run(lambda c: c.execute(
         "INSERT OR REPLACE INTO learned_limits (owner, backend, model, caps, updated) "
-        "VALUES (?, ?, ?, ?, ?)", (owner, backend, model, json.dumps(caps), time.time())))
+        "SELECT ?, ?, ?, ?, ? WHERE ? OR EXISTS (SELECT 1 FROM user_backends "
+        "WHERE owner = ? AND name = ?)",
+        (owner, backend, model, json.dumps(caps), time.time(), not account, owner, backend)))
 
 
 def rows() -> list[dict]:

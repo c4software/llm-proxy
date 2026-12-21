@@ -23,7 +23,11 @@ _LIST = re.compile(rb'"content"\s*:\s*\[')
 
 class Adapted:
     """La réponse amont `raw`, lue à travers `_feed` (morceaux d'un flux
-    SSE, `_tail` à la fin) ou `_whole` (corps entier)."""
+    SSE, `_tail` à la fin) ou `_whole` (corps entier). `failed` : la
+    traduction a fini sur une erreur sous un statut de succès (le relais
+    la compte 502)."""
+
+    failed = False
 
     def __init__(self, raw, sse: bool, headers=None):
         self._raw = raw

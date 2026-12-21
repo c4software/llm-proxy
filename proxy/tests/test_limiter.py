@@ -440,7 +440,9 @@ def test_the_caps_learned_from_the_headers_survive_a_restart():
     those caps (margin applied), and says it learns from the headers.
     Another account's backend of the same name learns on its own. What an
     account backend learned follows its renaming, is forgotten when it
-    moves to another origin or is deleted, and another account's deletion
+    moves to another origin, takes another key or other headers, or is
+    deleted (a response arriving afterwards stores nothing, nor for an
+    account backend that does not exist), and another account's deletion
     leaves it alone. A backend withdrawn learns nothing more from a
     response still in flight."""
     def handler(request):
@@ -487,11 +489,21 @@ def test_the_caps_learned_from_the_headers_survive_a_restart():
     assert user_backends.learned("bob", "oa2") == {"gpt-x": {"rpm": 500}}
     assert user_backends.delete("alice", made["id"]) == 0
     assert user_backends.learned("bob", "oa2") == {"gpt-x": {"rpm": 500}}
+    user_backends.update("bob", made["id"], {**conf, "name": "oa2", "api_key": "sk-autre"})
+    assert user_backends.learned("bob", "oa2") == {}, "another key"
+    user_backends.learn("bob", "oa2", "gpt-x", {"rpm": 500})
+    user_backends.update("bob", made["id"], {**conf, "name": "oa2",
+                                             "headers": {"X-Equipe": "ia"}})
+    assert user_backends.learned("bob", "oa2") == {}, "other headers"
+    user_backends.learn("bob", "oa2", "gpt-x", {"rpm": 500})
     user_backends.update("bob", made["id"], {**conf, "name": "oa2", "url": "https://autre.fr"})
-    assert user_backends.learned("bob", "oa2") == {}
+    assert user_backends.learned("bob", "oa2") == {}, "another origin"
     user_backends.learn("bob", "oa2", "gpt-x", {"rpm": 500})
     assert user_backends.delete("bob", made["id"]) == 1
-    assert user_backends.learned("bob", "oa2") == {}
+    user_backends.learn("bob", "oa2", "gpt-x", {"rpm": 500})
+    assert user_backends.learned("bob", "oa2") == {}, "deleted"
+    user_backends.learn("", "oa2", "gpt-x", {"rpm": 500})   # proxy ouvert : compte «»
+    assert user_backends.learned("", "oa2") == {}, "an account backend that does not exist"
     assert user_backends.learned("", "oa") == {"gpt-x": {"rpm": 500, "tpm": 30000}}, \
         "nothing learned after the withdrawal"
 

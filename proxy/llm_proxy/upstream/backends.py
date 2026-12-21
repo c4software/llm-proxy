@@ -382,7 +382,7 @@ def watch_quotas(b: Backend) -> asyncio.Task:
 
     def keep(model: str, caps: dict) -> None:
         try:
-            user_backends.learn(owner, b.name, model, caps)
+            user_backends.learn(owner, b.name, model, caps, account=b.owner is not None)
         except Exception:               # rien de perdu : réappris à la réponse suivante
             log.exception("[%s] limites apprises non rangées", b.name)
 
