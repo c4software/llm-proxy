@@ -1,13 +1,13 @@
 // Les tâches longues côté page (chat/useChatTasks.js) : /task lance la
 // tâche dans la conversation affichée une fois celle-ci enregistrée ; la
 // tâche en cours bloque la page ; à sa fin, son issue s'affiche ; le dossier de
-// travail gardé se télécharge.
+// travail gardé se télécharge ; celui du bac se lit en direct.
 import "./setup.mjs";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import assert from "node:assert/strict";
 import * as Vue from "vue";
 
-const { useChatTasks, minutesOf } = await import("../../llm_proxy/ui/web/static/chat/useChatTasks.js");
+const { useChatTasks, minutesOf, LIVE_ID } = await import("../../llm_proxy/ui/web/static/chat/useChatTasks.js");
 
 const json = (body, status = 200) => new Response(JSON.stringify(body),
   { status, headers: { "content-type": "application/json" } });
@@ -98,4 +98,37 @@ test("le dossier de travail gardé d'une conversation se propose au télécharge
     current.value = { id: "c2", messages: [] };
     assert.equal(t.workspace.value, null, "une autre conversation n'en a pas");
   } finally { f.restore(); }
+});
+
+test("le dossier de travail du bac se lit en direct, relu à l'intervalle du proxy", async () => {
+  vi.useFakeTimers();
+  let files = [];
+  const f = stubFetch((method, url) => (url.endsWith("/workspace/live")
+    ? json({ open: files.length > 0, files, skipped: [], refresh: 10 })
+    : json({ tasks: [], max_minutes: 240, max_running: 1 })));
+  try {
+    const current = Vue.ref({ id: "c1", messages: [] });
+    const t = useChatTasks({ current, enabled: true, status: Vue.ref(""),
+                             save: async () => {}, onUnauthorized: () => {} });
+    await t.showLive();
+    const lives = () => f.asked.filter(([, url]) => url === "/ui/conversations/c1/workspace/live").length;
+    assert.equal(lives(), 1);
+    const shown = () => t.live.value.versions[0].files.map((x) => x.path);
+    assert.equal(t.live.value.id, LIVE_ID);
+    assert.equal(t.live.value.live, true, "ni débogage ni pont");
+    t.live.value.network = true;
+    assert.deepEqual(shown(), ["(vide)"], "un projet n'est jamais vide");
+    files = [{ path: "src/main.rs", size: 12, content: "fn main() {}" }];
+    await vi.advanceTimersByTimeAsync(9000);
+    assert.equal(lives(), 1, "pas avant l'intervalle");
+    await vi.advanceTimersByTimeAsync(1000);
+    assert.equal(lives(), 2);
+    assert.deepEqual(t.live.value.versions[0].files, [{ path: "src/main.rs", content: "fn main() {}" }]);
+    assert.equal(t.live.value.network, true, "le réseau ouvert reste ouvert");
+    current.value = { id: "c2", messages: [] };
+    await Vue.nextTick();
+    assert.equal(t.live.value, null, "une autre conversation : la vue se ferme");
+    await vi.advanceTimersByTimeAsync(30000);
+    assert.equal(lives(), 2, "et n'est plus relue");
+  } finally { f.restore(); vi.useRealTimers(); }
 });

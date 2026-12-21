@@ -16,6 +16,12 @@ compte ou d'une clé) et en incognito (elles écrivent dans la conversation).
                                 l'archive du dossier de travail de la
                                 dernière tâche de la conversation (tar.gz,
                                 téléchargée) ; 404 sans archive
+  GET  /ui/conversations/{id}/workspace/live
+                                {open, files: [{path, size, content}],
+                                skipped: [{name, reason}], refresh} : les
+                                fichiers texte du bac de la conversation, lus
+                                pendant la tâche ; `refresh` : l'intervalle
+                                de relecture (s) ; 503 exécuteur injoignable
 
 Pendant une tâche, la page n'écrit pas dans sa conversation : PUT
 /ui/conversations/{id} et /ui/chat/completions y répondent 409
@@ -33,10 +39,15 @@ from ..core.httputil import error_response, json_only, parse_json
 from ..core.settings import INCOGNITO
 from ..storage import conversations, files, stats, tasks
 from ..surfaces import chat_api
+from ..tools import code_execution
 from . import dashboard, task_turn
 from .conversation_routes import run
 
 router = APIRouter()
+
+# La vue en direct du dossier de travail : relue par la page à cet
+# intervalle (s), tant qu'elle est ouverte.
+LIVE_REFRESH = 10
 
 
 def _closed():
@@ -139,3 +150,37 @@ async def ui_task_workspace(request: Request, cid: str):
         return error_response("openai", 404, "not_found", "aucun dossier de travail gardé")
     return Response(data, headers=files.served_headers(f"workspace-{cid}.tar.gz",
                                                        "application/gzip", False))
+
+
+@router.get("/ui/conversations/{cid}/workspace/live")
+async def ui_task_workspace_live(request: Request, cid: str):
+    """Le dossier de travail du bac de la conversation, lu en direct : ses
+    fichiers texte (UTF-8, sans octet nul) ; les autres sont écartés
+    (`binary`). Le bac est celui du compte connecté (le client de
+    l'exécuteur) : jamais celui d'un autre."""
+    if (bad := _closed()) is not None:
+        return bad
+    if not conversations.valid_id(cid):
+        return error_response("openai", 400, "invalid_request_error",
+                              "identifiant de conversation invalide")
+    owner = ui_client(request)
+    doc, bad = await run(conversations.get, owner, cid)
+    if bad is not None:
+        return bad
+    if doc is None or not (code_execution.ENABLED and code_execution.URL):
+        return error_response("openai", 404, "not_found", "aucun bac pour cette conversation")
+    got = await code_execution.peek(owner, code_execution.session_of(cid))
+    if got is None:
+        return error_response("openai", 503, "unavailable",
+                              "exécuteur injoignable, ou trop ancien pour cette vue")
+    shown, skipped = [], list(got["skipped"])
+    for f in got["files"]:
+        try:
+            text = f["data"].decode("utf-8")
+        except UnicodeDecodeError:
+            text = None
+        if text is None or "\0" in text:
+            skipped.append({"name": f["name"], "reason": "binary"})
+        else:
+            shown.append({"path": f["name"], "size": len(f["data"]), "content": text})
+    return {"open": got["open"], "files": shown, "skipped": skipped, "refresh": LIVE_REFRESH}

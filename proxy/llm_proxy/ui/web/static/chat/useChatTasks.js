@@ -11,6 +11,11 @@
     stop()                       l'arrête
     workspace                    l'archive du dossier de travail de la
                                  dernière tâche de celle-ci ({size, url}), ou null
+    live, showLive(), hideLive() la VUE EN DIRECT du dossier de travail du
+                                 bac de celle-ci : un artifact projet
+                                 (ArtifactPanel, id LIVE_ID), relu à
+                                 l'intervalle que donne le proxy tant
+                                 qu'elle est montrée
 
   Les tâches du compte sont relues à l'ouverture, au changement de
   conversation, à chaque synchronisation de l'historique, et toutes les
@@ -39,6 +44,10 @@ export function minutesOf(text) {
   const extra = Number(m[3] || 0);
   return extra < 60 ? Number(m[2]) * 60 + extra : NaN;
 }
+
+/** L'id de la vue en direct dans le panneau des artifacts : hors de
+ * l'alphabet des ids d'artifacts (tools/page/artifacts.js, slug). */
+export const LIVE_ID = "_workspace-live";
 
 const ENDED = { done: "finie", incomplete: "incomplète", stopped: "arrêtée", failed: "en échec" };
 
@@ -133,8 +142,61 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
     await load();
   }
 
-  watch(() => current.value && current.value.id, load, { immediate: true });
+  /** @type {import("vue").Ref<any>} */
+  const live = ref(null);
+  let liveFor = "";
+  let liveTimer = 0;
+  let liveEvery = 0;                 // l'intervalle de relecture du proxy (s)
+  let liveSeq = 0;                   // une lecture plus récente, ou la vue fermée : la réponse est oubliée
+
+  async function readLive() {
+    clearTimeout(liveTimer);
+    const cid = liveFor;
+    const seq = ++liveSeq;
+    if (!cid) return;
+    let r;
+    try {
+      r = await call("GET", `/ui/conversations/${encodeURIComponent(cid)}/workspace/live`);
+    } catch (e) {
+      if (e.status === 401) { onUnauthorized(); return; }
+      status.value = "Dossier de travail : " + e.message;
+      r = null;
+    }
+    if (seq !== liveSeq || liveFor !== cid) return;
+    if (r) {
+      // Un projet n'est jamais vide (le panneau affiche un fichier) : sans
+      // fichier, une note en tient lieu.
+      const files = r.files.length ? r.files.map((f) => ({ path: f.path, content: f.content }))
+        : [{ path: "(vide)", content: r.open ? "Le dossier de travail est vide."
+          : "Pas de bac : le modèle n'a pas encore exécuté de code dans cette conversation, ou son bac a expiré." }];
+      const left = r.skipped.length ? ` · ${r.skipped.length} écarté(s)` : "";
+      // `live` : ni débogage ni pont (ArtifactPanel) ; le réseau ouvert par
+      // l'utilisateur passe d'une lecture à la suivante.
+      live.value = { id: LIVE_ID, title: "Dossier de travail (en direct)" + left, live: true,
+                     debug: false, network: !!(live.value && live.value.network),
+                     versions: [{ type: "project", files, at: Date.now() }] };
+    }
+    // Après une erreur, l'intervalle de la dernière réponse ; sans réponse
+    // encore, pas de relecture.
+    if (r) liveEvery = r.refresh;
+    if (liveEvery > 0) liveTimer = window.setTimeout(readLive, liveEvery * 1000);
+  }
+  /** La vue en direct de la conversation affichée, lue tout de suite. */
+  function showLive() {
+    if (!current.value) return Promise.resolve();
+    liveFor = current.value.id;
+    return readLive();
+  }
+  function hideLive() {
+    liveFor = "";
+    liveSeq++;
+    liveEvery = 0;
+    clearTimeout(liveTimer);
+    live.value = null;
+  }
+
+  watch(() => current.value && current.value.id, () => { hideLive(); load(); }, { immediate: true });
 
   // Les tâches relues au moins une fois : `running` dit vrai.
-  return { running, runningIn, left, workspace, loaded, load, command, stop };
+  return { running, runningIn, left, workspace, loaded, load, command, stop, live, showLive, hideLive };
 }

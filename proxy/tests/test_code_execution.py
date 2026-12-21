@@ -494,6 +494,25 @@ def test_le_dossier_de_travail_s_archive_et_se_deplie(monkeypatch):
         assert not run(code_execution.unpack("clientA", "s", b"tgz", executor(reply))), reply
 
 
+def test_le_dossier_de_travail_se_lit_en_direct():
+    """peek : les fichiers du bac de (client, session), décodés ; une
+    entrée mal formée est ignorée ; None si l'exécuteur ne répond pas ou
+    ne connaît pas la route (trop ancien)."""
+    seen = []
+    reply = {"open": True, "skipped": [{"name": "gros.bin", "reason": "too large"}, "x"],
+             "files": [{"name": "src/main.rs", "data": base64.b64encode(b"fn main() {}").decode()},
+                       {"name": "abime", "data": "pas du base64 !"}, {"data": "AA=="}]}
+    got = run(code_execution.peek("clientA", "conversation-c", executor(reply, seen)))
+    assert got == {"open": True, "files": [{"name": "src/main.rs", "data": b"fn main() {}"}],
+                   "skipped": [{"name": "gros.bin", "reason": "too large"}]}
+    assert seen[0].url.path == "/v1/peek"
+    assert json.loads(seen[0].content) == {"client": "clientA", "session": "conversation-c"}
+    assert run(code_execution.peek("clientA", "s", executor({"open": False, "files": []}))) \
+        == {"open": False, "files": [], "skipped": []}
+    for status in (404, 500):
+        assert run(code_execution.peek("clientA", "s", executor(status))) is None, status
+
+
 # ── le magasin des fichiers rendus ──────────────────────────────────────
 
 def test_magasin_jeton_et_bornes(monkeypatch):

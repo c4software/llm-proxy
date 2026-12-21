@@ -14,6 +14,8 @@
   coupé, le modèle peut proposer de le rétablir (request_artifact_debug).
   Largeur, Large, Plein écran, Réseau et son avertissement : SidePanel.vue,
   commun avec le terminal.
+  La VUE EN DIRECT du dossier de travail d'une tâche (`art.live`,
+  useChatTasks.js) est un projet sans débogage : ni bouton, ni pont.
   Un PROJET (plusieurs fichiers) : son arborescence à gauche, le fichier
   choisi à droite — sa source colorée, ou, pour un HTML, son aperçu (le
   CSS et le JS du projet mis en ligne) ; seul l'aperçu de son entrée
@@ -96,7 +98,7 @@ const ArtifactPanel = {
     // Seulement si le débogage est actif : sinon le document n'a pas de pont.
     // Un projet : seulement l'aperçu de son entrée.
     function onFrameLoad() {
-      if (!frame.value || !art.value || !debugOn(art.value)) return;
+      if (!frame.value || !art.value || art.value.live || !debugOn(art.value)) return;
       if (isProject.value && !(entry.value && path.value === entry.value.path && !showSource.value)) return;
       bridge.register(art.value.id, shownVersion.value, frame.value);
     }
@@ -158,7 +160,7 @@ export default ArtifactPanel;
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>
     </template>
     <template #actions-end>
-      <button type="button" class="btn ghost art-btn net dbg" :aria-pressed="String(debugOn(art))" @click="art.debug = !debugOn(art)"
+      <button type="button" class="btn ghost art-btn net dbg" v-if="!art.live" :aria-pressed="String(debugOn(art))" @click="art.debug = !debugOn(art)"
               :title="debugOn(art) ? 'Débogage actif : le modèle peut lire la console de cet artifact, y exécuter du code, le capturer — couper (recharge l’artifact)' : 'Débogage coupé : le permettre au modèle pour cet artifact (console, code, capture)'"
               aria-label="Débogage">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6a4 4 0 0 1 8 0M7 9h10v5a5 5 0 0 1-10 0V9zM12 9v10M4 12h3M17 12h3M5 18l2.5-1.5M19 18l-2.5-1.5M5 7l2.5 2M19 7l-2.5 2"/></svg></button>

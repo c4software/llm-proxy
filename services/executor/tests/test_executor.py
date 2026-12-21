@@ -295,6 +295,52 @@ def test_quotas_expiration_destruction_orphelins(service, monkeypatch):
     assert len(box) == 0 and os.listdir(service.root) == []
 
 
+def test_vue_du_dossier_de_travail(service, monkeypatch):
+    """POST /v1/peek : TOUS les fichiers de /work (pas seulement ceux qui
+    changent), sans caches, dossiers cachés ni target, sous ses bornes ;
+    un fichier illisible écarté seul ; même pendant une exécution ; jamais un bac créé, ni celui d'un autre
+    client."""
+    monkeypatch.setattr(sandbox, "PEEK_MAX_FILE_BYTES", 1000)
+    client, box = service()
+
+    def peek(who="clientA", session="conv1"):
+        r = client.post("/v1/peek", headers=AUTH, json={"client": who, "session": session})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    assert peek() == {"open": False, "files": [], "skipped": []} and len(box) == 0
+    run(client, (
+        "import os\n"
+        "os.makedirs('src'); os.makedirs('target/debug'); os.makedirs('.git')\n"
+        "open('src/main.rs', 'w').write('fn main() {}')\n"
+        "open('target/debug/app', 'w').write('binaire')\n"
+        "open('.git/HEAD', 'w').write('ref')\n"
+        "open('gros.log', 'w').write('x' * 2000)\n"
+        # Illisible : comme un fichier parti entre la liste et l'archive,
+        # écarté sans perdre les autres.
+        "open('verrou.txt', 'w').write('v'); os.chmod('verrou.txt', 0)\n"))
+    code = ("import os, time\nopen('README.md', 'w').write('# vol')\n"
+            "while not os.path.exists('stop'): time.sleep(0.01)\n")
+    slow = threading.Thread(target=run, args=(client, code))
+    slow.start()
+    try:
+        (work,) = [service.root / n / "work" for n in os.listdir(service.root)]
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not (work / "README.md").exists():
+            time.sleep(0.01)
+        doc = peek()                        # l'exécution court toujours
+        running = box.sessions("clientA")[0]["running"]
+    finally:
+        (work / "stop").write_text("")
+        slow.join(timeout=5.0)
+    assert running and doc["open"] is True
+    assert names(doc) == ["README.md", "src/main.rs"]
+    assert base64.b64decode(doc["files"][1]["data"]) == b"fn main() {}"
+    assert doc["skipped"] == [{"name": "gros.log", "reason": "too large"},
+                              {"name": "verrou.txt", "reason": "could not be read"}]
+    assert peek(who="clientB")["open"] is False and len(box) == 1
+
+
 def test_tous_les_bacs_occupes(service):
     """Un bac qui exécute ne cède pas sa place : 429 `busy`."""
     client, _ = service(max_sessions=1)

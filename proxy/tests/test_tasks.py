@@ -27,7 +27,7 @@ from llm_proxy.storage import conversations, tasks
 from llm_proxy.surfaces import chat_api
 from llm_proxy.tools import clock, code_execution, finish_task
 from llm_proxy.tools.contract import Call, ToolError
-from llm_proxy.ui import dashboard, task_turn, webhook_turn
+from llm_proxy.ui import dashboard, task_routes, task_turn, webhook_turn
 from llm_proxy.ui import conversation_routes
 from llm_proxy.upstream import activity, relaying
 
@@ -542,6 +542,17 @@ class Executor:
         self.destroyed.append((client, session))
         return self.bacs.pop((client, session), None) is not None
 
+    async def peek(self, client, session, transport=None):
+        """Les fichiers du bac, tels que l'exécuteur les lit ; None : en panne."""
+        if self.broken:
+            return None
+        bac = self.bacs.get((client, session))
+        if bac is None:
+            return {"open": False, "files": [], "skipped": []}
+        return {"open": True, "skipped": [], "files": [
+            {"name": str(f.relative_to(bac["dir"])), "data": f.read_bytes()}
+            for f in sorted(bac["dir"].rglob("*")) if f.is_file()]}
+
 
 @pytest.fixture
 def executor(monkeypatch, tmp_path):
@@ -551,7 +562,7 @@ def executor(monkeypatch, tmp_path):
     everywhere(monkeypatch, code_execution, "TASKS_ONLY", True)
     monkeypatch.setattr(code_execution, "URL", "http://executor.test")
     monkeypatch.setattr(code_execution, "TOKEN", "jeton")
-    for name in ("execute", "sessions", "status", "destroy"):
+    for name in ("execute", "sessions", "status", "destroy", "peek"):
         monkeypatch.setattr(code_execution, name, getattr(fake, name))
     return fake
 
@@ -756,6 +767,33 @@ def test_la_page_telecharge_le_dossier_de_travail_de_sa_conversation(page, execu
     assert page.client.get(f"/ui/conversations/{CID}/workspace").status_code == 404
     assert executor.destroyed == [(me, code_execution.session_of(CID))]
     assert tasks.workspace(bob, "b" * 16) == b"secret"
+
+
+def test_la_page_lit_en_direct_le_bac_de_sa_conversation(page, executor):
+    """La vue en direct : les fichiers texte du bac de la conversation (un
+    binaire écarté), l'intervalle de relecture ; jamais le bac d'un autre
+    compte, même pour un même identifiant de conversation ; 503 si
+    l'exécuteur ne répond pas."""
+    me, bob = digest(KEY), digest("sk-bob")
+    live = f"/ui/conversations/{CID}/workspace/live"
+    assert page.client.get(live).json() == {"open": False, "files": [], "skipped": [],
+                                            "refresh": task_routes.LIVE_REFRESH}
+    executor.seed(bob, code_execution.session_of(CID), "secret.txt")
+    assert page.client.get(live).json()["open"] is False, "le bac d'un autre compte"
+    work = executor.seed(me, code_execution.session_of(CID), "main.rs")["dir"]
+    (work / "src").mkdir()
+    (work / "src" / "vol.rs").write_text("// cap au nord\n")
+    (work / "capture.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00")
+    got = page.client.get(live).json()
+    assert got["open"] is True
+    assert [(f["path"], f["content"]) for f in got["files"]] == [
+        ("main.rs", "1"), ("src/vol.rs", "// cap au nord\n")]
+    assert got["skipped"] == [{"name": "capture.png", "reason": "binary"}]
+    save_conv(bob, "b" * 16)
+    executor.seed(bob, code_execution.session_of("b" * 16), "secret.txt")
+    assert page.client.get(f"/ui/conversations/{'b' * 16}/workspace/live").status_code == 404
+    executor.broken = True
+    assert page.client.get(live).status_code == 503
 
 
 def test_un_autre_compte_ne_lit_ni_n_arrete_la_tache(page):

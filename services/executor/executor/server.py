@@ -1,5 +1,5 @@
 """
-L'API HTTP de l'exécuteur : cinq routes derrière un jeton, une de santé.
+L'API HTTP de l'exécuteur : six routes derrière un jeton, une de santé.
 
   GET  /healthz       sans jeton — pour le healthcheck du conteneur. Dit
                       seulement si le service est prêt.
@@ -30,6 +30,10 @@ L'API HTTP de l'exécuteur : cinq routes derrière un jeton, une de santé.
                       `inputs` de la RÉPONSE est toujours là, vide au
                       besoin : c'est à lui qu'un appelant reconnaît un
                       exécuteur qui sait déposer.
+  POST /v1/peek       {"client", "session"} → {"open", "files": [{"name",
+                      "size", "data"}], "skipped"} : les fichiers de /work
+                      du bac, en lecture, même pendant une exécution (ni
+                      verrou, ni bac créé) ; `open` faux : pas de bac
   POST /v1/destroy    {"client", "session"} → {"destroyed": bool}
   GET  /v1/sessions   ?client= (facultatif) → {"data": [{"client", "session",
                       "age", "idle_for", "idle", "expires_in", "running",
@@ -272,6 +276,22 @@ def create_app(box: Sandboxes, token: str) -> FastAPI:
             "skipped": out.skipped,
             "inputs": out.inputs, "rejected": out.rejected,
         }
+
+    @app.post("/v1/peek")
+    async def peek(request: Request):
+        """Les fichiers du dossier de travail d'un bac, en lecture (la vue
+        d'une tâche en cours) ; `open` faux : pas de bac."""
+        doc = await body(request)
+        if isinstance(doc, JSONResponse):
+            return doc
+        got = await box.peek(doc.get("client", ""), doc.get("session", ""))
+        if got is None:
+            return {"open": False, "files": [], "skipped": []}
+        files, skipped = got
+        return {"open": True, "skipped": skipped,
+                "files": [{"name": f.name, "size": len(f.data),
+                           "data": base64.b64encode(f.data).decode("ascii")}
+                          for f in files]}
 
     @app.post("/v1/destroy")
     async def destroy(request: Request):

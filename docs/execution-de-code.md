@@ -83,9 +83,10 @@ Côté exécuteur, dans `docker-compose.override.yml` :
   est prévenu que le suivant est vide.
 - Les bacs ouverts se voient et se détruisent dans *Configuration →
   Exécution* ([tableau de bord](tableau-de-bord.md)), par les routes
-  `GET /v1/sessions` et `POST /v1/destroy_all` de l'exécuteur : il faut
-  l'image de l'exécuteur de la même version que le proxy (un exécuteur plus
-  ancien y paraît injoignable).
+  `GET /v1/sessions` et `POST /v1/destroy_all` de l'exécuteur ; la [vue en
+  direct](taches.md#dans-le-chat) d'une tâche lit son bac par
+  `POST /v1/peek`. Il faut l'image de l'exécuteur de la même version que le
+  proxy (un exécuteur plus ancien y paraît injoignable).
 
 ### Le système d'un bac
 

@@ -85,7 +85,7 @@ import { useChatVoice } from "./useChatVoice.js";
 import { useChatImages } from "./useChatImages.js";
 import { useChatCards } from "./useChatCards.js";
 import { useChatCompact } from "./useChatCompact.js";
-import { useChatTasks, COMMAND as TASK_COMMAND } from "./useChatTasks.js";
+import { useChatTasks, COMMAND as TASK_COMMAND, LIVE_ID } from "./useChatTasks.js";
 import { setOpener as setLinuxOpener, vm as linuxVm } from "./tools/sandbox/linuxvm.js";
 import { setWaker } from "./tools/device/notifications.js";
 import { download } from "../lib/files.js";
@@ -452,6 +452,22 @@ const ChatPanel = {
     // proxy y écrit seul, la page n'y écrit pas.
     const task = useChatTasks({ current, enabled: !!props.session.tasks, status,
                                 save: S.saveNow, onUnauthorized: () => emit("unauthorized") });
+    onUnmounted(task.hideLive);
+    // Les artifacts du panneau : ceux de la conversation, et la vue en
+    // direct du dossier de travail quand elle est montrée (jamais gardée
+    // avec la conversation).
+    const panelArtifacts = computed(() => {
+      const own = (current.value && current.value.artifacts) || [];
+      return task.live.value ? [...own, task.live.value] : own;
+    });
+    function openLive() {
+      task.showLive();
+      openArtifact(LIVE_ID);
+    }
+    // Le panneau fermé, ou un autre artifact choisi : la vue n'est plus relue.
+    watch([artifactsOpen, artifactId], ([open, id]) => {
+      if (!open || id !== LIVE_ID) task.hideLive();
+    });
     const serverBusy = computed(() => !!(current.value && (task.running.value
       || current.value.messages.some((m) => m.serverTurn))));
     const canSend = computed(() => Boolean(current.value && !serverBusy.value
@@ -1485,7 +1501,7 @@ const ChatPanel = {
              toggleTool, pickFiles, pickFolderFiles, closeFolder, folderReady, folderCount, attachOpen,
              toolsOpen, hostedShown, devicesShown, hostedOn, activeTools, deviceOn, toggleDevice,
              promptOpen, hiddenPrompt, hostedCost, familyCost, toolsCost, showPrompt,
-             canPick, pickFolder, generateMore, moreCount, assets, assetsOpen, assetKey, toggleAssets, locateAsset, zoomIndex, zoomGo, artifactsOpen, artifactId, openArtifact, toggleArtifacts,
+             canPick, pickFolder, generateMore, moreCount, assets, assetsOpen, assetKey, toggleAssets, locateAsset, zoomIndex, zoomGo, artifactsOpen, artifactId, openArtifact, toggleArtifacts, panelArtifacts, openLive,
              linuxOpen, linuxOffered, toggleLinux,
              notifyOn, toggleNotify, notifySupported: notify.supported(),
              voiceName, voiceSupported, playing, listen,
@@ -1511,7 +1527,7 @@ export default ChatPanel;
     </div>
   </div>
   <div class="panel chat" v-else
-       :class="{ 'with-memory': (memoryOpen && $props.session.memory) || (artifactsOpen && current && (current.artifacts || []).length)
+       :class="{ 'with-memory': (memoryOpen && $props.session.memory) || (artifactsOpen && current && panelArtifacts.length)
                    || (linuxOpen && current) || (assetsOpen && assets.length),
                  'side-wide': artifactsOpen || linuxOpen || (assetsOpen && assets.length), incognito: current && current.incognito }">
     <section class="chat-main chat-loading" v-if="!current" :aria-busy="String(!loadError)">
@@ -1602,6 +1618,8 @@ export default ChatPanel;
       <div class="task-bar" v-if="task.running.value" role="status">
         <span class="task-title">Tâche en cours · reste {{ task.left.value }}</span>
         <span class="dim task-prompt" :title="task.running.value.prompt">{{ task.running.value.prompt }}</span>
+        <button type="button" class="btn ghost" @click="openLive()"
+                title="Les fichiers du dossier de travail de la tâche, relus pendant qu'elle avance">Fichiers</button>
         <button type="button" class="btn ghost" @click="task.stop()">Arrêter</button>
       </div>
       <div class="task-bar" v-else-if="task.workspace.value">
@@ -1636,8 +1654,8 @@ export default ChatPanel;
     </section>
     <memory-panel v-if="memoryOpen && $props.session.memory" compact
                   :stamp="memoryStamp" @close="toggleMemory(false)"></memory-panel>
-    <artifact-panel v-else-if="artifactsOpen && current && (current.artifacts || []).length"
-                    :artifacts="current.artifacts" :selected="artifactId"
+    <artifact-panel v-else-if="artifactsOpen && current && panelArtifacts.length"
+                    :artifacts="panelArtifacts" :selected="artifactId"
                     @select="artifactId = $event" @close="toggleArtifacts(false)"></artifact-panel>
     <asset-panel v-else-if="assetsOpen && assets.length" :images="assets" :selected="assetKey" :busy="streaming"
                  @select="assetKey = $event" @retouch="retouch" @locate="locateAsset" @close="toggleAssets(false)"></asset-panel>

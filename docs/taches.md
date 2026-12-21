@@ -141,6 +141,16 @@ modification (`409`, type `task_running`), sauf le titre, qui se change
 réponse en cours comme interrompue. Une conversation neuve lancée par
 `/task` prend pour titre le début de la consigne.
 
+Le bouton *Fichiers* du bandeau ouvre, dans le panneau des artifacts, la
+**vue en direct** du dossier de travail : l'arborescence de `/work` dans le
+bac de la conversation et la source colorée du fichier choisi (l'aperçu pour
+un HTML), relues toutes les 10 secondes tant que la vue est ouverte. Elle
+lit le bac sans attendre le programme en cours et sans rien y écrire ; le
+modèle n'en sait rien. N'y figurent que les fichiers texte : ni les fichiers
+ou dossiers cachés, ni `__pycache__`, `node_modules` ou `target`, ni un
+fichier de plus de 256 ko ; 300 fichiers et 8 Mo au plus. *Télécharger* du
+panneau en fait un `.zip`.
+
 Hors tâche, une conversation qui a une archive de son
 [dossier de travail](#dossier-de-travail) affiche un lien pour la
 télécharger. Le chat ne travaille pas dans le bac de la tâche : l'outil
@@ -158,6 +168,7 @@ proxy ouvert.
 | `GET /ui/tasks/{id}` | Une tâche |
 | `POST /ui/tasks/{id}/stop` | L'arrête ; `409` si elle ne courait plus |
 | `GET /ui/conversations/{id}/workspace` | L'archive du [dossier de travail](#dossier-de-travail) de la conversation (`application/gzip`, téléchargée) ; `404` sans archive |
+| `GET /ui/conversations/{id}/workspace/live` | `{open, files, skipped, refresh}` : les fichiers texte du bac de la conversation (`files` : `path`, `size`, `content`), les fichiers écartés (`skipped` : `name`, `reason`), l'intervalle de relecture (`refresh`, en secondes) ; `open` faux sans bac ; `404` conversation inconnue, `503` exécuteur injoignable ou trop ancien |
 
 Une tâche rendue porte `id`, `conversation`, `prompt`, `model`, `tools`,
 `deadline`, `status`, `rounds`, `nudges`, `created`, `updated` (dates en

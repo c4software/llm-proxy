@@ -62,6 +62,12 @@ FORWARD = "/usr/local/share/sandbox/forward.py"
 FORWARD_ADDR = "127.0.0.1:3128"
 WORKDIR = "/work"
 STAMP = ".sbx_stamp"            # dans /work : repère « avant l'exécution »
+# La VUE du dossier de travail (Sandboxes.peek) : un projet à lire, pas des
+# fichiers produits — plus de fichiers, chacun plus petit. Ni les dossiers
+# cachés, ni __pycache__, node_modules ou target (une compilation).
+PEEK_MAX_FILES = 300
+PEEK_MAX_FILE_BYTES = 256_000
+PEEK_MAX_TOTAL_BYTES = 8_000_000
 # Premier uid des bacs, DANS l'espace d'utilisateurs de podman : le bac
 # n° i tourne sous UID_BASE + i. Un uid par bac, pour que RLIMIT_NPROC
 # (compté par uid) borne chaque bac à part, cgroups ou non.
@@ -562,6 +568,16 @@ class Sandboxes:
             await self._drop(key)
         return len(dead)
 
+    async def peek(self, client: str, session: str):
+        """Les fichiers de /work du bac de (client, session), en LECTURE :
+        sans attendre l'exécution en cours (pas de verrou), sans repère,
+        sans bac créé ni vie prolongée. Rend (fichiers, écartés), ou None
+        s'il n'y a pas de bac démarré."""
+        s = self._sessions.get((client, session))
+        if s is None or not s.name or s.dead:
+            return None
+        return await self._harvest(s, since=False)
+
     async def destroy(self, client: str, session: str) -> bool:
         """Détruit le bac de cette session, même en pleine exécution."""
         return await self._drop((client, session))
@@ -798,8 +814,10 @@ class Sandboxes:
         return [{"name": name, "size": len(wanted[name])}
                 for name in wanted if name in there], rejected[:50]
 
-    async def _harvest(self, s: _Session):
-        """Les fichiers de /work créés ou modifiés par l'exécution :
+    async def _harvest(self, s: _Session, since: bool = True):
+        """Les fichiers de /work créés ou modifiés par l'exécution
+        (`since`), ou tous ceux du dossier sous les bornes de la vue
+        (PEEK_*, peek) :
         liste, tri sous les plafonds, puis UNE archive tar lue sous
         plafond. Les fichiers et dossiers cachés (caches, le repère), les
         `__pycache__` et les `node_modules` ne sont pas des fichiers
@@ -810,17 +828,28 @@ class Sandboxes:
         est alors un fichier produit comme un autre. Rend (fichiers,
         écartés)."""
         lim = self.limits
+        most_files, most_bytes, most_total = (
+            (lim.max_files, lim.max_file_bytes, lim.max_total_bytes) if since
+            else (PEEK_MAX_FILES, PEEK_MAX_FILE_BYTES, PEEK_MAX_TOTAL_BYTES))
+        # La vue lit un dossier qu'un programme change peut-être : un fichier
+        # parti entre la liste et l'archive est écarté, pas une erreur (code
+        # 1 de find et de tar) ; leurs avertissements ne vont pas dans le flux.
+        quiet = () if since else ("sh", "-c", 'exec "$@" 2>/dev/null', "sh")
+        fine = (0,) if since else (0, 1)
         try:
             rc, raw, lost = await self._run(
-                "exec", "--workdir", WORKDIR, s.name,
+                "exec", "--workdir", WORKDIR, s.name, *quiet,
                 "find", ".", "-xdev",
                 "(", "-name", ".*", "-o", "-name", "__pycache__",
-                "-o", "-name", "node_modules", ")", "!", "-name", ".", "-prune",
-                "-o", "-type", "f", "-cnewer", STAMP, "-printf", r"%s %P\0",
+                "-o", "-name", "node_modules",
+                *(() if since else ("-o", "-name", "target")),
+                ")", "!", "-name", ".", "-prune",
+                "-o", "-type", "f", *(("-cnewer", STAMP) if since else ()),
+                "-printf", r"%s %P\0",
                 timeout=15, cap=200_000)
         except TimeoutError:
             return [], []
-        if rc != 0:
+        if rc not in fine:
             return [], []
         if lost:
             return [], [{"name": "*", "reason": "too many files changed"}]
@@ -839,11 +868,11 @@ class Sandboxes:
                     "utf-8", "surrogateescape").decode("utf-8", "replace"),
                     "reason": "unreadable name"})
             else:
-                if int(size) > lim.max_file_bytes:
+                if int(size) > most_bytes:
                     skipped.append({"name": name, "reason": "too large"})
-                elif len(wanted) >= lim.max_files:
+                elif len(wanted) >= most_files:
                     skipped.append({"name": name, "reason": "too many files"})
-                elif total + int(size) > lim.max_total_bytes:
+                elif total + int(size) > most_total:
                     skipped.append({"name": name, "reason": "total too large"})
                 else:
                     wanted.append(name)
@@ -853,14 +882,15 @@ class Sandboxes:
             try:
                 # «./» devant chaque nom : aucun ne se lit comme une option.
                 rc, raw, lost = await self._run(
-                    "exec", "--interactive", "--workdir", WORKDIR, s.name,
+                    "exec", "--interactive", "--workdir", WORKDIR, s.name, *quiet,
                     "tar", "-cf", "-", "--null", "--no-recursion",
-                    "--hard-dereference", "-T", "-",
+                    "--hard-dereference", *(() if since else ("--ignore-failed-read",)),
+                    "-T", "-",
                     stdin=b"".join(b"./" + n.encode() + b"\0" for n in wanted),
-                    timeout=30, cap=lim.max_total_bytes + 1_000_000)
+                    timeout=30, cap=most_total + 1_000_000)
             except TimeoutError:
-                rc, raw, lost = 1, b"", 0
-            if rc == 0 and not lost:
+                rc, raw, lost = -1, b"", 0
+            if rc in fine and not lost:
                 ask = set(wanted)
                 try:
                     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
@@ -870,7 +900,7 @@ class Sandboxes:
                             # ni nom ajouté entre la liste et l'archive.
                             name = m.name.removeprefix("./")
                             if m.isreg() and name in ask \
-                                    and m.size <= lim.max_file_bytes:
+                                    and m.size <= most_bytes:
                                 ask.discard(name)
                                 files.append(
                                     File(name, tar.extractfile(m).read()))

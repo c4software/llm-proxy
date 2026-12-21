@@ -336,6 +336,29 @@ async def destroy(client: str, session: str, transport=None) -> bool | None:
     return None if got is None else bool(got.get("destroyed"))
 
 
+async def peek(client: str, session: str, transport=None) -> dict | None:
+    """POST /v1/peek : les fichiers du dossier de travail du bac de
+    (client, session), lus sans attendre l'exécution en cours → {"open",
+    "files": [{"name", "data" (octets)}], "skipped"} ; `open` faux : pas de
+    bac. None : l'exécuteur n'a pas pu être joint, ou ne sait pas (trop
+    ancien)."""
+    got = await _admin("POST", "/v1/peek", transport,
+                       json={"client": client, "session": session})
+    if not isinstance(got, dict):
+        return None
+    files = []
+    for f in got.get("files") if isinstance(got.get("files"), list) else ():
+        try:
+            files.append({"name": f["name"] + "",
+                          "data": base64.b64decode(f["data"], validate=True)})
+        except (TypeError, KeyError, ValueError, binascii.Error):
+            continue
+    skipped = got.get("skipped")
+    return {"open": got.get("open") is True, "files": files,
+            "skipped": [s for s in skipped if isinstance(s, dict)]
+            if isinstance(skipped, list) else []}
+
+
 def session_of(cid: str) -> str:
     """Le bac de la conversation `cid` de la page (tools.Call.session)."""
     return "conversation-" + cid
