@@ -66,7 +66,7 @@ const windows = (q) => WINDOWS.filter(([, k]) => gauge(q[k]).limited).map(([labe
 /** Un backend, ses seuls buckets reçus ou définis ; null s'il n'a rien à montrer. */
 function shown(b) {
   const buckets = b.buckets.filter((q) => windows(q).length || left(q.remaining));
-  return buckets.length || b.budget.length || b.upstream_429 ? { ...b, buckets } : null;
+  return buckets.length || b.budget.length || b.upstream_429 || b.from_headers ? { ...b, buckets } : null;
 }
 function left(remaining) {
   const keys = Object.keys(remaining || {});
@@ -128,6 +128,8 @@ export default QuotasPart;
             </div>
           </div>
         </div>
+        <p class="note" v-if="b.from_headers && !b.buckets.length">Ce backend ne publie pas les limites de
+          son compte : celles de chaque modèle s'affichent après sa première réponse.</p>
         <div class="quota-rows">
           <div class="quota-row" v-for="q in b.buckets" :key="q.key">
             <div class="quota-name"><strong>{{ q.name }}</strong>

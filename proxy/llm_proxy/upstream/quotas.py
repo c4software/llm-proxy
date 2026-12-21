@@ -18,7 +18,8 @@ Le bucket d'un modèle (nom sans préfixe), par priorité :
   3. une famille de [quotas.family_limits] (préfixes de noms) ;
   4. le générique ([quotas].generic_rpm / generic_tpm), un par modèle ;
      les plafonds qu'annoncent les en-têtes des réponses (rate_headers.py)
-     le remplacent.
+     le remplacent, gardés d'un démarrage à l'autre (set_learned,
+     on_learn).
 [quotas].margin s'applique à toutes ces limites.
 
 Quel que soit le bucket, le RESTANT qu'annoncent ces en-têtes retient
@@ -433,11 +434,18 @@ class QuotaState:
         self.no_budget = False                              # pas de forfait
         self.upstream_429 = 0                               # 429 reçus malgré le limiteur
         self.daily_requests = False                         # `requests` à la journée (Groq)
+        # Les plafonds bruts qu'ont annoncés les en-têtes, par modèle :
+        # repris d'un démarrage à l'autre (set_learned) ; `on_learn(modèle,
+        # plafonds)` est appelé quand ils changent.
+        self.learned: dict[str, dict[str, int]] = {}
+        self.on_learn = None
         self.limiters: dict[str, Limiter] = {}
         _states.append(self)
 
     def close(self) -> None:
-        """Le backend est retiré : son état quitte le cartouche."""
+        """Le backend est retiré : son état quitte le cartouche, et une
+        réponse encore en vol n'apprend plus rien pour lui."""
+        self.on_learn = None
         if self in _states:
             _states.remove(self)
 
@@ -468,6 +476,22 @@ class QuotaState:
                     lim.update(with_margin(r["rpm"]), with_margin(r["tpm"]),
                                with_margin(r["rpd"]), with_margin(r["tpd"]), "compte")
 
+    def set_learned(self, learned: dict[str, dict[str, int]]) -> None:
+        """Les plafonds appris lors d'un démarrage précédent : chaque modèle
+        qui n'a ni règle, ni routeur, ni famille reçoit son bucket, montré
+        tout de suite (Configuration → Quotas) et réglé sur eux."""
+        self.learned.update(learned)
+        for model in learned:
+            if self.bucket_of(model) == f"generic:{model}":
+                self.get_limiter({"model": model})
+
+    def _apply_learned(self, lim: Limiter, model: str) -> None:
+        caps = self.learned.get(model)
+        if caps:
+            lim.update(*(with_margin(caps[k]) if caps.get(k) else old for k, old in (
+                ("rpm", lim.minute.max_req), ("tpm", lim.minute.max_tok),
+                ("rpd", lim.day.max_req), ("tpd", lim.day.max_tok))), "en-têtes")
+
     def observe(self, limiter: Limiter, headers, since: float) -> None:
         """Les en-têtes d'une réponse de l'amont, sur le limiteur qui a
         placé sa requête à `since` (Limiter.announced). Les `requests` de
@@ -475,13 +499,27 @@ class QuotaState:
         génériques des modèles revient au générique."""
         daily = self.daily_requests
         told, self.daily_requests = rate_headers.parse(headers, daily)
+        changed = set()
         if self.daily_requests and not daily:
+            for model, caps in self.learned.items():     # un rpd pris pour un rpm
+                if "rpm" in caps:
+                    self.learned[model] = {k: v for k, v in caps.items() if k != "rpm"}
+                    changed.add(model)
             for lim in self.limiters.values():
                 if lim.source == "en-têtes":
                     lim.update(with_margin(GENERIC_RPM), lim.minute.max_tok,
                                lim.day.max_req, lim.day.max_tok, lim.source)
         if told:
             limiter.announced(told, since)
+        if told and limiter.own_generic:
+            caps = {**self.learned.get(limiter.name, {}),
+                    **{k: cap for k, (cap, _, _) in told.items()}}
+            if caps != self.learned.get(limiter.name):
+                self.learned[limiter.name] = caps
+                changed.add(limiter.name)
+        if self.on_learn is not None:                    # une fois par modèle, une copie
+            for model in changed:
+                self.on_learn(model, dict(self.learned[model]))
 
     def _rule_of(self, m: str) -> int | None:
         base = m.rsplit("/", 1)[-1]
@@ -550,6 +588,8 @@ class QuotaState:
             lim = Limiter(key.removeprefix("generic:"), "générique",
                           rpm=with_margin(GENERIC_RPM), tpm=with_margin(GENERIC_TPM))
             lim.own_generic = key != "generic:*"
+            if lim.own_generic:
+                self._apply_learned(lim, lim.name)
             log.info(
                 "[%s] modèle %r hors compte, règles et familles → bucket "
                 "générique (%d RPM, %d TPM)", self.name, model, GENERIC_RPM, GENERIC_TPM,

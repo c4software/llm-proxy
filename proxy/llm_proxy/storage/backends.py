@@ -72,6 +72,10 @@ def _table(c) -> None:
                                            "chat_template": "INTEGER NOT NULL DEFAULT 0",
                                            "effort_map": "TEXT NOT NULL DEFAULT '{}'",
                                            "model_efforts": "TEXT NOT NULL DEFAULT '{}'"})
+    c.execute("""CREATE TABLE IF NOT EXISTS learned_limits (
+        owner TEXT NOT NULL, backend TEXT NOT NULL, model TEXT NOT NULL,
+        caps TEXT NOT NULL, updated REAL NOT NULL,
+        PRIMARY KEY (owner, backend, model))""")
 
 
 _run = owned.runner(_table)
@@ -270,7 +274,7 @@ def update(owner: str | None, bid: str, body, reserved=frozenset(),
         if owner is None:
             row = c.execute("SELECT owner FROM user_backends WHERE id = ?", (bid,)).fetchone()
             owner = row[0] if row else ""
-        old = c.execute("SELECT url, api_key, disabled, quotas, limits, headers, models "
+        old = c.execute("SELECT url, api_key, disabled, quotas, limits, headers, models, name "
                         "FROM user_backends "
                         "WHERE owner = ? AND id = ?", (owner, bid)).fetchone()
         if old is None:
@@ -284,6 +288,16 @@ def update(owner: str | None, bid: str, body, reserved=frozenset(),
         kept = json.loads(old[5] or "{}") if same else {}
         heads = _headers(kept if f["headers"] is None else f["headers"], kept)
         _clash(c, f, owner, bid)
+        # Ses limites apprises suivent son nom ; une autre origine, un autre
+        # compte amont : oubliées.
+        if not same:
+            c.execute("DELETE FROM learned_limits WHERE owner = ? AND backend = ?",
+                      (owner, old[7]))
+        elif f["name"] != old[7]:
+            c.execute("DELETE FROM learned_limits WHERE owner = ? AND backend = ?",
+                      (owner, f["name"]))
+            c.execute("UPDATE learned_limits SET backend = ? WHERE owner = ? AND backend = ?",
+                      (f["name"], owner, old[7]))
         c.execute("UPDATE user_backends SET name = ?, api = ?, url = ?, api_key = ?, "
                   "shared = ?, images = ?, tokenize_path = ?, disabled = ?, quotas = ?, "
                   "tool_choice = ?, limits = ?, headers = ?, models = ?, chat_template = ?, "
@@ -299,13 +313,50 @@ def update(owner: str | None, bid: str, body, reserved=frozenset(),
 
 
 def delete(owner: str | None, bid: str) -> int:
-    """Le backend `bid` du compte `owner`, ou de n'importe qui (None : admin)."""
+    """Le backend `bid` du compte `owner`, ou de n'importe qui (None :
+    admin), avec les limites apprises de ses réponses."""
     owned.check_id(bid, "backend")
-    if owner is None:
-        return _run(lambda c: c.execute("DELETE FROM user_backends WHERE id = ?",
-                                        (bid,)).rowcount)
-    return _run(lambda c: c.execute("DELETE FROM user_backends WHERE owner = ? AND id = ?",
-                                    (owner, bid)).rowcount)
+
+    def q(c):
+        rows = c.execute("SELECT owner, name FROM user_backends WHERE id = ?"
+                         + ("" if owner is None else " AND owner = ?"),
+                         (bid,) if owner is None else (bid, owner)).fetchall()
+        for o, name in rows:
+            c.execute("DELETE FROM learned_limits WHERE owner = ? AND backend = ?", (o, name))
+            c.execute("DELETE FROM user_backends WHERE owner = ? AND id = ?", (o, bid))
+        return len(rows)
+    return _run(q)
+
+
+# ── les limites apprises ────────────────────────────────────────────────
+# Les plafonds qu'annoncent les en-têtes des réponses d'un backend à quotas
+# (upstream/quotas.py), par modèle : gardés d'un démarrage à l'autre.
+# `owner` : le compte du backend, «» pour un backend du TOML.
+
+def learned(owner: str, backend: str) -> dict[str, dict]:
+    """{modèle : {rpm, tpm, rpd, tpd}} appris pour ce backend. BLOQUANT."""
+    rows = _run(lambda c: c.execute(
+        "SELECT model, caps FROM learned_limits WHERE owner = ? AND backend = ?",
+        (owner, backend)).fetchall())
+    out = {}
+    for model, caps in rows:
+        try:
+            got = json.loads(caps)
+        except ValueError:
+            continue
+        caps = {k: v for k, v in got.items() if k in ("rpm", "tpm", "rpd", "tpd")
+                and isinstance(v, int) and not isinstance(v, bool) and v > 0} \
+            if isinstance(got, dict) else {}
+        if caps:
+            out[model] = caps
+    return out
+
+
+def learn(owner: str, backend: str, model: str, caps: dict) -> None:
+    """Les plafonds appris d'un modèle, remplacés. BLOQUANT."""
+    _run(lambda c: c.execute(
+        "INSERT OR REPLACE INTO learned_limits (owner, backend, model, caps, updated) "
+        "VALUES (?, ?, ?, ?, ?)", (owner, backend, model, json.dumps(caps), time.time())))
 
 
 def rows() -> list[dict]:

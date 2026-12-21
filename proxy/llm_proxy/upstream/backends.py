@@ -26,6 +26,7 @@ import asyncio
 import fnmatch
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx2
 
@@ -144,6 +145,10 @@ class Backend:
         # (catalog._announced_efforts), rempli avec le catalogue.
         self.announced_efforts: dict[str, list[str]] = {}
         self.model_max_out: dict[str, int] = {}
+        # Backend OpenAI : les modèles (minuscules) que son chat passe par
+        # /v1/responses (upstream/responses.py) — dits par le catalogue, ou
+        # appris d'un refus de chat/completions.
+        self.responses_models: set[str] = set()
         # Type imposé pour des modèles de CE backend, par motif (jokers
         # shell, casse ignorée) : pour un catalogue qui ne dit pas ce que
         # sont ses modèles (llama-swap) et dont le nom trompe la déduction.
@@ -233,6 +238,8 @@ _refreshing = asyncio.Lock()
 # Les clients des backends retirés, fermés après le délai d'une requête (ou
 # à l'arrêt).
 _retired: set[httpx2.AsyncClient] = set()
+# Les plafonds appris rangés en base hors de la boucle, un à la fois.
+LEARNING = ThreadPoolExecutor(1, thread_name_prefix="limites-apprises")
 
 
 def visible() -> dict[str, Backend]:
@@ -363,13 +370,32 @@ async def open_clients() -> None:
 
 def watch_quotas(b: Backend) -> asyncio.Task:
     """La tâche de fond d'un backend à quotas, du TOML comme d'un compte :
-    lit les limites de son compte (albert.refresh), puis les relit toutes
+    reprend les plafonds appris des en-têtes lors d'un démarrage précédent
+    et range les nouveaux (storage/backends.learned), lit les limites de
+    son compte (albert.refresh), puis les relit toutes
     les [quotas].limits_refresh s ; tant qu'elles n'ont jamais pu être lues
     (backend injoignable), toutes les RETRY_UNLOADED s. Un backend sans
     limites de compte (sans clé, /v1/limits → 404 ou 405) n'est plus
     interrogé, même s'il en avait publié avant (les dernières lues restent). Arrêtée
     quand le backend est retiré."""
+    owner = b.owner or ""
+
+    def keep(model: str, caps: dict) -> None:
+        try:
+            user_backends.learn(owner, b.name, model, caps)
+        except Exception:               # rien de perdu : réappris à la réponse suivante
+            log.exception("[%s] limites apprises non rangées", b.name)
+
+    def learn(model: str, caps: dict) -> None:   # dans l'ordre : un seul fil
+        asyncio.get_running_loop().run_in_executor(LEARNING, keep, model, caps)
+
     async def run():
+        try:
+            b.quota_state.set_learned(await asyncio.to_thread(
+                user_backends.learned, owner, b.name))
+        except Exception:               # la base illisible : on réapprend
+            log.exception("[%s] limites apprises illisibles", b.name)
+        b.quota_state.on_learn = learn
         loaded = False
         while True:
             b.quota_state.account_tried = time.time()
@@ -435,6 +461,9 @@ def quota_view(b: Backend) -> dict:
             rows.append({"key": key, "name": lim.name, **_bucket(lim)})
     return {"name": b.name, "owner": b.owner,
             "account_read": st.account_read or None, "upstream_429": st.upstream_429,
+            # Sans limites de compte : celles des en-têtes, à la première
+            # réponse de chaque modèle.
+            "from_headers": st.no_account,
             "buckets": rows,
             "budget": st.budget or [], "budget_read": st.budget_read or None}
 

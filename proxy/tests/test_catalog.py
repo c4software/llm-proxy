@@ -121,8 +121,9 @@ def test_architecture_a_la_forme_d_openrouter():
 def test_un_catalogue_multi_protocoles_ne_garde_que_ce_que_le_backend_sert():
     """OpenCode Zen dit par modèle les API qui le servent (`api`) et des
     types à lui (`chat`, `embedding`, `image`) : un backend `openai` garde
-    chat-completions, embeddings et images, un backend `anthropic` messages ;
-    les types sont ramenés à ceux d'Albert."""
+    chat-completions, responses (son chat y passe), embeddings et images,
+    un backend `anthropic` messages ; les types sont ramenés à ceux
+    d'Albert."""
     def zen(api):
         return [
             {"id": "glm", "type": "chat", "api": {"chat-completions": {}},
@@ -138,12 +139,14 @@ def test_un_catalogue_multi_protocoles_ne_garde_que_ce_que_le_backend_sert():
         ]
     for api, expected in (
             ("openai", {"glm": "text-generation", "kimi": "image-text-to-text",
+                        "gpt": "text-generation",
                         "emb": "text-embeddings-inference", "img": "text-to-image"}),
             ("anthropic", {"claude": "image-text-to-text"})):
         b = serving(zen(api), "zen", url=f"http://zen-{api}.test", api=api)
         got = asyncio.run(catalog.fetch_models(b))
         assert {e["id"].removeprefix("zen/"): e["type"] for e in got} == expected, api
         assert b.models == set(expected), api
+        assert b.responses_models == ({"gpt"} if api == "openai" else set()), api
 
 
 def test_un_catalogue_mistral_est_type_par_ses_capacites():

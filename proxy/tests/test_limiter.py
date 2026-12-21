@@ -14,6 +14,7 @@ import pytest
 from fakes import FakeUpstream, chunk, everywhere, quota_limited, sse, usage
 from llm_proxy.core import identity, limits
 from llm_proxy.access import auth, fairshare
+from llm_proxy.storage import backends as user_backends
 from llm_proxy.upstream import albert, backends, quotas, relaying
 
 
@@ -186,8 +187,10 @@ def test_the_caps_announced_in_the_headers_replace_a_model_s_generic_ones(monkey
             state.observe(bucket, {"x-ratelimit-limit-requests": "1000",
                                    "x-ratelimit-remaining-requests": "990",
                                    "x-ratelimit-reset-requests": reset}, time.monotonic())
-        # Le rpm des réponses à 6 s ôté, de tous les buckets.
+        # Le rpm des réponses à 6 s ôté, de tous les buckets et de ce qui
+        # est appris pour le démarrage suivant.
         assert (lim.minute.max_req, lim.day.max_req, other.minute.max_req) == (27, 900, 27)
+        assert state.learned == {"m": {"rpd": 1000}, "n": {}}
     finally:
         state.close()
     # Le générique commun (au-delà de MAX_BUCKETS) ne prend les plafonds d'aucun modèle.
@@ -429,6 +432,68 @@ def test_no_account_limits_stops_the_background_refresh(monkeypatch):
                 await b.client.aclose()
         asyncio.run(go())
         assert asked == ["/v1/limits"], status
+
+
+def test_the_caps_learned_from_the_headers_survive_a_restart():
+    """A backend without account limits learns a model's caps from the
+    headers; started again, it shows that model's bucket at once, with
+    those caps (margin applied), and says it learns from the headers.
+    Another account's backend of the same name learns on its own. What an
+    account backend learned follows its renaming, is forgotten when it
+    moves to another origin or is deleted, and another account's deletion
+    leaves it alone. A backend withdrawn learns nothing more from a
+    response still in flight."""
+    def handler(request):
+        return httpx2.Response(404, json={"detail": "no"})
+
+    async def life(owner, learn=None):
+        b = backends.Backend("oa", {"url": "http://oa.invalid", "quotas": True,
+                                    "api_key": "k"})
+        b.owner = owner
+        b.client = httpx2.AsyncClient(base_url=b.url, transport=httpx2.MockTransport(handler))
+        try:
+            await asyncio.wait_for(backends.watch_quotas(b), 2)
+            view = backends.quota_view(b)
+            if learn:
+                lim = b.quota_state.get_limiter({"model": "gpt-x"})
+                b.quota_state.observe(lim, learn, time.monotonic())
+                for _ in range(200):                      # rangé par un fil à part
+                    if await asyncio.to_thread(user_backends.learned, owner or "", "oa"):
+                        break
+                    await asyncio.sleep(0.01)
+                b.quota_state.close()                   # retiré, une réponse en vol
+                late = b.quota_state.get_limiter({"model": "gpt-late"})
+                b.quota_state.observe(late, learn, time.monotonic())
+                await asyncio.to_thread(backends.LEARNING.submit(lambda: None).result)
+            return view
+        finally:
+            b.quota_state.close()
+            await b.client.aclose()
+
+    first = run(life(None, {"x-ratelimit-limit-requests": "500",
+                            "x-ratelimit-remaining-requests": "499",
+                            "x-ratelimit-limit-tokens": "30000",
+                            "x-ratelimit-remaining-tokens": "29000"}))
+    assert first["from_headers"] and first["buckets"] == []
+    again = run(life(None))
+    assert [(q["name"], q["source"], q["minute"]["max_requests"], q["minute"]["max_tokens"])
+            for q in again["buckets"]] == [("gpt-x", "en-têtes", 450, 27000)]
+    assert run(life("bob"))["buckets"] == [], "another account's backend"
+
+    conf = {"name": "oa", "api": "openai", "url": "https://oa.exemple.fr", "shared": False}
+    made = user_backends.create("bob", conf)
+    user_backends.learn("bob", "oa", "gpt-x", {"rpm": 500})
+    user_backends.update("bob", made["id"], {**conf, "name": "oa2"})
+    assert user_backends.learned("bob", "oa2") == {"gpt-x": {"rpm": 500}}
+    assert user_backends.delete("alice", made["id"]) == 0
+    assert user_backends.learned("bob", "oa2") == {"gpt-x": {"rpm": 500}}
+    user_backends.update("bob", made["id"], {**conf, "name": "oa2", "url": "https://autre.fr"})
+    assert user_backends.learned("bob", "oa2") == {}
+    user_backends.learn("bob", "oa2", "gpt-x", {"rpm": 500})
+    assert user_backends.delete("bob", made["id"]) == 1
+    assert user_backends.learned("bob", "oa2") == {}
+    assert user_backends.learned("", "oa") == {"gpt-x": {"rpm": 500, "tpm": 30000}}, \
+        "nothing learned after the withdrawal"
 
 
 def test_a_stream_cut_midway_is_told_and_counted_502(proxy, monkeypatch):

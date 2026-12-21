@@ -194,6 +194,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `upstream/mistral.py` | Le forfait mensuel d'un compte Mistral : `/v1/billing/budget` (`refresh`), lu par `backends.read_for_page` pour *Configuration → Quotas* |
 | `upstream/rate_headers.py` | Les limites annoncées dans les en-têtes d'une réponse (Mistral, OpenAI, Groq, Anthropic) : `parse`, appliquées par `QuotaState.observe` depuis `send_upstream`, sur le bucket de la requête |
 | `upstream/anthropic.py` | Le backend Anthropic natif (`api = "anthropic"`) : chat/completions ↔ Messages, flux compris |
+| `upstream/responses.py` | Le chat d'un backend `openai` par `/v1/responses` pour les modèles que chat/completions ne sert pas en entier (catalogue, ou refus appris : `wants_responses`, `Backend.responses_models`) : chat/completions ↔ Responses, flux compris |
 | `upstream/openai.py` | La réponse de chat d'un backend `openai` dont le `content` est une liste de morceaux (Mistral) ramenée à une chaîne et à `reasoning_content` (`normalize`, `Upstream`) ; l'enveloppe des adaptateurs de réponse (`Adapted`) |
 | `upstream/activity.py` | L'activité en direct, en mémoire : les requêtes relayées en cours (`begin` à la création d'un `Call`, `end` à son `done` ; un `Call` disparu sans fin en sort seul) et celles finies dans la fenêtre glissante (`WINDOW`), avec client, compte, source (`stats.SOURCE`), modèle et backend |
 | `upstream/relaying.py` | Le relais : `Call`, porte (`gate`, `share_gate`), le corps ajusté au backend (`inject_tool_choice`, `cap_max_tokens`, `fit_fields`), `forward`, `relay` (et la durée d'un flux, `generation` des statistiques), `drain` |
@@ -260,7 +261,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `storage/voices.py` | Les voix clonées de la page, par compte (table à part de `conversations.db`) |
 | `storage/music.py` | La bibliothèque de l'onglet Musique, par compte (table à part de `conversations.db`) : MP3 et entrée de chaque morceau, borne d'octets |
 | `storage/owned.py` | Ce que partagent les magasins par compte de `conversations.db` (webhooks, sources, backends, jetons et serveurs MCP) : identifiants, noms (uniques sans casse), adresses, bornes, colonnes ajoutées |
-| `storage/backends.py` | Les backends de chaque compte, à soi ou partagés avec sa clé (clé gardée, jamais rendue ; table à part de `conversations.db`) |
+| `storage/backends.py` | Les backends de chaque compte, à soi ou partagés avec sa clé (clé gardée, jamais rendue ; table à part de `conversations.db`) ; les plafonds appris des en-têtes, par backend et modèle (`learned`, `learn`), repris par `upstream/backends.watch_quotas` |
 | `storage/mcp_servers.py` | Les serveurs MCP personnels (`[user_mcp]`) : nom, adresse, clé et en-têtes (gardés, jamais rendus ; règle d'origine à la modification), outils coupés, dernière erreur |
 | `storage/mcp_tokens.py` | Les jetons des serveurs MCP à jeton par compte (gardé, jamais rendu ; table à part de `conversations.db`), les outils coupés et la dernière erreur |
 | `storage/repos.py` | Les sources de dépôts de chaque compte (jeton gardé, jamais rendu ; table à part de `conversations.db`) et celles de `[repos.sources]` |

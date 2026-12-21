@@ -12,11 +12,12 @@ import asyncio
 import fnmatch
 import time
 
+import httpx2
 from fastapi import Request
 
 from ..core import efforts
 from ..core.settings import CATALOG_TTL, log
-from . import anthropic
+from . import anthropic, responses
 from .backends import Backend, permitted, visible
 from .relaying import clean_headers
 
@@ -59,7 +60,7 @@ _FOREIGN_TYPES = {"embedding": "text-embeddings-inference",
 # API qui le servent (OpenCode Zen : chat-completions, responses, messages,
 # generate-content…). Seuls restent ceux que le protocole du backend sait
 # parler : un autre échouerait.
-_SERVED_APIS = {"openai": {"chat-completions", "embeddings", "images"},
+_SERVED_APIS = {"openai": {"chat-completions", "responses", "embeddings", "images"},
                 "anthropic": {"messages"}}
 
 # Un catalogue sans `type` ni `architecture` (llama-swap) : le nom est le
@@ -265,7 +266,10 @@ async def _read_models(b: Backend, headers: dict) -> list | None:
             data = await anthropic.read_models(b, headers)
         else:
             r = await b.client.get(
-                "/v1/models", headers=headers, timeout=b.meta_timeout,
+                "/v1/models", headers=headers,
+                # Un backend local éteint échoue aussi vite qu'au relais.
+                timeout=httpx2.Timeout(b.meta_timeout,
+                                       connect=min(b.meta_timeout, b.connect_timeout)),
             )
             if r.status_code != 200:
                 log.warning("/v1/models %s → %d", b.name, r.status_code)
@@ -283,6 +287,8 @@ async def _read_models(b: Backend, headers: dict) -> list | None:
     served = [m for m in data if isinstance(m, dict) and m.get("id") and (
         not isinstance(m.get("api"), dict) or _SERVED_APIS[b.api].intersection(m["api"]))]
     for m in served:
+        if b.api == "openai" and responses.only_responses(m.get("api")):
+            b.responses_models.add(str(m["id"]).lower())
         costs = m.get("costs")
         kind = _model_type(m, b)
         types[str(m["id"]).lower()] = kind

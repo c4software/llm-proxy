@@ -154,13 +154,14 @@ url = "http://bigchuck:8009"
 **Catalogue multi-protocoles.** Quand le catalogue d'un backend dit, par
 modèle, les API qui le servent (champ `api`), seuls restent les modèles
 que son protocole sait parler : `chat-completions`, `embeddings` et
-`images` pour `api = "openai"`, `messages` pour `api = "anthropic"`. Les
+`images` pour `api = "openai"` (et `responses`, voir
+[API Responses](#api-responses)), `messages` pour `api = "anthropic"`. Les
 types `chat`, `embedding` et `image` d'un tel catalogue sont ramenés à
 ceux d'Albert. Exemple, OpenCode Zen : deux backends avec la même clé,
 `https://opencode.ai/inference/openai` (`openai`) et
 `https://opencode.ai/inference/anthropic` (`anthropic`). Ses modèles GPT
-(API Responses) et Gemini ne sont pas servis ; ses modèles gratuits
-répondent `403` à tout client autre qu'OpenCode.
+passent par l'API Responses ; ses modèles Gemini ne sont pas servis ; ses
+modèles gratuits répondent `403` à tout client autre qu'OpenCode.
 
 **Contenu en morceaux.** Un backend `openai` dont la réponse de chat porte
 un `content` en liste de morceaux (Mistral : `text` et `thinking`, en flux
@@ -169,6 +170,30 @@ comme en JSON) est ramené à la forme habituelle : le texte en chaîne dans
 traductions du proxy (`/v1/messages`, `/v1/responses`, outils hébergés)
 lisent alors l'une et l'autre ; un client qui attend les morceaux de
 Mistral ne les reçoit pas. Une réponse ordinaire passe inchangée.
+
+### API Responses
+
+Le chat d'un modèle d'un backend `openai` passe par `/v1/responses` au
+lieu de `/v1/chat/completions`, sans réglage, dans deux cas :
+
+- son catalogue dit que seule l'API Responses le sert (champ `api` d'un
+  catalogue multi-protocoles) ;
+- l'amont refuse une requête `chat/completions` (`400`) en renvoyant vers
+  `/v1/responses` : c'est le cas d'OpenAI pour un modèle récent qui reçoit
+  des outils et un `reasoning_effort` ensemble. La requête est rejouée
+  aussitôt par `/v1/responses` et le modèle y passe ensuite, jusqu'au
+  redémarrage.
+
+La requête est traduite sans état (`store: false`), l'historique entier
+partant à chaque tour, et la réponse (JSON ou flux) retraduite en
+chat/completions pour toutes les surfaces. `reasoning_effort` devient
+`reasoning.effort` (`max` devient `xhigh`), avec le résumé de la réflexion
+demandé et rendu dans `reasoning_content`. La réflexion chiffrée d'un tour
+qui appelle des outils est gardée en mémoire (4 096 tours, perdus au
+redémarrage) et rejouée devant ces appels quand le client renvoie
+l'historique. Sont retirés `stop`, `n`, `logprobs`, `seed`, `user`, et
+`temperature` et `top_p` quand une réflexion est demandée. Les tokens lus
+du cache et ceux de réflexion sont comptés.
 
 ### Backend Anthropic
 
@@ -734,7 +759,12 @@ délais plus courts : il reste lu comme OpenAI, à la minute.
 Les plafonds annoncés remplacent, type par type, la limite générique du
 modèle de la requête, une fois la première réponse reçue. Ils ne remplacent
 ni une règle `limits`, ni une famille, ni les limites du compte Albert, ni
-le générique commun des modèles au-delà de 64 buckets.
+le générique commun des modèles au-delà de 64 buckets. Ils sont gardés par
+backend et par modèle dans `conversations.db` : au démarrage suivant, le
+modèle a son bucket tout de suite, avec ces plafonds. Ceux d'un backend de
+compte supprimé sont effacés avec lui. *Configuration → Quotas* montre un
+backend sans limites de compte avant même sa première réponse, avec la
+mention que ses limites viendront de là.
 
 Le restant annoncé vaut pour tous les buckets qui ont au moins un plafond :
 l'amont compte aussi ce que le proxy ne voit pas (un autre client de la

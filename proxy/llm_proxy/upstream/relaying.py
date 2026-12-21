@@ -23,7 +23,7 @@ from ..core.httputil import error_response, merge_headers
 from ..core import efforts, settings
 from ..core.settings import HOP_BY_HOP, is_exempt, log
 from ..storage import stats
-from . import activity, anthropic, openai, quotas
+from . import activity, anthropic, openai, quotas, responses
 from .backends import Backend, backend_offline_message
 
 
@@ -387,11 +387,22 @@ async def send_upstream(call: Call, request: Request, path: str,
     b = call.backend
     quotas.maybe_log_status()
     stream = False
+    # Un chat vers un backend OpenAI : par /v1/responses pour un modèle que
+    # chat/completions ne sert pas en entier (upstream/responses.py).
+    chat = b.api == "openai" and path.strip("/") == "v1/chat/completions"
+    if chat and not b.models:
+        # Le catalogue dit lesquels : lu une fois (gardé CATALOG_TTL,
+        # réponse ou silence), avec l'Authorization du client s'il le faut.
+        from .catalog import fetch_models   # import circulaire sinon
+        await fetch_models(b, request)
+    via_responses = chat and call.plain_model.lower() in b.responses_models
     if b.api == "anthropic":
         req = await _anthropic_request(call, path, body)
         if isinstance(req, JSONResponse):
             return req
         req, stream = req
+    elif via_responses:
+        req, stream = _responses_request(call, request, body)
     else:
         req = b.client.build_request(
             request.method,
@@ -402,17 +413,29 @@ async def send_upstream(call: Call, request: Request, path: str,
             # sans sens pour l'upstream.
             params=request.query_params if call.dialect == "openai" else None,
         )
-    try:
-        upstream = await b.client.send(req, stream=True)
-    except httpx2.RequestError as exc:
-        # backend sans quota (local) : éteint fait partie du fonctionnement
-        # normal → 503 parlant plutôt qu'un 502.
-        if not b.quotas:
-            return call.error(503, "backend_offline",
-                              backend_offline_message(b, exc),
-                              headers={"Retry-After": "30"})
-        log.error("backend %s injoignable : %s", b.name, exc)
-        return call.error(502, "proxy_error", f"upstream unreachable: {exc}")
+    upstream = await _send(call, req)
+    if isinstance(upstream, JSONResponse):
+        return upstream
+    if chat and not via_responses and upstream.status_code == 400:
+        # Refusé, avec un renvoi vers /v1/responses : rejoué par là, et le
+        # modèle retenu. Un autre 400 passe tel quel, son corps déjà lu.
+        try:
+            excerpt = await upstream.aread()
+        except httpx2.HTTPError as exc:
+            await upstream.aclose()
+            return call.error(502, "proxy_error", f"upstream error body unreadable: {exc}")
+        if responses.wants_responses(upstream.status_code, excerpt):
+            await upstream.aclose()
+            b.responses_models.add(call.plain_model.lower())
+            log.info("[%s] %s : chat/completions renvoie vers /v1/responses, "
+                     "le modèle y passe désormais", b.name, call.model_key)
+            via_responses = True
+            req, stream = _responses_request(call, request, body)
+            upstream = await _send(call, req)
+            if isinstance(upstream, JSONResponse):
+                return upstream
+        else:
+            upstream = openai.Adapted(upstream, False)
 
     if upstream.status_code == 401:
         excerpt = (await upstream.aread())[:ERROR_EXCERPT]
@@ -431,6 +454,8 @@ async def send_upstream(call: Call, request: Request, path: str,
         b.quota_state.observe(limiter, upstream.headers, (minute or day)[0])
     if b.api == "anthropic":
         upstream = anthropic.Upstream(upstream, stream)
+    elif via_responses:
+        upstream = responses.Upstream(upstream, stream)
     elif upstream.status_code < 400 and path.rstrip("/").endswith("chat/completions"):
         # Un `content` en liste (Mistral) ramené à une chaîne, la réflexion
         # en `reasoning_content`.
@@ -441,6 +466,36 @@ async def send_upstream(call: Call, request: Request, path: str,
                     "plafonds sont plus bas que ceux du proxy — voir "
                     "Configuration → Quotas", b.name, call.model_key)
     return upstream
+
+
+async def _send(call: Call, req) -> httpx2.Response | JSONResponse:
+    """La requête envoyée, sa réponse ouverte en flux ; injoignable : la
+    réponse d'erreur locale, déjà comptée."""
+    b = call.backend
+    try:
+        return await b.client.send(req, stream=True)
+    except httpx2.RequestError as exc:
+        # backend sans quota (local) : éteint fait partie du fonctionnement
+        # normal → 503 parlant plutôt qu'un 502.
+        if not b.quotas:
+            return call.error(503, "backend_offline",
+                              backend_offline_message(b, exc),
+                              headers={"Retry-After": "30"})
+        log.error("backend %s injoignable : %s", b.name, exc)
+        return call.error(502, "proxy_error", f"upstream unreachable: {exc}")
+
+
+def _responses_request(call: Call, request: Request, body: bytes):
+    """La requête /v1/responses d'un appel chat/completions (corps déjà
+    ajusté au backend) : (requête, en flux ?)."""
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        payload = {}
+    out = responses.to_responses(payload if isinstance(payload, dict) else {})
+    return call.backend.client.build_request(
+        "POST", responses.PATH, headers=clean_headers(request, call.backend),
+        content=json.dumps(out, ensure_ascii=False).encode()), bool(out.get("stream"))
 
 
 async def _anthropic_request(call: Call, path: str, body: bytes):
