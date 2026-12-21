@@ -79,6 +79,33 @@ Un tour commencé avant l'échéance va au bout, 5 minutes au plus au-delà.
 `[tasks].parallel` tours sont menés en même temps, tous comptes confondus
 (2 par défaut).
 
+## Dossier de travail
+
+Le bac de `code_execution` d'une tâche est celui de sa conversation : une
+tâche relancée dans la même conversation retrouve `/work`, même après un
+redémarrage du proxy, tant que le bac vit (voir
+[Un bac par conversation](execution-de-code.md#un-bac-par-conversation)).
+
+- Avant le premier tour, un bac qui ne vivrait pas jusqu'à l'échéance
+  (plus 5 minutes) est archivé, puis remplacé par un bac neuf où
+  l'archive est dépliée ; s'il ne peut pas être archivé, il est gardé tel
+  quel. Un bac absent (expiré, exécuteur redémarré) reçoit la dernière
+  archive de la conversation.
+- À l'issue de la tâche, arrêtée comprise, `/work` est archivé (tar.gz,
+  sans `__pycache__`, `node_modules` ni `.cache` ; `workspace.tar.gz` dans
+  `/work`). Une archive au-delà de la borne d'un
+  [fichier produit](execution-de-code.md#fichiers-produits) (5 Mo côté
+  exécuteur) n'est pas gardée. Le proxy la refait avant de la ranger :
+  seuls les fichiers réguliers et les dossiers, sous des chemins relatifs
+  sans `..`, 256 Mo et 20 000 entrées au plus une fois dépliée.
+- La dernière archive d'une conversation est rangée avec l'historique
+  (`conversations.db`, sauvegardé avec lui) et se télécharge depuis le
+  chat ; elle disparaît avec la conversation, qui détruit aussi son bac.
+
+Un bac vit au plus `SANDBOX_LIFETIME` (6 h par défaut, côté exécuteur) :
+le garder au-delà de `[tasks].max_minutes` plus 5 minutes. Sinon, le
+journal du proxy le signale au lancement d'une tâche.
+
 ## Issue
 
 | Statut | Quand |
@@ -112,6 +139,11 @@ bloquée : le proxy refuse aussi d'y enregistrer un message ou une
 modification (`409`, type `task_running`). Arrêter la tâche range sa
 réponse en cours comme interrompue.
 
+Hors tâche, une conversation qui a une archive de son
+[dossier de travail](#dossier-de-travail) affiche un lien pour la
+télécharger. Le chat ne travaille pas dans le bac de la tâche : l'outil
+`run_shell` de la page a sa propre VM, dont `/work` est un autre dossier.
+
 ## Routes
 
 Sous le cookie de `/ui`, pour le compte connecté seulement ; `403` sur un
@@ -119,10 +151,11 @@ proxy ouvert.
 
 | Route | Rôle |
 |---|---|
-| `GET /ui/tasks` | `{tasks, max_minutes, max_running}` : les tâches du compte, la plus récente d'abord |
+| `GET /ui/tasks` | `{tasks, max_minutes, max_running, workspaces}` : les tâches du compte, la plus récente d'abord ; `workspaces` : par conversation, l'archive gardée (`size` en octets, `created` en secondes) |
 | `POST /ui/tasks` | `{conversation, prompt, minutes, model?}` → `201` la tâche, lancée ; `404` conversation inconnue |
 | `GET /ui/tasks/{id}` | Une tâche |
 | `POST /ui/tasks/{id}/stop` | L'arrête ; `409` si elle ne courait plus |
+| `GET /ui/conversations/{id}/workspace` | L'archive du [dossier de travail](#dossier-de-travail) de la conversation (`application/gzip`, téléchargée) ; `404` sans archive |
 
 Une tâche rendue porte `id`, `conversation`, `prompt`, `model`, `tools`,
 `deadline`, `status`, `rounds`, `nudges`, `created`, `updated` (dates en

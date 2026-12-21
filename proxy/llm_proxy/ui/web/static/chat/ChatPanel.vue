@@ -1605,6 +1605,11 @@ export default ChatPanel;
         <span class="dim task-prompt" :title="task.running.value.prompt">{{ task.running.value.prompt }}</span>
         <button type="button" class="btn ghost" @click="task.stop()">Arrêter</button>
       </div>
+      <div class="task-bar" v-else-if="task.workspace.value">
+        <span class="dim">Dossier de travail de la dernière tâche</span>
+        <a class="btn ghost" :href="task.workspace.value.url" download>Télécharger
+          ({{ size(task.workspace.value.size) }})</a>
+      </div>
       <chat-composer ref="composer" :current="current" :chat="chat" :caps="caps"
                      v-model:draft="draft" :queue="queue" :pending="pending"
                      :streaming="streaming" :dragging="dragging" :narrow="narrow"

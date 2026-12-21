@@ -129,7 +129,8 @@ class Limits:
     pids: int = 128
     timeout: float = 120.0          # une exécution, AU PLUS (s) : l'appelant
                                     # demande le sien, ramené sous celui-ci
-    lifetime: int = 4 * 3600        # vie maximale d'un bac (s)
+    lifetime: int = 6 * 3600        # vie maximale d'un bac (s) : plus
+                                    # qu'une tâche longue du proxy (4 h)
     idle: float = 3 * 3600.0        # bac sans appel → détruit (s) : le
                                     # délai de purge d'une zone de travail
     max_output: int = 20_000        # octets de sortie gardés (début et fin)

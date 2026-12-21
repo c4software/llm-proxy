@@ -6,9 +6,15 @@ le backend (relaying.send_upstream) est remplacé ; l'horloge de la boucle
 (task_turn.now) et son attente (task_turn.pause) sont posées par le test."""
 
 import asyncio
+import base64
 import copy
+import io
 import json
+import os
+import subprocess
+import tarfile
 
+import httpx2
 import pytest
 
 from fakes import (KEY, FakeUpstream, bearer, chat_doc, chunk, everywhere, go, hosted_chat,
@@ -466,6 +472,219 @@ def test_arreter_une_tache_annule_son_tour_et_range_la_reponse(loop, monkeypatch
     assert last["error"] == webhook_turn.STOPPED and not last.get("serverTurn")
 
 
+# ── le dossier de travail ───────────────────────────────────────────────
+
+class Executor:
+    """L'exécuteur doublé à la frontière de code_execution (execute,
+    sessions, status, destroy) : un bac par (client, session) est un
+    dossier sous `root`, où le VRAI programme tourne (bash, /work remplacé
+    par ce dossier) ; l'archive du dossier de travail y est rendue comme
+    un fichier produit. `age` (s) : de quoi vieillir un bac."""
+
+    def __init__(self, root):
+        self.root, self.bacs, self.calls, self.destroyed = root, {}, [], []
+        self.limits = {"lifetime": 6 * 3600, "timeout": 120}
+        self.packing = None         # un asyncio.Event : la réponse d'un archivage l'attend
+        self.packed = asyncio.Event()   # posé quand une archive est faite
+        self.broken = False         # l'archivage répond 500
+        (root / "tmp").mkdir(parents=True)
+
+    def seed(self, client, session, *names):
+        """Un bac existant de (client, session), avec ces fichiers."""
+        work = self.root / f"seed{len(self.bacs)}"
+        work.mkdir()
+        for name in names:
+            (work / name).write_text("1")
+        self.bacs[(client, session)] = {"dir": work, "age": 0}
+        return self.bacs[(client, session)]
+
+    def files(self, client, session) -> set[str]:
+        """Les fichiers du bac, hors l'archive que l'issue d'une tâche y laisse."""
+        bac = self.bacs[(client, session)]["dir"]
+        return {str(f.relative_to(bac)) for f in bac.rglob("*")
+                if f.is_file() and f.name != code_execution.WORKSPACE}
+
+    async def execute(self, body, timeout, transport=None):
+        packing = code_execution.WORKSPACE in body["code"] and "tar czf" in body["code"]
+        if packing and self.broken:
+            return httpx2.Response(500, json={"error": {"message": "panne"}})
+        key = (body["client"], body["session"])
+        fresh = key not in self.bacs
+        if fresh:
+            work = self.root / f"bac{len(self.calls)}"
+            work.mkdir()
+            self.bacs[key] = {"dir": work, "age": 0}
+        work = self.bacs[key]["dir"]
+        self.calls.append({"client": key[0], "session": key[1], "code": body["code"],
+                           "fresh": fresh})
+        for f in body.get("inputs", ()):
+            (work / f["name"]).write_bytes(base64.b64decode(f["data"]))
+        code = body["code"].replace("cd /work", f"cd {work}")
+        done = subprocess.run(["bash", "-c", f"cd {work}\n{code}"], capture_output=True,
+                              env={**os.environ, "TMPDIR": str(self.root / "tmp")})
+        archive = work / code_execution.WORKSPACE
+        produced = [{"name": archive.name, "data": base64.b64encode(
+            archive.read_bytes()).decode()}] if archive.is_file() else []
+        if packing and self.packing is not None:      # l'archive faite, la réponse en route
+            self.packed.set()
+            await self.packing.wait()
+        return httpx2.Response(200, json={"exit_code": done.returncode, "fresh": fresh,
+                                          "output": done.stdout.decode(), "files": produced})
+
+    async def sessions(self, client=None, transport=None):
+        return [{"session": s, "age": bac["age"]} for (c, s), bac in self.bacs.items()
+                if client is None or c == client]
+
+    async def status(self, transport=None):
+        return {"limits": self.limits}
+
+    async def destroy(self, client, session, transport=None):
+        self.destroyed.append((client, session))
+        return self.bacs.pop((client, session), None) is not None
+
+
+@pytest.fixture
+def executor(monkeypatch, tmp_path):
+    """code_execution réservé aux tâches, configuré, sur l'exécuteur doublé."""
+    fake = Executor(tmp_path / "executor")
+    everywhere(monkeypatch, code_execution, "ENABLED", True)
+    everywhere(monkeypatch, code_execution, "TASKS_ONLY", True)
+    monkeypatch.setattr(code_execution, "URL", "http://executor.test")
+    monkeypatch.setattr(code_execution, "TOKEN", "jeton")
+    for name in ("execute", "sessions", "status", "destroy"):
+        monkeypatch.setattr(code_execution, name, getattr(fake, name))
+    return fake
+
+
+def run_code(code):
+    return chat_doc({"role": "assistant", "content": "", "tool_calls": [
+        {"id": "call_x", "type": "function", "function": {
+            "name": "code_execution", "arguments": json.dumps({"language": "bash", "code": code})}}]},
+        "tool_calls", 10, 3)
+
+
+def done_after(*first):
+    return replies(*first, finish(), text("Fini."), finish(summary="Vérifiée."), text("Ok."))
+
+
+def names(archive: bytes) -> set[str]:
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        return {m.name for m in tar if m.isfile()}
+
+
+def test_une_tache_relancee_reprend_le_bac_de_sa_conversation(loop, executor):
+    """Le bac d'une tâche est celui de sa conversation, pas celui que la
+    mémoire des échanges retrouve : une seconde tâche dans la même
+    conversation reprend ses fichiers ; une autre conversation a le sien."""
+    other = "d" * 16
+    save_conv(A)
+    save_conv(A, other)
+    for cid in (CID, CID, other):
+        loop.replies = done_after(run_code("touch f"), text("Fait."))
+        t = new(conversation=cid)
+        loop.run(t)
+        assert tasks.get(A, t["id"])["status"] == "done", cid
+    ran = [(c["client"], c["session"], c["fresh"]) for c in executor.calls if c["code"] == "touch f"]
+    assert ran == [(A, code_execution.session_of(CID), True),
+                   (A, code_execution.session_of(CID), False),
+                   (A, code_execution.session_of(other), True)], ran
+
+
+def test_a_l_issue_le_dossier_de_travail_est_archive(loop, executor, monkeypatch):
+    """À l'issue d'une tâche, /work est archivé avec la conversation, sans
+    les caches ; un bac resté vide, ou un exécuteur injoignable, ne laisse
+    pas d'archive et n'empêche pas la tâche."""
+    save_conv(A)
+    loop.replies = done_after()
+    loop.run(new())
+    assert tasks.workspace(A, CID) is None
+    loop.replies = done_after(run_code("mkdir -p __pycache__ && touch __pycache__/x.pyc rapport.md"),
+                              text("Fait."))
+    loop.run(new())
+    assert names(tasks.workspace(A, CID)) == {"rapport.md"}
+    assert tasks.workspace(B, CID) is None
+    executor.bacs.clear()
+    tasks.drop_workspace(A, CID)
+
+    async def down(*args, **kwargs):
+        return None
+    for name in ("sessions", "status"):
+        monkeypatch.setattr(code_execution, name, down)
+    loop.replies = done_after()
+    t = new()
+    loop.run(t)
+    assert tasks.get(A, t["id"])["status"] == "done" and tasks.workspace(A, CID) is None
+
+
+def test_un_bac_absent_ou_trop_vieux_recoit_la_derniere_archive(loop, executor):
+    """Avant le premier tour : sans bac, la dernière archive de la
+    conversation est dépliée dans un bac neuf ; un bac qui ne vivrait pas
+    jusqu'à l'échéance est archivé, détruit, puis remplacé de même."""
+    session = code_execution.session_of(CID)
+    save_conv(A)
+    old = executor.root / "ancien"
+    old.mkdir()
+    (old / "ancien.py").write_text("1")
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+        tar.add(old / "ancien.py", "ancien.py")
+    tasks.keep_workspace(A, CID, archive.getvalue())
+    loop.replies = done_after()
+    loop.run(new())
+    assert executor.files(A, session) == {"ancien.py"}
+    first = executor.bacs[(A, session)]
+    (first["dir"] / "neuf.py").write_text("1")
+    first["age"] = 6 * 3600 - 120 - 60          # une minute de vie, la tâche en veut 35
+    executor.broken = True                       # pas d'archive : le bac reste
+    loop.replies = done_after()
+    loop.run(new())
+    assert executor.destroyed == [] and executor.bacs[(A, session)] is first
+    executor.broken = False
+    loop.replies = done_after()
+    loop.run(new())
+    assert executor.destroyed == [(A, session)]
+    assert executor.bacs[(A, session)]["dir"] != first["dir"]
+    assert executor.files(A, session) == {"ancien.py", "neuf.py"}
+
+
+def test_une_tache_arretee_garde_son_dossier_sauf_conversation_supprimee(
+        loop, executor, monkeypatch):
+    """Arrêtée, une tâche garde l'archive de son dossier de travail, prête
+    quand l'arrêt répond ; la conversation supprimée pendant un archivage,
+    celui-ci est annulé et rien ne reste."""
+    save_conv(A)
+    executor.seed(A, code_execution.session_of(CID), "rapport.md")
+
+    async def hang(*args):
+        await asyncio.sleep(3600)
+    monkeypatch.setattr(relaying, "send_upstream", hang)
+
+    async def stopped(t):
+        running = task_turn.start(t)
+        await asyncio.sleep(0)
+        assert await task_turn.stop(A, t["id"], "stopped", "arrêtée par l'utilisateur")
+        assert running.done()
+    go(stopped(new()))
+    assert names(tasks.workspace(A, CID)) == {"rapport.md"}
+
+    tasks.drop_workspace(A, CID)
+    monkeypatch.setattr(task_turn, "STOP_WAIT", 0)
+
+    async def forgotten(t):
+        executor.packing, executor.packed = asyncio.Event(), asyncio.Event()
+        running = task_turn.start(t)
+        await asyncio.sleep(0)
+        assert await task_turn.stop(A, t["id"], "stopped", "arrêtée par l'utilisateur")
+        assert running.done()
+        await executor.packed.wait()         # l'archive faite, pas encore rangée
+        await task_turn.forget(A, CID)
+        executor.packing.set()               # ce qui resterait irait à son terme
+        await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}),
+                             return_exceptions=True)
+    go(forgotten(new()))
+    assert tasks.workspace(A, CID) is None
+
+
 # ── les routes ──────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -518,6 +737,25 @@ def test_supprimer_la_conversation_arrete_sa_tache(page):
     assert page.client.delete(f"/ui/conversations/{CID}").json()["deleted"]
     got = tasks.get(digest(KEY), t["id"])
     assert (got["status"], got["error"]) == ("stopped", "conversation supprimée")
+
+
+def test_la_page_telecharge_le_dossier_de_travail_de_sa_conversation(page, executor):
+    """L'archive se liste et se télécharge (en pièce jointe, jamais
+    affichée) ; celle d'un autre compte, non ; la conversation supprimée,
+    l'archive est oubliée et son bac détruit."""
+    me, bob = digest(KEY), digest("sk-bob")
+    tasks.keep_workspace(me, CID, b"archive")
+    tasks.keep_workspace(bob, "b" * 16, b"secret")
+    assert set(page.client.get("/ui/tasks").json()["workspaces"]) == {CID}
+    r = page.client.get(f"/ui/conversations/{CID}/workspace")
+    assert r.status_code == 200 and r.content == b"archive"
+    assert r.headers["content-disposition"].startswith("attachment")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert page.client.get(f"/ui/conversations/{'b' * 16}/workspace").status_code == 404
+    assert page.client.delete(f"/ui/conversations/{CID}").json()["deleted"]
+    assert page.client.get(f"/ui/conversations/{CID}/workspace").status_code == 404
+    assert executor.destroyed == [(me, code_execution.session_of(CID))]
+    assert tasks.workspace(bob, "b" * 16) == b"secret"
 
 
 def test_un_autre_compte_ne_lit_ni_n_arrete_la_tache(page):

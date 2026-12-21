@@ -20,6 +20,9 @@ pourra faire, figé au lancement : son modèle, ses types d'outils hébergés
                                l'issue, si elle court encore → vrai
   interrupt_running(now)       au DÉMARRAGE, à chaque démarrage : les tâches
                                restées en cours passent « incomplete »
+  keep_workspace(owner, cid, data), workspace(owner, cid), workspaces(owner),
+  drop_workspace(owner, cid)   l'archive du dossier de travail du bac de la
+                               conversation (ui/task_turn.py), la dernière
 
 Les dernières KEEP tâches finies d'un compte sont gardées.
 Même base que l'historique (conversations.db, sauvegardée avec lui).
@@ -63,6 +66,9 @@ def _tables(c) -> None:
         error TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (owner, id))""")
     c.execute("CREATE INDEX IF NOT EXISTS tasks_status ON tasks (status)")
+    c.execute("""CREATE TABLE IF NOT EXISTS task_workspaces (
+        owner TEXT NOT NULL, conversation TEXT NOT NULL, data BLOB NOT NULL,
+        created REAL NOT NULL, PRIMARY KEY (owner, conversation))""")
 
 
 _run = owned.runner(_tables)
@@ -197,3 +203,35 @@ def interrupt_running(now: float | None = None) -> int:
     return _run(lambda c: c.execute(
         "UPDATE tasks SET status = 'incomplete', error = ?, updated = ? WHERE status = ?",
         (INTERRUPTED, now, RUNNING)).rowcount)
+
+
+def keep_workspace(owner: str, cid: str, data: bytes, now: float | None = None) -> None:
+    """L'archive du dossier de travail de la conversation, à la place de la
+    précédente."""
+    now = time.time() if now is None else now
+    _run(lambda c: c.execute(
+        "INSERT OR REPLACE INTO task_workspaces (owner, conversation, data, created) "
+        "VALUES (?, ?, ?, ?)", (owner, cid, data, now)))
+
+
+def workspace(owner: str, cid: str) -> bytes | None:
+    """L'archive du dossier de travail de la conversation, ou None."""
+    row = _run(lambda c: c.execute(
+        "SELECT data FROM task_workspaces WHERE owner = ? AND conversation = ?",
+        (owner, cid)).fetchone())
+    return bytes(row[0]) if row else None
+
+
+def workspaces(owner: str) -> dict[str, dict]:
+    """Les archives du compte, par conversation : {size, created} (la date
+    en secondes, owned.seconds)."""
+    return _run(lambda c: {cid: {"size": size, "created": owned.seconds(created)}
+                           for cid, size, created in c.execute(
+        "SELECT conversation, length(data), created FROM task_workspaces "
+        "WHERE owner = ?", (owner,))})
+
+
+def drop_workspace(owner: str, cid: str) -> None:
+    """L'archive de la conversation oubliée (la conversation supprimée)."""
+    _run(lambda c: c.execute(
+        "DELETE FROM task_workspaces WHERE owner = ? AND conversation = ?", (owner, cid)))

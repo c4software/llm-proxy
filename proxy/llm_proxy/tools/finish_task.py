@@ -24,9 +24,11 @@ MAX_SUMMARY = 4000
 
 @dataclass
 class Current:
-    """La tâche du tour : son échéance (s, epoch), et l'issue que le
-    modèle a donnée pendant le tour (None : pas encore)."""
+    """La tâche du tour : son échéance (s, epoch), le bac de sa
+    conversation (tools.Call.session, code_execution.session_of), et
+    l'issue que le modèle a donnée pendant le tour (None : pas encore)."""
     deadline: float
+    session: str = ""
     outcome: str | None = None
     summary: str = ""
 

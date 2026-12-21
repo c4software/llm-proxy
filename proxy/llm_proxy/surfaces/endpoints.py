@@ -116,9 +116,14 @@ async def chat(request: Request, page: bool = False, raw: bytes | None = None):
             # cloisonnés par client. Incognito : rien n'est réinséré ni rangé.
             # Un tour de tâche longue : les échanges anciens condensés
             # ([tasks].full_rounds).
+            task = finish_task.CURRENT.get()
             found = 0 if INCOGNITO.get() else chat_api.restore(
                 payload, ctx, request_owner(request),
-                tasks.FULL_ROUNDS if finish_task.CURRENT.get() is not None else None)
+                tasks.FULL_ROUNDS if task is not None else None)
+            # Un tour de tâche : le bac de sa conversation, quoi que la
+            # mémoire ait retrouvé (code_execution.session_of).
+            if task is not None and task.session:
+                ctx.session = task.session
             if found:
                 log.info("chat/completions : %d échange(s) d'outils hébergés "
                          "réinséré(s) depuis la mémoire (model=%s)", found,

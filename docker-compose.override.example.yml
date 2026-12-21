@@ -62,8 +62,9 @@ services:
       # SANDBOX_TIMEOUT: "120"      # délai d'un programme, AU PLUS
       # Purge d'un bac inactif, avec ses fichiers (s, défaut 3 h).
       # SANDBOX_IDLE: "10800"
-      # Vie maximale d'un bac, même utilisé sans arrêt (s, défaut 4 h).
-      # SANDBOX_LIFETIME: "14400"
+      # Vie maximale d'un bac, même utilisé sans arrêt (s, défaut 6 h) : plus
+      # que [tasks].max_minutes + 5 min.
+      # SANDBOX_LIFETIME: "21600"
       # SANDBOX_MAX_SESSIONS: "8"   # bacs ouverts, tous clients confondus
       # SANDBOX_MAX_SESSIONS_PER_CLIENT: "4"
       # SANDBOX_WORK_SIZE: 256m     # tmpfs /work d'un bac

@@ -1,6 +1,7 @@
 // Les tâches longues côté page (chat/useChatTasks.js) : /task lance la
 // tâche dans la conversation affichée une fois celle-ci enregistrée ; la
-// tâche en cours bloque la page ; à sa fin, son issue s'affiche.
+// tâche en cours bloque la page ; à sa fin, son issue s'affiche ; le dossier de
+// travail gardé se télécharge.
 import "./setup.mjs";
 import { test } from "vitest";
 import assert from "node:assert/strict";
@@ -81,5 +82,19 @@ test("en incognito, /task ne lance rien", async () => {
     assert.equal(await t.command("/task 5 x"), true);
     assert.ok(!f.asked.some(([m]) => m === "POST"));
     assert.match(status.value, /incognito/);
+  } finally { f.restore(); }
+});
+
+test("le dossier de travail gardé d'une conversation se propose au téléchargement", async () => {
+  const f = stubFetch(() => json({ tasks: [], max_minutes: 240, max_running: 1,
+                                   workspaces: { c1: { size: 1200, created: 1 } } }));
+  try {
+    const current = Vue.ref({ id: "c1", messages: [] });
+    const t = useChatTasks({ current, enabled: true, status: Vue.ref(""),
+                             save: async () => {}, onUnauthorized: () => {} });
+    await t.load();
+    assert.deepEqual(t.workspace.value, { size: 1200, url: "/ui/conversations/c1/workspace" });
+    current.value = { id: "c2", messages: [] };
+    assert.equal(t.workspace.value, null, "une autre conversation n'en a pas");
   } finally { f.restore(); }
 });

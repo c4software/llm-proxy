@@ -4,13 +4,18 @@ pour la page — jamais celles d'un autre. Actives avec [tasks].enabled ET
 [ui].chat ; refusées sur un proxy ouvert (elles sont menées au nom d'un
 compte ou d'une clé) et en incognito (elles écrivent dans la conversation).
 
-  GET  /ui/tasks                {tasks, max_minutes, max_running}
+  GET  /ui/tasks                {tasks, max_minutes, max_running, workspaces:
+                                {conversation: {size, created}}}
   POST /ui/tasks                {conversation, prompt, minutes, model?} →
                                 201 la tâche, lancée ; 404 conversation
                                 inconnue, 409 une tâche y court déjà, 429
                                 trop de tâches en cours pour le compte
   GET  /ui/tasks/{id}
   POST /ui/tasks/{id}/stop      → la tâche ; 409 si elle ne courait plus
+  GET  /ui/conversations/{id}/workspace
+                                l'archive du dossier de travail de la
+                                dernière tâche de la conversation (tar.gz,
+                                téléchargée) ; 404 sans archive
 
 Pendant une tâche, la page n'écrit pas dans sa conversation : PUT
 /ui/conversations/{id} et /ui/chat/completions y répondent 409
@@ -19,14 +24,14 @@ Pendant une tâche, la page n'écrit pas dans sa conversation : PUT
 
 import asyncio
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
 from ..access import accounts, fairshare
 from ..access.auth import auth_required, ui_client
 from ..core.httputil import error_response, json_only, parse_json
 from ..core.settings import INCOGNITO
-from ..storage import conversations, stats, tasks
+from ..storage import conversations, files, stats, tasks
 from ..surfaces import chat_api
 from . import dashboard, task_turn
 from .conversation_routes import run
@@ -52,8 +57,11 @@ async def ui_tasks(request: Request):
     found, bad = await run(tasks.list_for, ui_client(request))
     if bad is not None:
         return bad
+    kept, bad = await run(tasks.workspaces, ui_client(request))
+    if bad is not None:
+        return bad
     return {"tasks": [tasks.public(t) for t in found], "max_minutes": tasks.MAX_MINUTES,
-            "max_running": tasks.MAX_RUNNING}
+            "max_running": tasks.MAX_RUNNING, "workspaces": kept}
 
 
 @router.post("/ui/tasks")
@@ -115,3 +123,19 @@ async def ui_task_stop(request: Request, tid: str):
     # Relue pour son issue ; purgée entre-temps (KEEP), telle qu'arrêtée.
     got = await asyncio.to_thread(tasks.get, owner, t["id"])
     return tasks.public(got or {**t, "status": "stopped", "error": "arrêtée par l'utilisateur"})
+
+
+@router.get("/ui/conversations/{cid}/workspace")
+async def ui_task_workspace(request: Request, cid: str):
+    if (bad := _closed()) is not None:
+        return bad
+    if not conversations.valid_id(cid):
+        return error_response("openai", 400, "invalid_request_error",
+                              "identifiant de conversation invalide")
+    data, bad = await run(tasks.workspace, ui_client(request), cid)
+    if bad is not None:
+        return bad
+    if data is None:
+        return error_response("openai", 404, "not_found", "aucun dossier de travail gardé")
+    return Response(data, headers=files.served_headers(f"workspace-{cid}.tar.gz",
+                                                       "application/gzip", False))

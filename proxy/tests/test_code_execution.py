@@ -10,7 +10,9 @@ bornes ; les bornes du magasin et les en-têtes sous lesquels un fichier
 est servi. L'exécuteur lui-même est dans test_executor.py."""
 
 import base64
+import io
 import json
+import tarfile
 
 import conftest  # noqa: F401 — pose CONFIG_PATH avant tout import du paquet
 import httpx2
@@ -413,6 +415,83 @@ def test_par_l_executeur_du_proxy(monkeypatch):
     monkeypatch.setattr(code_execution, "MAX_CALLS", 2)
     r = go(hosted.run("code_execution", json.dumps(CODE), 2))
     assert r.error == "limit" and len(seen) == 1
+
+
+def tgz(*members) -> bytes:
+    """Une archive tar.gz : (TarInfo, contenu ou None)."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        for info, data in members:
+            info.size = len(data or b"")
+            tar.addfile(info, io.BytesIO(data) if data else None)
+    return out.getvalue()
+
+
+def member(name, kind=tarfile.REGTYPE, **attrs):
+    info = tarfile.TarInfo(name)
+    info.type = kind
+    for k, v in attrs.items():
+        setattr(info, k, v)
+    return info
+
+
+def test_le_dossier_de_travail_s_archive_et_se_deplie(monkeypatch):
+    """pack : l'archive du bac existant, refaite (fichiers réguliers et
+    dossiers seulement, chemins relatifs, ni propriétaire ni droits
+    spéciaux) ; b"" sans rien à garder (pas de bac, bac recréé aussitôt
+    détruit, dossier vide) ; None si l'archivage échoue. unpack : l'archive
+    déposée et dépliée, vrai seulement si le programme a réussi."""
+    W, S = code_execution.WORKSPACE, "conversation-c"
+
+    def bac(reply, seen=None, present=True):
+        def handler(request):
+            if seen is not None:
+                seen.append(request)
+            if request.url.path == "/v1/sessions":
+                return httpx2.Response(200, json={"data": [{"session": S}] if present else []})
+            if request.url.path == "/v1/destroy":
+                return httpx2.Response(200, json={"destroyed": True})
+            return httpx2.Response(reply) if isinstance(reply, int) \
+                else httpx2.Response(200, json=reply)
+        return httpx2.MockTransport(handler)
+
+    hostile = tgz((member("src", tarfile.DIRTYPE, mode=0o7777), None),
+                  (member("src/a.py", mode=0o4755, uid=0, uname="root"), b"print(1)"),
+                  (member("../evil"), b"x"), (member("/etc/passwd"), b"x"),
+                  (member("lien", tarfile.SYMTYPE, linkname="/etc/shadow"), None),
+                  (member("dur", tarfile.LNKTYPE, linkname="src/a.py"), None),
+                  (member("fifo", tarfile.FIFOTYPE), None))
+    seen = []
+    got = run(code_execution.pack("clientA", S, bac(answer(files={W: hostile}), seen)))
+    with tarfile.open(fileobj=io.BytesIO(got), mode="r:gz") as tar:
+        kept = {m.name: (m.type, m.mode, m.uid, m.uname) for m in tar}
+    assert kept == {"src": (tarfile.DIRTYPE, 0o755, 0, ""),
+                    "src/a.py": (tarfile.REGTYPE, 0o755, 0, "")}, kept
+    body = json.loads(seen[1].content)
+    assert (body["client"], body["session"], body["language"]) == ("clientA", S, "bash")
+
+    seen.clear()
+    assert run(code_execution.pack("clientA", S, bac(answer(), seen, present=False))) == b""
+    assert [r.url.path for r in seen] == ["/v1/sessions"]
+    seen.clear()
+    assert run(code_execution.pack("clientA", S, bac(answer(fresh=True), seen))) == b""
+    assert [r.url.path for r in seen] == ["/v1/sessions", "/v1/execute", "/v1/destroy"]
+    assert run(code_execution.pack("clientA", S, bac(answer(exit_code=3)))) == b""
+    only_links = tgz((member("lien", tarfile.SYMTYPE, linkname="/etc"), None))
+    assert run(code_execution.pack("clientA", S, bac(answer(files={W: only_links})))) == b""
+
+    monkeypatch.setattr(code_execution, "WORKSPACE_MAX_ENTRIES", 1)
+    for reply in (answer(files={W: hostile}), answer(files={W: b"pas une archive"}),
+                  answer(skipped=[{"name": W, "reason": "too large"}]), 500):
+        assert run(code_execution.pack("clientA", S, bac(reply))) is None, reply
+    assert run(code_execution.pack("clientA", S, executor(500))) is None
+
+    seen.clear()
+    assert run(code_execution.unpack("clientA", "s", b"tgz", executor(answer(), seen)))
+    assert json.loads(seen[0].content)["inputs"] == [
+        {"name": W, "data": base64.b64encode(b"tgz").decode()}]
+    for reply in (answer(exit_code=2), 500):
+        assert not run(code_execution.unpack("clientA", "s", b"tgz", executor(reply))), reply
 
 
 # ── le magasin des fichiers rendus ──────────────────────────────────────

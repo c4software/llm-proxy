@@ -131,7 +131,7 @@ def test_etat_garde_et_fichiers_rendus(service):
                    "--env GOPROXY=off", "--env CARGO_NET_OFFLINE=true",
                    "--memory 512m --memory-swap 512m", "--cpus 1.0",
                    "--pids-limit 128", "--ulimit nproc=128:128",
-                   "--init", "--timeout 14400", "--label llm-proxy.sandbox=1"):
+                   "--init", "--timeout 21600", "--label llm-proxy.sandbox=1"):
         assert wanted in line, wanted
     assert "--volume" not in line and "-v" not in args
     assert args[-2:] == ["sleep", "infinity"]

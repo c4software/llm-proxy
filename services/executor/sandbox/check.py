@@ -21,7 +21,7 @@ MODULES = ("numpy", "pandas", "scipy", "sympy", "sklearn", "networkx",
            "matplotlib", "seaborn", "PIL", "openpyxl", "docx", "pypdf",
            "reportlab", "tabulate", "yaml")
 COMMANDS = ("sh", "bash", "timeout", "touch", "find", "tar", "sleep",
-            "cat", "mkdir", "rm",
+            "cat", "mkdir", "rm", "mv", "mktemp", "gzip",
             "python3", "pip", "node", "npm", "php", "composer",
             "jq", "sqlite3", "bc", "file", "zip", "unzip", "gawk",
             "mise", "devbox", "dev-box-dev-env")

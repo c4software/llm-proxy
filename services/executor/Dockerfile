@@ -38,9 +38,10 @@ FROM base-${TARGETARCH} AS sandbox
 ENV LANG=C.UTF-8
 
 # La base d'un bac, le reste à la demande par `devbox dev-env` (mise :
-# Go, Rust, Java…). `timeout`, `find`, `tar` servent aussi à sandbox.py,
-# Python au relais (forward.py). PHP en paquets : dev-box ne le tient pas
-# par mise. Ni gcc ni C/C++ : mise ne les installe pas.
+# Go, Rust, Java…). `timeout`, `find`, `tar` servent aussi à sandbox.py et
+# à l'archive du dossier de travail des tâches (proxy), Python au relais
+# (forward.py). PHP en paquets : dev-box ne le tient pas par mise. Ni gcc
+# ni C/C++ : mise ne les installe pas.
 RUN pacman -Syu --noconfirm --needed --disable-sandbox \
       python python-pip nodejs npm \
       php composer php-sqlite \

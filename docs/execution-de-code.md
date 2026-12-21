@@ -59,6 +59,7 @@ Côté exécuteur, dans `docker-compose.override.yml` :
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `SANDBOX_IDLE` | 3 h | Expiration d'un bac sans appel |
+| `SANDBOX_LIFETIME` | 6 h | Vie maximale d'un bac ; au-delà de `[tasks].max_minutes` plus 5 min ([tâches longues](taches.md#dossier-de-travail)) |
 | `SANDBOX_MAX_SESSIONS`, `…_PER_CLIENT` | 8, 4 | Bacs en tout, par clé |
 | `SANDBOX_MAX_INPUTS`, `SANDBOX_MAX_INPUT_BYTES`, `SANDBOX_MAX_INPUT_TOTAL_BYTES` | comme le proxy | Bornes des fichiers d'entrée, rejugées par l'exécuteur : les monter ensemble |
 | `SANDBOX_MEMORY`, `SANDBOX_TMP_SIZE` | 512 Mo, 128 Mo | Mémoire d'un bac, tmpfs `/tmp` (compté dedans) |
@@ -74,8 +75,10 @@ Côté exécuteur, dans `docker-compose.override.yml` :
 - La conversation est reconnue par la
   [mémoire des échanges cachés](outils-heberges.md#client-chatcompletions--déclarer-loutil)
   (`[chat].memory`). Elle garde son bac tant que le client renvoie ses
-  réponses inchangées. Sinon, ou par `/v1/tools`, le bac est neuf.
-- Un bac expire après 3 h sans appel, 4 h au plus, ou quand il faut de la
+  réponses inchangées. Sinon, ou par `/v1/tools`, le bac est neuf. Une
+  [tâche longue](taches.md#dossier-de-travail) a le bac de sa conversation
+  de la page, archivé à son issue.
+- Un bac expire après 3 h sans appel, 6 h au plus, ou quand il faut de la
   place (8 bacs, 4 par clé ; le moins récemment utilisé part). Le modèle
   est prévenu que le suivant est vide.
 - Les bacs ouverts se voient et se détruisent dans *Configuration →
@@ -365,7 +368,7 @@ suivantes restent entières.
     il repart vide.
 - **Un programme peut laisser un processus derrière lui.** Détaché
   (`setsid`), il échappe au délai de l'appel. Il tourne jusqu'à la fin de
-  son bac (3 h sans appel, 4 h au plus), dans les bornes du bac, et côtoie
+  son bac (3 h sans appel, 6 h au plus), dans les bornes du bac, et côtoie
   les appels suivants de la conversation. Il ne sort pas du bac.
 - **Le réseau interne joint le proxy.** Depuis le conteneur `executor`
   (pas depuis un bac, qui n'a que `lo`), le proxy est joignable. Sur un

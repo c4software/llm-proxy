@@ -139,7 +139,7 @@ async def ui_conversation_delete(request: Request, cid: str):
     if conversations.valid_id(cid):
         # Ici : task_turn passe par webhook_turn, qui importe le tableau de bord.
         from . import task_turn
-        await task_turn.stop_in(ui_client(request), cid, "conversation supprimée")
+        await task_turn.forget(ui_client(request), cid)
     n, bad = await run(conversations.delete, ui_client(request), cid)
     if bad is not None:
         return bad

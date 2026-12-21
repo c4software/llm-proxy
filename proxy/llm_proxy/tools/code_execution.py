@@ -37,13 +37,22 @@ Réservé aux TÂCHES LONGUES ([tools.code_execution].tasks_only) : l'outil
 n'existe que pendant un tour de tâche (finish_task.CURRENT), qui l'ajoute
 d'office (ui/task_turn.py) ; ni l'API, ni le chat, ni /mcp ne le voient —
 un client d'API garde ses propres outils.
+
+Le bac d'une tâche est celui de sa CONVERSATION (session_of), pas celui
+que la mémoire des échanges retrouve : une tâche relancée dans la même
+conversation le reprend. ui/task_turn.py en garde le dossier de travail
+(pack, unpack) quand le bac s'arrête ou ne couvrirait pas la tâche.
 """
 
 import asyncio
 import base64
 import binascii
+import io
 import mimetypes
+import posixpath
+import tarfile
 import time
+import zlib
 from dataclasses import dataclass
 from email.message import Message
 from urllib.parse import unquote, urlsplit
@@ -325,6 +334,144 @@ async def destroy(client: str, session: str, transport=None) -> bool | None:
     got = await _admin("POST", "/v1/destroy", transport,
                        json={"client": client, "session": session})
     return None if got is None else bool(got.get("destroyed"))
+
+
+def session_of(cid: str) -> str:
+    """Le bac de la conversation `cid` de la page (tools.Call.session)."""
+    return "conversation-" + cid
+
+
+# L'archive du dossier de travail : faite dans un dossier temporaire puis
+# posée dans /work, d'où l'exécuteur rend les fichiers produits. Elle porte
+# les ENTRÉES de /work, pas « . » : dépliée, elle ne touche pas au dossier
+# lui-même (à root dans le bac). Ni caches ni dépendances installées.
+# Code 3 : rien à archiver.
+WORKSPACE = "workspace.tar.gz"
+_SKIP = ("__pycache__", "node_modules", ".cache")
+_PACK = "\n".join((
+    "set -e",
+    "cd /work",
+    f"rm -rf {WORKSPACE}",
+    "d=$(mktemp -d)",
+    "trap 'rm -rf \"$d\"' EXIT",
+    "find . -mindepth 1 -maxdepth 1 ! -name .sbx_stamp "
+    + " ".join(f"! -name {n}" for n in _SKIP) + " -printf '%P\\0' > \"$d/list\"",
+    "[ -s \"$d/list\" ] || exit 3",
+    "tar czf \"$d/a\" " + " ".join(f"--exclude={n}" for n in _SKIP)
+    + " --null -T \"$d/list\"",
+    f"mv \"$d/a\" {WORKSPACE}"))
+_UNPACK = "\n".join((
+    "cd /work",
+    f"tar xzf {WORKSPACE} --no-same-owner --no-same-permissions; rc=$?",
+    f"rm -f {WORKSPACE}",
+    "exit $rc"))
+# Bornes de l'archive relue par le proxy : de quoi remplir le /work d'un bac
+# (SANDBOX_WORK_SIZE, 256 Mo), pas davantage.
+WORKSPACE_MAX_UNPACKED = 256_000_000
+WORKSPACE_MAX_ENTRIES = 20_000
+
+
+def clean(data: bytes) -> bytes | None:
+    """L'archive venue d'un bac — HOSTILE : un programme peut la remplacer —
+    refaite : ses seuls fichiers réguliers et dossiers, sous des chemins
+    relatifs sans `..`, sans propriétaire ni droits particuliers. None :
+    illisible, ou au-delà de WORKSPACE_MAX_UNPACKED / _ENTRIES ; b"" : rien
+    de gardé."""
+    out = io.BytesIO()
+    total = entries = kept = 0
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as src, \
+                tarfile.open(fileobj=out, mode="w:gz") as dst:
+            for m in src:
+                entries += 1
+                total += max(m.size, 0)
+                if entries > WORKSPACE_MAX_ENTRIES or total > WORKSPACE_MAX_UNPACKED:
+                    return None
+                name = posixpath.normpath(m.name)
+                if name in (".", "") or name.startswith(("/", "../")) or name == ".." \
+                        or not (m.isfile() or m.isdir()):
+                    continue
+                info = tarfile.TarInfo(name)
+                info.mtime = int(m.mtime) if 0 <= m.mtime < 2 ** 33 else 0
+                if m.isdir():
+                    info.type, info.mode = tarfile.DIRTYPE, 0o755
+                    dst.addfile(info)
+                else:
+                    info.size, info.mode = m.size, 0o755 if m.mode & 0o111 else 0o644
+                    dst.addfile(info, src.extractfile(m))
+                kept += 1
+    except (tarfile.TarError, EOFError, OSError, zlib.error):
+        return None
+    return out.getvalue() if kept else b""
+
+
+def _decoded(data) -> bytes | None:
+    """Le fichier produit (base64) → clean(octets), ou None."""
+    try:
+        return clean(base64.b64decode(data or "", validate=True))
+    except (binascii.Error, ValueError, TypeError):
+        return None
+
+
+async def _workspace(client: str, session: str, code: str, inputs=(),
+                     transport=None) -> dict | None:
+    """Un programme du proxy dans le bac de (client, session) → la réponse
+    de l'exécuteur, ou None (injoignable, en erreur)."""
+    body = {"client": client, "session": session, "language": "bash",
+            "code": code, "timeout": TIMEOUT}
+    if inputs:
+        body["inputs"] = list(inputs)
+    try:
+        r = await execute(body, TIMEOUT + MARGIN + INPUT_MARGIN, transport)
+        doc = r.json() if r.status_code == 200 else None
+    except (ToolError, ValueError):
+        doc = None
+    if not isinstance(doc, dict):
+        log.warning("code_execution : dossier de travail du bac %s inaccessible", session)
+        return None
+    return doc
+
+
+async def pack(client: str, session: str, transport=None) -> bytes | None:
+    """L'archive (tar.gz, refaite par `clean`) du dossier de travail du bac
+    de (client, session). b"" : rien à garder (pas de bac, dossier vide) ;
+    None : l'archivage a échoué (exécuteur injoignable, archive au-delà
+    des bornes, illisible)."""
+    bacs = await sessions(client, transport)
+    if bacs is None:
+        return None
+    if not any(b.get("session") == session for b in bacs):
+        return b""
+    doc = await _workspace(client, session, _PACK, transport=transport)
+    if doc is None:
+        return None
+    if doc.get("fresh") is True:          # expiré entre-temps : rien à garder
+        await destroy(client, session, transport)
+        return b""
+    if doc.get("exit_code") == 3:
+        return b""
+    for f in doc.get("files") if isinstance(doc.get("files"), list) else ():
+        if isinstance(f, dict) and f.get("name") == WORKSPACE:
+            data = await asyncio.to_thread(_decoded, f.get("data"))
+            if data is None:
+                log.warning("code_execution : archive du bac %s illisible ou hors "
+                            "bornes", session)
+            return data
+    log.warning("code_execution : dossier de travail du bac %s non archivé "
+                "(code %s, %s)", session, doc.get("exit_code"),
+                str(doc.get("skipped") or doc.get("output") or "")[:300])
+    return None
+
+
+async def unpack(client: str, session: str, data: bytes, transport=None) -> bool:
+    """L'archive `data` (pack) dépliée dans /work du bac de (client,
+    session) → vrai si elle l'a été."""
+    doc = await _workspace(client, session, _UNPACK, [
+        {"name": WORKSPACE, "data": base64.b64encode(data).decode("ascii")}], transport)
+    if doc is not None and doc.get("exit_code") != 0:
+        log.warning("code_execution : archive non dépliée dans le bac %s (code %s)",
+                    session, doc.get("exit_code"))
+    return doc is not None and doc.get("exit_code") == 0
 
 
 def render(doc: dict, timeout: float, session: bool, inputs=()) -> Result:

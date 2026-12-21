@@ -9,6 +9,8 @@
     running                      la tâche en cours dans celle-ci, ou null
     left                         son temps restant, écrit (« 3 h 12 », timeLeft)
     stop()                       l'arrête
+    workspace                    l'archive du dossier de travail de la
+                                 dernière tâche de celle-ci ({size, url}), ou null
 
   Les tâches du compte sont relues à l'ouverture, au changement de
   conversation, à chaque synchronisation de l'historique, et toutes les
@@ -45,6 +47,8 @@ const ENDED = { done: "finie", incomplete: "incomplète", stopped: "arrêtée", 
 export function useChatTasks({ current, enabled, status, save, onUnauthorized }) {
   /** @type {import("vue").Ref<any[]>} */
   const list = ref([]);
+  /** @type {import("vue").Ref<Record<string, {size: number}>>} */
+  const workspaces = ref({});
   const maxMinutes = ref(0);
   const now = ref(Date.now());
   const loaded = ref(false);
@@ -54,6 +58,11 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
   const running = computed(() => (current.value && runningIn(current.value.id)) || null);
   const left = computed(() => (running.value
     ? timeLeft(running.value.deadline - now.value / 1000) : ""));
+  const workspace = computed(() => {
+    const c = current.value;
+    const w = c && workspaces.value[c.id];
+    return w ? { size: w.size, url: `/ui/conversations/${encodeURIComponent(c.id)}/workspace` } : null;
+  });
 
   /** @param {any} e */
   function failed(e) {
@@ -67,6 +76,7 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
     try {
       const r = await call("GET", "/ui/tasks");
       list.value = r.tasks;
+      workspaces.value = r.workspaces || {};
       maxMinutes.value = r.max_minutes;
       loaded.value = true;
     } catch (e) {
@@ -123,5 +133,5 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
   watch(() => current.value && current.value.id, load, { immediate: true });
 
   // Les tâches relues au moins une fois : `running` dit vrai.
-  return { running, runningIn, left, loaded, load, command, stop };
+  return { running, runningIn, left, workspace, loaded, load, command, stop };
 }
