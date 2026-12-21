@@ -138,6 +138,7 @@ def test_un_bac_avec_sortie_recoit_la_prise_et_le_proxy(tmp_path, monkeypatch):
                    "--env PIP_USER=1", "--env GOPROXY=https://proxy.golang.org",
                    "--tmpfs /opt/devbox:rw,exec,size=2g,mode=1777",
                    "--env MISE_DATA_DIR=/opt/devbox/mise",
+                   "--env RUSTUP_HOME=/opt/devbox/rustup",
                    "--env PIP_BREAK_SYSTEM_PACKAGES=1",
                    f"--volume {relay.path(args[args.index('--name') + 1])}:/run/egress.sock"):
         assert wanted in line, wanted

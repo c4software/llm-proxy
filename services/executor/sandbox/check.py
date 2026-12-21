@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 
 MODULES = ("numpy", "pandas", "scipy", "sympy", "sklearn", "networkx",
            "matplotlib", "seaborn", "PIL", "openpyxl", "docx", "pypdf",
@@ -65,18 +66,29 @@ for name, (argv, program) in PROGRAMS.items():
         failed.append(f"{name} sur l'entrée standard: code {out.returncode}, "
                       f"{(out.stderr or out.stdout)[-200:]!r}")
 
-# cc : un exécutable lié, comme Rust le demande à son éditeur de liens.
-if shutil.which("cc"):
-    try:
-        run = subprocess.run(["cc", "-x", "c", "-", "-o", "/tmp/_check_c"],
-                             input=b'#include <stdio.h>\nint main(void){printf("%d\\n",6*7);}',
-                             capture_output=True)
-        if run.returncode == 0:
-            run = subprocess.run(["/tmp/_check_c"], capture_output=True)
-        if run.returncode != 0 or run.stdout.strip() != b"42":
-            failed.append(f"cc: code {run.returncode}, {(run.stderr or run.stdout)[-200:]!r}")
-    except OSError as exc:
-        failed.append(f"cc: {type(exc).__name__}: {exc}")
+# cc et g++ : un exécutable lié (cc est l'éditeur de liens de Rust), dans
+# un dossier à soi : le contrôle se relance dans un bac, où /tmp reste.
+COMPILED = {
+    "cc": (["cc", "-x", "c"],
+           b'#include <stdio.h>\nint main(void){printf("%d\\n",6*7);}'),
+    "g++": (["g++", "-x", "c++"],
+            b'#include <iostream>\nint main(){std::cout<<6*7<<std::endl;}'),
+}
+with tempfile.TemporaryDirectory(dir="/tmp") as build:
+    for name, (argv, program) in COMPILED.items():
+        if shutil.which(argv[0]) is None:
+            continue
+        binary = os.path.join(build, "main")
+        try:
+            run = subprocess.run([*argv, "-", "-o", binary], input=program,
+                                 capture_output=True)
+            if run.returncode == 0:
+                run = subprocess.run([binary], capture_output=True)
+            if run.returncode != 0 or run.stdout.strip() != b"42":
+                failed.append(f"{name}: code {run.returncode}, "
+                              f"{(run.stderr or run.stdout)[-200:]!r}")
+        except OSError as exc:
+            failed.append(f"{name}: {type(exc).__name__}: {exc}")
 
 # `devbox dev-env` : le script de dev-box, sa bibliothèque et ses recettes
 # se chargent (la liste ne télécharge rien).
@@ -91,4 +103,4 @@ if failed:
     sys.exit("bac à sable INCOMPLET :\n  " + "\n  ".join(failed))
 print(f"bac à sable complet : Python {sys.version.split()[0]}, "
       f"{len(MODULES)} modules, {len(COMMANDS)} commandes, {', '.join(PROGRAMS)} sur l'entrée "
-      f"standard, cc, devbox dev-env prêt")
+      f"standard, {', '.join(COMPILED)}, devbox dev-env prêt")

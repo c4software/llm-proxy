@@ -302,6 +302,11 @@ que `dev-env`.
   (Erlang se compile).
 - Une installation dure jusqu'à une minute : monter `SANDBOX_TIMEOUT` et
   `[tools.code_execution].timeout` ensemble.
+- Rust (`RUSTUP_HOME=/opt/devbox/rustup`) occupe environ 1,5 Go du tmpfs une
+  fois installé. Ce tmpfs est compté dans la mémoire du bac : monter
+  `SANDBOX_DEVBOX_SIZE` (2 Go par défaut) et `SANDBOX_MEMORY` ensemble
+  (3 Go suggérés), et `SANDBOX_EGRESS_MAX_BYTES` si plusieurs chaînes
+  s'installent dans le même bac.
 
 ### Où vont les paquets
 
@@ -309,7 +314,7 @@ Sous `/tmp` (pip pour l'utilisateur, `npm -g` avec `NODE_PATH`, caches
 cargo et Go), jamais dans `/work` : un paquet n'est pas un fichier produit.
 Ils restent pour la conversation et partent avec le bac. `/tmp` est compté
 dans la mémoire du bac : agrandir `SANDBOX_TMP_SIZE` et `SANDBOX_MEMORY`
-ensemble (768m et 1536m suggérés).
+ensemble (768m et 1536m suggérés sans `devbox dev-env`).
 
 ### Ce que cela coûte
 
@@ -505,7 +510,7 @@ grep -E "bac à sable|podman version" /tmp/build-executor.log
 ```
 
 Attendu : « bac à sable complet : Python 3.x, 15 modules, … commandes,
-… sur l'entrée standard, cc, devbox dev-env prêt », puis `podman version 5.x`.
+… sur l'entrée standard, cc, g++, devbox dev-env prêt », puis `podman version …`.
 En cas d'échec, le contrôle nomme ce qui manque. Image d'environ 2 Go ;
 premier build de plusieurs minutes. Au-delà de ~100 Mo de cache de Go,
 monter `SANDBOX_TMP_SIZE` ; au-delà de ~20 s pour Go, monter
@@ -566,6 +571,7 @@ Code de sortie 0 = aucun `ÉCHEC`.
 | 6ter. sortie ouverte : site ordinaire | `OK` : refusé par le relais (403) |
 | 6quater. `devbox dev-env go` | `OK` : Go installé par mise sous `/opt/devbox`, puis lancé |
 | 6quinquies. go (installé) | `OK` deux fois, chacune en moins de 30 s ; le second `go` est celui d'un cache chaud |
+| 6sexies. `devbox dev-env rust` | `OK` : Rust installé par mise (rustup), puis un programme `rust` compilé, lié par cc, et exécuté |
 | 7. bombe de processus | `OK` : fork refusé avant 128. ÉCHEC = ni `RLIMIT_NPROC` ni `--pids-limit` ne tiennent par bac |
 | 8. mémoire | `OK` : l'allocation de 1 Go est tuée (code 137) dans un bac à 512 Mo. `NON BORNÉ` si le cgroup n'est pas délégué |
 | 8bis. CPU | N'apparaît (`NON BORNÉ`) que si `--cpus` n'est pas tenu |
@@ -578,7 +584,7 @@ Code de sortie 0 = aucun `ÉCHEC`.
 | 15bis. fichier d'entrée modifié | `OK` : `data.csv`, complété, revient comme fichier produit ; `notes.txt`, seulement lu, non |
 | 16. aucun zombie | `OK` : le PID 1 du conteneur exécuteur est un init, aucun processus zombie ne reste |
 
-Les cas 6bis à 6quinquies ne tournent qu'avec la sortie ouverte.
+Les cas 6bis à 6sexies ne tournent qu'avec la sortie ouverte.
 
 À relever : la ligne `VERDICT`, les deux lignes `MESURES` et les temps du
 cas 6quinquies. Ordres de grandeur sur le déploiement de référence :
@@ -651,7 +657,7 @@ est fausse. À provoquer aussi :
 ```bash
 … -d '{"language":"cobol","code":"x"}'                          # is_error: true, error: invalid_input
 … -d '{"language":"python","code":"raise SystemExit(3)"}'       # is_error: false, « Exit code: 3 »
-… -d '{"language":"rust","code":"fn main() { println!(\"{}\", 6 * 7); }"}'   # « Exit code: 0 », 42
+… -d '{"language":"bash","code":"echo \"int main(){return 42;}\" | cc -x c - -o /tmp/m; /tmp/m"}'   # « Exit code: 42 »
 docker compose stop executor      # puis un appel : error: unavailable, « unreachable », en ~5 s
 docker compose start executor
 ```

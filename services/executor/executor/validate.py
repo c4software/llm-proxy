@@ -104,7 +104,7 @@ async def main() -> int:
 
     base = Limits.from_env()
     # 180 s au plus par programme (le contrôle du bac, l'installation de
-    # Go) ; chaque cas demande le sien (3 s par défaut).
+    # Go ou de Rust) ; chaque cas demande le sien (3 s par défaut).
     limits = Limits(**{**base.__dict__, "timeout": 180, "idle": 2.0,
                        "max_output": 2000, "max_file_bytes": 50_000,
                        "max_sessions": 4, "max_sessions_per_client": 4})
@@ -266,6 +266,22 @@ async def main() -> int:
                   f"df /tmp : {out.output.strip()!r}"
                   + (f" ; LENT (plus de 15 s) : {', '.join(slow)} — monter "
                      f"[tools.code_execution].timeout" if slow else ""))
+            # Rust : rustup par mise (sh.rustup.rs), puis rustc qui lie par
+            # cc ; par le chemin de l'outil, comme Go. Un bac à lui : les
+            # deux chaînes ne s'additionnent pas dans la mémoire et le
+            # plafond de sortie d'un même bac ; celui de Go s'en va avant.
+            await box.destroy("clientA", "pkg")
+            out = await run("clientA", "pkg-rust", "bash",
+                            "devbox dev-env rust >/tmp/devenv.log 2>&1; "
+                            "echo code=$?; tail -3 /tmp/devenv.log", t=180)
+            out2 = await run("clientA", "pkg-rust", "rust",
+                             'fn main() { println!("{}", 6 * 7); }', t=60)
+            verdict("6sexies. devbox dev-env rust : installé, puis rust "
+                    "compilé et exécuté",
+                    "code=0" in out.output and out2.exit_code == 0
+                    and out2.output.strip() == "42" and not out2.files, out2,
+                    (out.output + " | " + out2.output).strip()
+                    .replace("\n", " ; ")[:400])
 
         if not a.light:
             out = await run("clientA", "conv1", "python", (

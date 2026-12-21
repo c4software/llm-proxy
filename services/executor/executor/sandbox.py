@@ -466,6 +466,9 @@ class Sandboxes:
             "MISE_DATA_DIR": "/opt/devbox/mise", "MISE_CACHE_DIR": "/opt/devbox/cache",
             "MISE_STATE_DIR": "/opt/devbox/state", "MISE_YES": "1",
             "MISE_COLOR": "0",
+            # Rust : sa chaîne (≈ 1,5 Go installée) dans /opt/devbox ; sous
+            # HOME, elle remplit /tmp et l'installation échoue.
+            "RUSTUP_HOME": "/opt/devbox/rustup",
             # Zig : sa source officielle seulement, pas les miroirs de la
             # communauté (hors liste, chacun serait essayé puis refusé).
             "MISE_ZIG_USE_COMMUNITY_MIRRORS": "false",
