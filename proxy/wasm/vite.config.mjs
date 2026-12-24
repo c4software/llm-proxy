@@ -14,7 +14,7 @@
 //     restent hors du bundle : servis tels quels, chargés par URL.
 //
 // En développement, `npm run dev` sert la page sur http://localhost:5173/ui/static/
-// et relaie le reste (/ui/…, /v1/…, /hooks/…, /healthz) au proxy local —
+// et relaie le reste (/ui/…, /v1/…, /hooks/…, /share/…, /healthz) au proxy local —
 // LLM_PROXY_URL, http://127.0.0.1:8000 par défaut.
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
@@ -24,13 +24,16 @@ const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const ROOT = here("../llm_proxy/ui/web/static");
 const PROXY = process.env.LLM_PROXY_URL || "http://127.0.0.1:8000";
 
-export default defineConfig({
+// Deux constructions : l'application, et (--mode share) la page d'une
+// conversation partagée, dans dist/share, dont chaque fichier s'adresse sous
+// /share/static/ : un reverse proxy peut n'ouvrir que /share/.
+export default defineConfig(({ mode }) => ({
   // vendor/, sous la racine, n'est pas une ressource de la page : rien ne
   // l'importe, il reste hors du build (servi à part par le proxy).
   root: ROOT,
   // Le cache de Vite ici, pas dans les sources.
   cacheDir: here("node_modules/.vite"),
-  base: "/ui/static/",
+  base: mode === "share" ? "/share/static/" : "/ui/static/",
   publicDir: "public",
   plugins: [vue()],
   resolve: {
@@ -51,9 +54,10 @@ export default defineConfig({
     __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: "false",
   },
   build: {
-    outDir: here("../llm_proxy/ui/web/dist"),
+    outDir: here(mode === "share" ? "../llm_proxy/ui/web/dist/share" : "../llm_proxy/ui/web/dist"),
     emptyOutDir: true,
     target: "es2022",
+    rollupOptions: { input: `${ROOT}/${mode === "share" ? "share.html" : "index.html"}` },
   },
   server: {
     port: 5173,
@@ -63,6 +67,7 @@ export default defineConfig({
       "^/ui(?!/static/)": { target: PROXY, changeOrigin: true, ws: true },
       "/v1": { target: PROXY, changeOrigin: true },
       "/hooks": { target: PROXY, changeOrigin: true },
+      "/share": { target: PROXY, changeOrigin: true },
       "/healthz": { target: PROXY, changeOrigin: true },
     },
   },
@@ -71,4 +76,4 @@ export default defineConfig({
     include: ["tests/**/*.test.mjs"],
     environment: "./tests/page-env.mjs",
   },
-});
+}));

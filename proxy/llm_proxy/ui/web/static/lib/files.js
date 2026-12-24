@@ -23,6 +23,21 @@ export function useCopy() {
   return { copied, copy };
 }
 
+/** Copier `text` au clic d'un bouton, qui dit « Copié » un instant ;
+ * `refused` : le navigateur ne l'a pas permis.
+ * @param {() => void} refused @returns {(text: string, button?: HTMLElement | null) => Promise<void>} */
+export function useCopyText(refused) {
+  const clipboard = useClipboard({ legacy: true });
+  const shown = new Map();             // bouton → son libellé, le temps de « Copié »
+  return async (text, button) => {
+    try { await clipboard.copy(text); } catch { refused(); return; }
+    if (!button || shown.has(button)) return;
+    shown.set(button, button.textContent);
+    button.textContent = "Copié";
+    setTimeout(() => { button.textContent = shown.get(button); shown.delete(button); }, 1200);
+  };
+}
+
 // {name, content, download?} : le navigateur l'enregistre.
 export function download(file, type = "text/plain;charset=utf-8") {
   const blob = new Blob([file.content], { type });

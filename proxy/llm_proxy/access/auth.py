@@ -17,6 +17,7 @@ dit ce que /ui sert sans clé ni session.
 
 import asyncio
 import hmac
+import re
 from typing import NamedTuple
 
 from fastapi import Request
@@ -24,7 +25,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from ..core import identity
-from ..core.httputil import dialect_of, error_response, path_of
+from ..core.httputil import dialect_of, error_response, logged_path, path_of
 from ..core.settings import PROXY_API_KEYS, log
 from ..storage import files, stats
 from . import accounts, fairshare, oidc
@@ -33,6 +34,11 @@ from . import accounts, fairshare, oidc
 UI_PREFIX = "/ui"
 # Les webhooks entrants (ui/webhook_routes.py).
 HOOK_PREFIX = "/hooks/"
+# Une conversation partagée (ui/share_routes.py), à qui a le jeton : la page,
+# ses fichiers, la copie et ses images. Les routes servies, rien d'autre.
+SHARE_PREFIX = "/share/"
+_SHARE = re.compile(re.escape(SHARE_PREFIX)
+                    + r"(static/.+|[A-Za-z0-9_-]+(/data|/assets/[A-Za-z0-9_-]+)?)\Z")
 # Cookie de /ui qui portait la clé EN CLAIR : jamais posé, effacé à
 # l'entrée et à la sortie s'il traîne dans un navigateur.
 LEGACY_COOKIE = "proxy_key"
@@ -242,8 +248,9 @@ async def require_proxy_key(request: Request, call_next):
     # par un service tiers sans la clé du proxy. Le jeton vaut droit d'accès.
     hook = request.method == "POST" and path.startswith(HOOK_PREFIX) \
         and "/" not in path[len(HOOK_PREFIX):]
+    shared = request.method in ("GET", "HEAD") and _SHARE.match(path)
     if not auth_required() or path == "/healthz" or served \
-            or hook or ui_open(request) \
+            or hook or shared or ui_open(request) \
             or ((request.method, path) in OPEN_PATHS
                 and not client_token(request)):
         return await call_next(request)
@@ -258,7 +265,7 @@ async def require_proxy_key(request: Request, call_next):
     if who is None:
         log.warning(
             "clé proxy absente ou invalide : %s %s → 401",
-            request.method, path,
+            request.method, logged_path(request),
         )
         return error_response(
             dialect_of(request), 401, "invalid_api_key",

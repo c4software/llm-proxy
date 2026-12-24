@@ -93,6 +93,13 @@ def _setup(conn: sqlite3.Connection) -> None:
         owner TEXT NOT NULL, id TEXT NOT NULL, conversation TEXT NOT NULL,
         type TEXT NOT NULL, name TEXT NOT NULL, data BLOB NOT NULL,
         created REAL NOT NULL, PRIMARY KEY (owner, id))""")
+    # Les partages par un lien (shares.py) : ici, l'historique en dépend
+    # (images gardées, suppression, place prise).
+    conn.execute("""CREATE TABLE IF NOT EXISTS shares (
+        token TEXT PRIMARY KEY, owner TEXT NOT NULL, conversation TEXT NOT NULL,
+        title TEXT NOT NULL, doc TEXT NOT NULL, assets TEXT NOT NULL,
+        details INTEGER NOT NULL, rev INTEGER NOT NULL,
+        created REAL NOT NULL, expires REAL, UNIQUE (owner, conversation))""")
     conn.execute("CREATE INDEX IF NOT EXISTS assets_conv "
                  "ON assets (owner, conversation)")
     conn.execute("CREATE INDEX IF NOT EXISTS conversations_recent "
@@ -143,7 +150,17 @@ def _used(conn, owner: str) -> int:
                          "WHERE owner = ?", (owner,)).fetchone()
     blobs, = conn.execute("SELECT coalesce(sum(length(data)), 0) FROM assets "
                           "WHERE owner = ?", (owner,)).fetchone()
-    return docs + blobs
+    copies, = conn.execute("SELECT coalesce(sum(length(doc)), 0) FROM shares "
+                           "WHERE owner = ?", (owner,)).fetchone()
+    return docs + blobs + copies
+
+
+def check_room(conn, owner: str, more: int) -> None:
+    """Refuse (413) `more` caractères ou octets de plus au-delà de
+    MAX_TOTAL_BYTES."""
+    if _used(conn, owner) + more > MAX_TOTAL_BYTES:
+        raise HistoryError("historique plein : supprimez d'anciennes "
+                           "conversations", 413)
 
 
 def list_all(owner: str) -> list[dict]:
@@ -281,15 +298,17 @@ def save(owner: str, cid: str, doc, base: int | None = None) -> int:
         current = old[1] if old else 0
         if base is not None and base != current:
             raise Conflict(current)
-        if _used(c, owner) - (old[0] if old else 0) + size > MAX_TOTAL_BYTES:
-            raise HistoryError("historique plein : supprimez d'anciennes "
-                               "conversations", 413)
+        check_room(c, owner, size - (old[0] if old else 0))
         rev = current + 1
         c.execute("INSERT INTO conversations (owner, id, title, created, updated, doc, rev) "
                   "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner, id) DO UPDATE SET "
                   "title = excluded.title, updated = excluded.updated, doc = excluded.doc, "
                   "rev = excluded.rev",
                   (owner, cid, title, created, updated, text, rev))
+        shared = c.execute("SELECT assets FROM shares WHERE owner = ? AND conversation = ?",
+                           (owner, cid)).fetchone()
+        if shared:                   # la copie partagée les montre encore
+            cited.update(json.loads(shared[0]))
         stale = [aid for aid, in c.execute(
             "SELECT id FROM assets WHERE owner = ? AND conversation = ? AND created < ?",
             (owner, cid, now - ORPHAN_GRACE)) if aid not in cited]
@@ -340,14 +359,16 @@ def stamp(value, default: float) -> float:
 
 
 def delete(owner: str, cid: str) -> int:
-    """Supprime la conversation et ses images ; 0 si elle n'existait pas."""
+    """Supprime la conversation, ses images et son partage ; 0 si elle
+    n'existait pas."""
     _check_id(cid)
 
     def q(c):
         n = c.execute("DELETE FROM conversations WHERE owner = ? AND id = ?",
                       (owner, cid)).rowcount
-        c.execute("DELETE FROM assets WHERE owner = ? AND conversation = ?",
-                  (owner, cid))
+        for table in ("assets", "shares"):
+            c.execute(f"DELETE FROM {table} WHERE owner = ? AND conversation = ?",
+                      (owner, cid))
         _reclaim(c)
         return n
     return _run(q)
@@ -373,9 +394,7 @@ def add_asset(owner: str, cid: str, name: str, data: bytes,
     aid = secrets.token_urlsafe(18)
 
     def q(c):
-        if _used(c, owner) + len(data) > MAX_TOTAL_BYTES:
-            raise HistoryError("historique plein : supprimez d'anciennes "
-                               "conversations", 413)
+        check_room(c, owner, len(data))
         c.execute("INSERT INTO assets (owner, id, conversation, type, name, data, created) "
                   "VALUES (?, ?, ?, ?, ?, ?, ?)",
                   (owner, aid, cid, kind, files.safe_name(name or "image"), data, time.time()))

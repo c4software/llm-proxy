@@ -59,6 +59,16 @@ async def busy(owner: str, cid: str) -> Response | None:
                           "l'arrêter pour y écrire")
 
 
+def revision(request: Request) -> tuple[int | None, Response | None]:
+    """La révision d'If-Match, None sans cet en-tête ; ou la réponse 400."""
+    base = request.headers.get("if-match")
+    try:
+        return None if base is None else int(base.strip().strip('"')), None
+    except ValueError:
+        return None, error_response("openai", 400, "invalid_request_error",
+                                    "If-Match : une révision (entier) attendue")
+
+
 async def run(fn, *args):
     """Une opération du magasin → (résultat, None) ou (None, réponse)."""
     try:
@@ -120,13 +130,9 @@ async def ui_conversation_save(request: Request, cid: str):
         return off
     if (bad := json_only(request)) is not None:
         return bad
-    base = request.headers.get("if-match")
-    if base is not None:
-        try:
-            base = int(base.strip().strip('"'))
-        except ValueError:
-            return error_response("openai", 400, "invalid_request_error",
-                                  "If-Match : une révision (entier) attendue")
+    base, bad = revision(request)
+    if bad is not None:
+        return bad
     if (bad := await busy(ui_client(request), cid)) is not None:
         return bad
     rev, bad = await run(conversations.save, ui_client(request), cid,

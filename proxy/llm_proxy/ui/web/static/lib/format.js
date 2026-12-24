@@ -80,6 +80,10 @@ export function when(t) {
     : d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
 }
 
+// Le jour entier (« 24 décembre 2026 ») d'un instant en MILLISECONDES.
+/** @param {number} t */
+export const fullDay = (t) => new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+
 // D'où vient une requête (stats.SOURCES du proxy) ; «» : une ligne d'avant
 // l'enregistrement de la source.
 const SOURCES = { page: "Page", api: "API", webhook: "Webhook", reminder: "Rappel", task: "Tâche longue" };

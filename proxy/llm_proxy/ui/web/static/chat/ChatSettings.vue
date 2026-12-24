@@ -2,7 +2,7 @@
 // @ts-check
 // Panneau « Réglages » d'une conversation : prompt système, aperçu du prompt
 // invisible, température, affichage du raisonnement, voix, notifications et
-// export Markdown.
+// export Markdown, partage.
 import VoiceSettings from "./voice/VoiceSettings.vue";
 import { kTokens } from "./compact.js";
 
@@ -14,10 +14,12 @@ export default {
     hiddenPrompt: { type: Object, default: null },
     notifySupported: { type: Boolean, default: false },
     notifyOn: { type: Boolean, default: false },
+    shareable: { type: Boolean, default: false },
+    shareWait: { type: Boolean, default: false },
   },
   emits: [
     "update:promptOpen", "update:system", "update:temperature",
-    "update:showReasoning", "toggle-notify", "export",
+    "update:showReasoning", "toggle-notify", "export", "share",
   ],
   setup() {
     return { kTokens };
@@ -75,8 +77,10 @@ export default {
     </div>
     <div class="field">
       <span>Conversation</span>
-      <div><button type="button" class="btn ghost" :disabled="!current.messages.length"
-                   @click="$emit('export', current)">Exporter en Markdown</button></div>
+      <div class="conv-actions"><button type="button" class="btn ghost" :disabled="!current.messages.length"
+                   @click="$emit('export', current)">Exporter en Markdown</button>
+        <button type="button" class="btn ghost" v-if="shareable" :disabled="shareWait"
+                @click="$emit('share')">Partager par un lien…</button></div>
     </div>
   </div>
 </template>

@@ -64,7 +64,7 @@ def test_page_refuses_framing_and_sniffing_without_a_csp(ui):
     assert "content-security-policy" not in r.headers
     # L'application n'est servie que là, avec ses en-têtes : pas sous
     # /ui/static (le index.html du build), où elle serait encadrable.
-    for path in ("/ui/static/index.html", "/ui/static/assets/%2e%2e/index.html"):
+    for path in ("/ui/static/index.html", "/ui/static/assets/%2e%2e/index.html", "/ui/static/share/share.html"):
         assert ui.client.get(path).status_code == 404, path
 
 

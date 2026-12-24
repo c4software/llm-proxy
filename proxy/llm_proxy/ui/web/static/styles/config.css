@@ -215,11 +215,13 @@ a.btn { display: inline-block; text-decoration: none; }
   .ico-btn .ico { display: block; }
   .ico-btn .lbl { display: none; }
   .ico-btn { padding: 8px 10px; }
+  .share-btn { display: none; }                /* dans Réglages */
 }
 @media (max-width: 760px) {
   .ico-btn .ico { display: block; }
   .ico-btn .lbl { display: none; }
   .ico-btn { padding: 8px 10px; }
+  .share-btn { display: none; }                /* dans Réglages */
   .chat-head .model-pick { flex: 1; min-width: 0; }
   .composer-bar { flex-wrap: wrap; gap: 8px; }
   .composer-bar .send { margin-left: auto; }

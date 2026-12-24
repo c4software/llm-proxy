@@ -12,7 +12,7 @@ from ... import prompts, tools
 from ...access import accounts, fairshare
 from ...core import config
 from ...core.settings import CONVERSATION, INCOGNITO
-from ...storage import backends as user_backends, conversations, files, mcp_tokens, stats, tasks
+from ...storage import backends as user_backends, conversations, files, mcp_tokens, shares, stats, tasks
 from ...surfaces import chat_api, relay_routes
 from ...upstream import catalog, quotas, relaying
 from ...upstream.backends import no_route, route_backend, visible
@@ -132,6 +132,10 @@ async def ui_session(request: Request):
         # La vue Connaissances (knowledge/parts.js) : la mémoire, les solutions.
         "memory": tools.memory.ENABLED,
         "solutions": tools.solution.TOOL.enabled,
+        # Partager une conversation par un lien ([ui].share) : les durées
+        # proposées, en jours (0 : sans limite) ; None : pas de bouton.
+        "share": {"days": list(shares.DAYS), "default": shares.DEFAULT_DAYS}
+        if UI_CHAT and shares.ENABLED else None,
         # Les webhooks du compte (Configuration → Webhooks).
         "webhooks": tools.webhook.ENABLED and UI_CHAT,
         # Les rappels du compte (Configuration → Rappels).

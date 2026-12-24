@@ -1,0 +1,28 @@
+<!doctype html>
+<!--
+  La page d'une conversation PARTAGÉE, servie sous /share/<jeton>
+  (ui/share_routes.py) à qui a le lien, sans compte. Construite à part
+  (`vite build --mode share`) : tout ce qu'elle demande est sous /share/.
+
+  Sa politique de contenu est ici : aucun script en ligne, aucun cadre, aucun
+  envoi ailleurs que sur le proxy. L'image d'un autre site ne se charge qu'au
+  clic (lib/markdown.js). `no-referrer` : le jeton est dans l'adresse.
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' https: http:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Conversation partagée</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1917" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="./share/share.css">
+<script type="module" src="./share/main.js"></script>
+</head>
+<body>
+<div id="app"></div>
+</body>
+</html>

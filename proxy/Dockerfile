@@ -19,7 +19,7 @@ RUN node build.mjs /vendor
 FROM wasm AS page
 COPY proxy/wasm/vite.config.mjs ./
 COPY proxy/llm_proxy/ui/web/static/ /llm_proxy/ui/web/static/
-RUN npx vite build
+RUN npx vite build && npx vite build --mode share
 
 # La VM LINUX du navigateur (run_shell, panneau Terminal ; docs/linux.md) :
 # le noyau Linux compilé en WebAssembly (unkernel) et une Alpine aarch64

@@ -551,3 +551,26 @@ a.nav-version:hover { color: var(--accent); opacity: 1; text-decoration: underli
   border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite;
 }
 .task-bar .task-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Réglages : exporter, partager la conversation. */
+.conv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ── Partager (chat/ShareDialog.vue) ─────────────────────────────────── */
+.share-box {
+  display: flex; flex-direction: column; gap: 12px; width: min(560px, 100%); max-height: 100%; overflow: auto;
+  padding: 18px 20px; border-radius: var(--radius); background: var(--panel); color: var(--ink); font-size: 14px;
+}
+.share-box p { margin: 0; }
+.share-head { display: flex; align-items: center; justify-content: space-between; }
+.share-link { display: flex; gap: 8px; }
+.share-link input, .share-form select {
+  font: inherit; font-size: 13px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); color: var(--ink);
+}
+.share-link input { flex: 1; min-width: 0; }
+.share-form { display: flex; flex-direction: column; gap: 10px; }
+.share-form select { align-self: flex-start; }
+.share-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.share-box ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.share-box li { display: flex; align-items: baseline; gap: 10px; }
+.share-box li a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }

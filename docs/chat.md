@@ -52,6 +52,64 @@ réglages par défaut.
   qu'une question attend une réponse alors que l'onglet est en arrière-plan,
   le titre est marqué (« ● ») et une notification est envoyée si elle est permise.
 
+### Partage
+
+*Partager*, dans l'en-tête ou dans *Réglages*, donne un lien
+(`/share/<jeton>`) qui montre la conversation **sans compte ni clé**, en
+lecture seule. La fonction est désactivée par défaut : `[ui].share = true`
+l'active. Le lien ne s'ouvre que pour qui peut joindre le proxy : sur un
+réseau privé, seulement depuis ce réseau (voir
+[Publier les partages seuls](#publier-les-partages-seuls)).
+
+- **Une copie** : la suite de la conversation n'y paraît pas. *Mettre à jour*
+  refait la copie au même lien ; la fenêtre indique si la conversation a
+  changé depuis. Une réponse en cours se partage une fois finie.
+- **Contenu** : les questions et ce qui les a envoyées (webhook, rappel…), les
+  réponses, leurs images, leur audio, leurs sources, le nom du modèle et la
+  date du partage. Une réponse coupée ou en erreur est marquée « incomplète ».
+  Les autres fichiers ne sont cités que par leur nom, y compris ceux que les
+  outils du proxy rendent par un lien (images d'`image_generation`
+  comprises) ; un graphique interactif est remplacé par une mention.
+- **Raisonnement et appels d'outils** (arguments, début des résultats ;
+  questions posées par le modèle et vos réponses) : seulement si la case est
+  cochée. Ils peuvent citer des fichiers ou la mémoire du compte.
+- **Jamais** : le prompt système, les artifacts, le contenu des fichiers, les
+  résumés, les messages d'erreur, le nom du compte.
+- **Durée** : 1, 7 (par défaut) ou 30 jours, ou sans limite. Le lien cesse
+  aussi de répondre quand le partage est arrêté, la conversation supprimée,
+  le compte bloqué ou la fonction désactivée.
+
+La fenêtre liste les autres conversations partagées du compte et permet
+d'arrêter leur partage. Une conversation incognito ne se partage pas. La
+copie compte dans `[ui].history_max_bytes`.
+
+#### Publier les partages seuls
+
+Tout ce que demande la page d'un partage est sous `/share/` : la page, ses
+scripts et ses styles (`/share/static/`), la copie, ses images. Un reverse
+proxy peut donc n'ouvrir que ce préfixe et laisser le reste du proxy (`/ui`,
+`/v1`…) sur le réseau privé. Le préfixe se garde tel quel, `GET` et `HEAD`
+suffisent. Exemple avec Caddy :
+
+```caddyfile
+partage.exemple.fr {
+	@partages {
+		method GET HEAD
+		path /share/*
+	}
+	handle @partages {
+		reverse_proxy llm-proxy:8000
+	}
+	handle {
+		respond 404
+	}
+}
+```
+
+`[ui].share_public_url = "https://partage.exemple.fr"` donne alors cette
+adresse aux liens. Vide, ils commencent par `[files].public_url`, sinon par
+l'adresse de la page.
+
 ### Incognito
 
 Le bouton de l'en-tête ouvre une conversation **qui n'est pas enregistrée**
@@ -646,8 +704,8 @@ avec un exemple et une capture.
 
 ## Routes
 
-Toutes ces routes utilisent le compte authentifié par le cookie de la
-page. Les requêtes avec corps doivent fournir du JSON (`415` sinon). Une
+Ces routes, sauf `/share/`, utilisent le compte authentifié par le cookie de
+la page. Les requêtes avec corps doivent fournir du JSON (`415` sinon). Une
 page tierce ne peut pas les envoyer sans requête préliminaire CORS, que
 le proxy ne sert pas.
 
@@ -667,5 +725,8 @@ le proxy ne sert pas.
 | `GET /ui/conversations` | conversations ; `?summary=1&limit=&offset=` : leurs résumés par pages (`next` : la page suivante) ; `?q=` : les résumés de celles qui contiennent chaque mot |
 | `GET` / `PUT` / `DELETE /ui/conversations/{id}` | une conversation |
 | `PATCH /ui/conversations/{id}` | `{title}` : le titre seul, permis pendant une [tâche longue](taches.md#dans-le-chat) |
+| `GET /ui/shares` | `{"shares": […]}` : les [partages](#partage) du compte |
+| `POST` / `DELETE /ui/conversations/{id}/share` | `POST {"days": 1, 7, 30 ou 0 (sans limite), "details": false}` partage la conversation, ou refait la copie au même lien → `{"share": {conversation, title, url, days, created, expires, details, changed}}` ; `If-Match: <rev>` : `409` si elle a changé depuis ; `409` aussi pendant une réponse menée par le proxy |
+| `GET /share/{jeton}`, `/share/{jeton}/data`, `/share/{jeton}/assets/{id}`, `/share/static/…` | **sans compte** : la page d'une conversation partagée, sa copie, ses images et son audio (`404` si le lien est inconnu ou fermé) ; les fichiers de cette page |
 | `POST /ui/assets`, `GET /ui/assets/{id}` | images, audio et fichiers produits des conversations |
 | `GET /ui/voices`, `PUT` / `PATCH` / `DELETE /ui/voices/{id}`, `GET /ui/voices/{id}/audio` | voix clonées du compte (`PUT` : `{name, text, duration, source, data}`, le WAV en data URL) |

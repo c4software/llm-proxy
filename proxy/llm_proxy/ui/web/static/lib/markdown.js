@@ -22,6 +22,8 @@
   cours de flux) s'affiche déjà comme du code.
 
   Markdown.render(texte) → chaîne HTML, pour v-html.
+  onMarkdownClick(e, copy) : un clic dans ce HTML — l'image d'un autre site
+  à charger, un bloc de code à copier (`copy(texte, bouton)`).
 */
 export const Markdown = (() => {
   const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
@@ -272,3 +274,23 @@ export const Markdown = (() => {
 
   return { render, escape: esc };
 })();
+
+/** @param {MouseEvent} e @param {(text: string, button: HTMLElement) => any} copy */
+export function onMarkdownClick(e, copy) {
+  const target = /** @type {HTMLElement} */ (e.target);
+  // Une image d'un autre site : chargée seulement au clic, jamais d'office —
+  // sa requête pourrait exfiltrer des données.
+  const load = /** @type {HTMLElement | null} */ (target.closest("button.md-img-load"));
+  if (load) {
+    const img = document.createElement("img");
+    img.src = load.dataset.src || "";
+    img.alt = load.dataset.alt || "";
+    img.referrerPolicy = "no-referrer";
+    load.replaceWith(img);
+    return;
+  }
+  const button = /** @type {HTMLElement | null} */ (target.closest("button.copy"));
+  if (!button) return;
+  const code = button.closest(".code")?.querySelector("code");
+  copy(code ? code.textContent || "" : "", button);
+}

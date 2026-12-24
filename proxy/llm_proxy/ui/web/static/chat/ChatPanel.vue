@@ -79,6 +79,7 @@ import MemoryPanel from "../memory/MemoryPanel.vue";
 import ChatHeader from "./ChatHeader.vue";
 import ChatSettings from "./ChatSettings.vue";
 import ChatModals from "./ChatModals.vue";
+import ShareDialog from "./ShareDialog.vue";
 import ChatComposer from "./ChatComposer.vue";
 import ChatThread from "./ChatThread.vue";
 import { useChatModels } from "./useChatModels.js";
@@ -89,8 +90,8 @@ import { useChatCompact } from "./useChatCompact.js";
 import { useChatTasks, COMMAND as TASK_COMMAND, LIVE_ID } from "./useChatTasks.js";
 import { follow as linuxFollow, setFolders, setOpener as setLinuxOpener, vm as linuxVm } from "./tools/sandbox/linuxvm.js";
 import { setWaker } from "./tools/device/notifications.js";
-import { download } from "../lib/files.js";
-import { Markdown } from "../lib/markdown.js";
+import { download, useCopyText } from "../lib/files.js";
+import { Markdown, onMarkdownClick } from "../lib/markdown.js";
 import { num, size, titleOf } from "../lib/format.js";
 import * as Compact from "./compact.js";
 import * as prompts from "../lib/prompts.js";
@@ -98,7 +99,7 @@ import * as api from "./api.js";
 import { SLOT_MARK, argText, chipFor, recordCall, endStep, closeStep, pushStep, timeline } from "./turn.js";
 
 const ChatPanel = {
-  components: { ArtifactPanel, AssetPanel, LinuxPanel, MemoryPanel, ChatHeader, ChatSettings, ChatModals,
+  components: { ArtifactPanel, AssetPanel, LinuxPanel, MemoryPanel, ChatHeader, ChatSettings, ChatModals, ShareDialog,
                 ChatComposer, ChatThread },
   props: { session: { type: Object, required: true } },
   emits: ["unauthorized"],
@@ -182,6 +183,9 @@ const ChatPanel = {
     const streaming = ref(false);
     const status = ref("");
     const settingsOpen = ref(false);
+    const shareOpen = ref(false);
+    const shareable = computed(() => !!(props.session.share && current.value
+      && current.value.messages.length && !current.value.incognito));
     const storageWarning = computed(() => S.state.storageWarning);
     // Une conversation enregistrée ailleurs (autre onglet, appareil) depuis
     // sa lecture : son enregistrement attend le choix de l'utilisateur.
@@ -1058,6 +1062,7 @@ const ChatPanel = {
       if (zoom.value) { zoom.value = null; return; }
       if (studioOpen.value) { studioOpen.value = false; return; }
       if (filePreview.value) { filePreview.value = null; return; }
+      if (shareOpen.value) { shareOpen.value = false; return; }
       if (e.defaultPrevented || !inputShown()) return;
       if (streaming.value) { e.preventDefault(); stop(); }
     });
@@ -1250,17 +1255,8 @@ const ChatPanel = {
 
     // Copier : le bouton des blocs de code (rendus en v-html, donc par
     // délégation) et celui de chaque réponse.
-    const clipboard = VueUse.useClipboard({ legacy: true });
-    async function copyText(text, button) {
-      try {
-        await clipboard.copy(text);
-        if (button) {
-          const was = button.textContent;
-          button.textContent = "Copié";
-          setTimeout(() => { button.textContent = was; }, 1200);
-        }
-      } catch { status.value = "Copie refusée par le navigateur."; }
-    }
+    const copyText = useCopyText(() => { status.value = "Copie refusée par le navigateur."; });
+
     function onThreadClick(e) {
       // Une image rendue dans le texte (lien d'un outil hébergé) : agrandie.
       if (e.target.tagName === "IMG" && e.target.closest(".md") && !e.target.closest("a")) {
@@ -1268,21 +1264,7 @@ const ChatPanel = {
         const a = assets.value.find((x) => x.data === src);
         if (a) { zoom.value = a; return; }
       }
-      // Une image d'un autre site (Markdown) : chargée seulement au clic,
-      // jamais d'office — sa requête pourrait exfiltrer des données.
-      const load = e.target.closest("button.md-img-load");
-      if (load) {
-        const img = document.createElement("img");
-        img.src = load.dataset.src || "";
-        img.alt = load.dataset.alt || "";
-        img.referrerPolicy = "no-referrer";
-        load.replaceWith(img);
-        return;
-      }
-      const b = e.target.closest("button.copy");
-      if (!b) return;
-      const code = b.closest(".code").querySelector("code");
-      copyText(code ? code.textContent : "", b);
+      onMarkdownClick(e, copyText);
     }
 
     // Le défilement que la page fait elle-même (`autoTop`) ne décroche pas
@@ -1524,7 +1506,7 @@ const ChatPanel = {
       });
     });
 
-    return { continueReply, resumeInterrupted, chat, toolGroups, available, current, currentId, pendingConv, loadError, retryLoad,
+    return { shareOpen, shareable, saveNow: S.saveNow, continueReply, resumeInterrupted, chat, toolGroups, available, current, currentId, pendingConv, loadError, retryLoad,
              ownImage, filePreview, openOut, previewCopied, copyPreview, models, modelGroups, modelsError, modelsLoading, modelsTitle, reloadModels, caps, blind, unsent, unopened, imageMode, imageSizes, imageSteps, imageLoras, upscaleOpt, upscaleFactor, upscaleStrength, strengthText, upscale,
              voiceMode, asrMode, rec, toggleRecord, genMode, voiceChoices, newVoice, studioOpen, voiceSaved, voiceLang, justSpoken, onlyOne, toggleIncognito, zoom, retouch, exportMd: S.exportMd, draft, pending, streaming, status,
              settingsOpen,
@@ -1585,12 +1567,12 @@ export default ChatPanel;
                    :artifacts-open="artifactsOpen" :assets-count="assets.length" :assets-open="assetsOpen"
                    :linux-offered="linuxOffered" :linux-open="linuxOpen"
                    :memory-enabled="!!$props.session.memory" :memory-open="memoryOpen"
-                   :settings-open="settingsOpen"
+                   :settings-open="settingsOpen" :shareable="shareable" :share-wait="streaming || serverBusy"
                    @update:model="current.model = $event"
                    @reload-models="reloadModels" @toggle-incognito="toggleIncognito"
                    @toggle-artifacts="toggleArtifacts()" @toggle-assets="toggleAssets()"
                    @toggle-linux="toggleLinux()" @toggle-memory="toggleMemory()"
-                   @toggle-settings="settingsOpen = !settingsOpen"></chat-header>
+                   @toggle-settings="settingsOpen = !settingsOpen" @share="shareOpen = true"></chat-header>
 
       <chat-settings v-if="settingsOpen" :current="current"
                      v-model:prompt-open="promptOpen" :hidden-prompt="hiddenPrompt"
@@ -1598,7 +1580,8 @@ export default ChatPanel;
                      @update:system="current.system = $event"
                      @update:temperature="current.temperature = $event"
                      @update:show-reasoning="current.showReasoning = $event"
-                     @toggle-notify="toggleNotify" @export="exportMd"></chat-settings>
+                     @toggle-notify="toggleNotify" @export="exportMd"
+                     :shareable="shareable" :share-wait="streaming || serverBusy" @share="shareOpen = true"></chat-settings>
       <p class="chat-incognito" v-if="current.incognito">Incognito : rien n'est gardé, ni dans
         ce navigateur ni par le proxy (ni mémoire, ni cache), et la conversation disparaît dès
         que vous la quittez ou rechargez la page.</p>
@@ -1691,6 +1674,8 @@ export default ChatPanel;
     <asset-panel v-else-if="assetsOpen && assets.length" :images="assets" :selected="assetKey" :busy="streaming"
                  @select="assetKey = $event" @retouch="retouch" @locate="locateAsset" @close="toggleAssets(false)"></asset-panel>
     <linux-panel v-else-if="linuxOpen && current" :conv="current" @close="toggleLinux(false)"></linux-panel>
+    <share-dialog v-if="shareOpen && current" :conv="current" :options="$props.session.share"
+                  :save="saveNow" @close="shareOpen = false"></share-dialog>
     <chat-modals :current="current" :zoom="zoom" :zoom-index="zoomIndex" :assets-count="assets.length"
                  :streaming="streaming" :upscale-opt="upscaleOpt"
                  v-model:upscale-factor="upscaleFactor" v-model:upscale-strength="upscaleStrength"

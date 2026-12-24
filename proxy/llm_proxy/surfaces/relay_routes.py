@@ -14,7 +14,7 @@ from ..upstream.backends import (
     route_backend,
     no_route,
 )
-from ..core.httputil import dialect_of, error_response
+from ..core.httputil import dialect_of, error_response, logged_path
 from ..core.settings import FORWARD_POST_PATHS, log
 from ..upstream.relaying import (
     clean_headers,
@@ -64,7 +64,7 @@ async def passthrough(path: str, request: Request):
     normalized = "/" + path.strip("/")
     dialect = dialect_of(request)
     if request.method != "POST" or normalized not in FORWARD_POST_PATHS:
-        log.info("route non gérée : %s %s → 404 local", request.method, normalized)
+        log.info("route non gérée : %s %s → 404 local", request.method, logged_path(request))
         return error_response(
             dialect, 404, "unknown_route",
             f"route non gérée par le proxy : {request.method} {normalized}",

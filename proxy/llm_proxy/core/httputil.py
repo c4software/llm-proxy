@@ -6,6 +6,7 @@ Ne connaît que FastAPI : la forme d'erreur Anthropic est définie ici.
 """
 
 import json
+import re
 from urllib.parse import urlsplit
 
 from fastapi import Request
@@ -40,6 +41,15 @@ def path_of(request: Request) -> str:
     pour décider d'un droit : cette adresse se recompose avec l'en-tête Host,
     qu'écrit le client — « Host: h/healthz? » y remplacerait le chemin."""
     return request.scope["path"]
+
+
+# Le jeton d'un lien (fichier, webhook, partage) vaut droit d'accès.
+_LINK = re.compile(r"(/+(?:v1/+files|hooks|share)/+).+", re.I | re.S)
+
+
+def logged_path(request: Request) -> str:
+    """Le chemin demandé, pour le journal : sans le jeton d'un lien."""
+    return _LINK.sub(r"\1…", path_of(request))
 
 
 def dialect_of(request: Request) -> str:

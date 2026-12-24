@@ -56,6 +56,11 @@ def page_build(monkeypatch, tmp_path):
         '<!doctype html><link rel="stylesheet" href="/ui/static/assets/index-abc123.css">'
         '<script type="module" src="/ui/static/assets/index-abc123.js"></script><div id="app"></div>',
         encoding="utf-8")
+    (dist / "share" / "assets").mkdir(parents=True)
+    (dist / "share" / "share.html").write_text(
+        '<!doctype html><title>Conversation partagée</title>'
+        '<script type="module" src="/share/static/assets/share-abc123.js"></script>', encoding="utf-8")
+    (dist / "share" / "assets" / "share-abc123.js").write_text("export {};\n", encoding="utf-8")
     (dist / "assets" / "index-abc123.js").write_text("export {};\n", encoding="utf-8")
     (dist / "assets" / "index-abc123.css").write_text("body{}\n", encoding="utf-8")
     public = os.path.join(static_files.WEB_DIR, "static", "public")

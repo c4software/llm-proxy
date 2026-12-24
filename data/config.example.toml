@@ -609,6 +609,14 @@ voices_max = 100
 voice_max_bytes = 10000000
 # Historique des conversations du compte (jamais les incognito).
 conversations_database = "conversations.db"
+# Partager une conversation par un lien (/share/<jeton>), lu SANS clé ni
+# compte par qui a le lien et joint le proxy. false (défaut) : pas de bouton,
+# et les liens déjà donnés répondent 404. Voir docs/chat.md, « Partage ».
+share = false
+# Adresse sous laquelle ces liens s'ouvrent, sans / final. Vide :
+# [files].public_url, sinon celle de la page. À remplir pour publier les
+# partages sous un autre nom, dont le reverse proxy n'ouvre que /share/.
+share_public_url = ""
 # Outils de la PAGE (exécutés par le navigateur) refusés à TOUS les comptes :
 # des familles (« camera », « screen », « location », « clipboard », « sql »,
 # « php », « compute »…) ou des outils (« run_php »). Ni au menu Outils, ni

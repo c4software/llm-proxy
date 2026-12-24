@@ -4,7 +4,7 @@
   "type": "module",
   "description": "L'outillage Node de la page : sa construction par Vite (web/static, composants .vue → web/dist), ses tests (Vitest) et la vérification de ses types (vue-tsc) ; les runtimes des bacs du navigateur (PHP, SQLite, PostgreSQL, Chart.js, sucrase, TypeScript, xterm.js, highlight.js, abcjs ; unkernel pour la VM Linux de proxy/linux), servis sous web/static/vendor/",
   "scripts": {
-    "build": "node build.mjs && vite build",
+    "build": "node build.mjs && vite build && vite build --mode share",
     "dev": "vite",
     "check": "vue-tsc -p tsconfig.json --noEmit && node check-tools.mjs && vitest run",
     "test": "vitest run"

@@ -244,7 +244,7 @@ export const ChatStore = (() => {
     if (again) { again = false; return persist(); }
   }
   // La conversation enregistrée tout de suite, même vide (une tâche longue
-  // va y écrire) ; l'échec remonte.
+  // va y écrire) → sa révision ; l'échec remonte.
   async function saveNow(c) {
     forced.add(c.id);
     try {
@@ -254,6 +254,7 @@ export const ChatStore = (() => {
     if (saved.get(c.id) !== JSON.stringify(toRaw(c))) {
       throw new Error(state.storageWarning || `« ${c.title} » n'est pas enregistrée.`);
     }
+    return revs.get(c.id);
   }
   function schedule(ms) {
     if (!saveTimer) saveTimer = setTimeout(persist, ms);

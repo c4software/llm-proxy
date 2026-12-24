@@ -50,6 +50,11 @@ Même avec l'auth active :
   vaut droit d'accès. Il répond au nom du compte qui l'a créé, tant que ce
   compte est actif ou que sa clé du TOML est encore là. Voir
   [Webhooks, Sécurité](webhooks.md#sécurité).
+- `GET /share/<jeton>`, `/share/<jeton>/data` et
+  `/share/<jeton>/assets/<id>`, si `[ui].share = true` : une conversation que
+  son auteur a [partagée](chat.md#partage). Le jeton (192 bits) vaut droit
+  d'accès, tant que le partage est ouvert et le compte actif.
+  `/share/static/*` : les fichiers de cette page.
 - `GET /local-ai/models.json`, la liste des modèles proposés à
   [Omarchy](omarchy.md) : vide sans clé ; avec une clé, vérifiée comme
   ailleurs, les modèles que cette clé peut employer.
@@ -189,6 +194,13 @@ obtenir de privilèges supplémentaires.
   héritent de la politique de la page. Une directive
   `script-src` stricte bloquerait leur code en ligne. Chaque cadre définit
   sa propre politique au début de son document.
+- **Conversation partagée** (`/share/<jeton>`) : une page à part, sans
+  l'application, qui ne lit pas la session. Le proxy compose la copie champ
+  par champ ; ce qui n'est pas partagé n'est pas envoyé. La politique de
+  contenu de la page n'autorise que les scripts et les requêtes du proxy.
+  `X-Frame-Options: DENY`, `Cache-Control: no-store`,
+  `X-Robots-Tag: noindex` ; la page ne transmet pas son adresse
+  (`no-referrer`).
 - **VM Linux** : elle tourne dans un Worker de la page, sans cadre ; le
   code de l'invité est émulé et n'exécute pas de JavaScript. Il ne joint
   la page que par les périphériques du SDK d'unkernel (terminal, vsock) et

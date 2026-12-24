@@ -589,6 +589,8 @@ aussi).
 | `stream_detach_timeout` | `600` | Une réponse du chat de la page continue sans la page (réseau coupé, onglet fermé) ; sans lecteur pendant ce délai (s), le proxy l'arrête. `-1` : jamais. Voir [Réponse qui survit à une coupure](chat.md#réponse-qui-survit-à-une-coupure) |
 | `chat_max_rounds` | `50` | Tours d'outils au plus par réponse du chat de la page, et questions à l'utilisateur au plus ; au-delà, la page arrête la réponse. 1 au moins. Modifiable dans *Configuration → Proxy*, section *Avancé* |
 | `conversations_database` | `"conversations.db"` | Base SQLite de l'historique du chat (conversations et images, par compte). Relatif = à côté de `config.toml` |
+| `share` | `false` | Permet de partager une conversation par un lien lisible sans compte (`/share/<jeton>`). Désactivé, les liens déjà donnés répondent `404`. Voir [Partage](chat.md#partage) |
+| `share_public_url` | `""` | Adresse sous laquelle ces liens s'ouvrent, sans `/` final. Vide : `[files].public_url`, sinon celle de la page. Voir [Publier les partages seuls](chat.md#publier-les-partages-seuls) |
 | `conversation_max_bytes` | `20000000` | Taille maximale d'une conversation (texte, artifacts, fichiers produits) |
 | `asset_max_bytes` | `20000000` | Taille maximale d'une image, d'un audio, d'un fichier joint ou produit |
 | `history_max_bytes` | `2000000000` | Taille maximale de tout l'historique d'un compte |

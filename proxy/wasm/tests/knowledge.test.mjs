@@ -3,49 +3,15 @@
 // répond à chaque requête quand il veut. Montés sans affichage : ce que le
 // gabarit lit et appelle, rien du rendu.
 import "./setup.mjs";
-import { afterEach, test } from "vitest";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import * as Vue from "vue";
 import { renderToString } from "vue/server-renderer";
+import { mount, pending, reply, settle } from "./mount.mjs";
 
 const { default: MemoryPanel } = await import("../../llm_proxy/ui/web/static/memory/MemoryPanel.vue");
 const { default: SolutionsPart } = await import("../../llm_proxy/ui/web/static/knowledge/SolutionsPart.vue");
 const { default: SolutionGraph } = await import("../../llm_proxy/ui/web/static/knowledge/SolutionGraph.vue");
-
-const realFetch = globalThis.fetch;
-let pending = [];
-let apps = [];
-afterEach(() => {
-  apps.forEach((app) => app.unmount());
-  globalThis.fetch = realFetch;
-  pending = []; apps = [];
-});
-
-const { createApp } = Vue.createRenderer({ insert() {}, remove() {}, createComment: () => ({}),
-                                           parentNode: () => null, nextSibling: () => null });
-
-/** Un composant monté : ce que rend son setup(), ses props, ses événements. */
-function mount(component, props = {}) {
-  globalThis.fetch = (url, { method }) => new Promise((resolve) => pending.push({ method, url, resolve }));
-  const given = Vue.reactive({ stamp: 0, ...props });
-  const events = [];
-  let panel;
-  const spied = { ...component, render: () => null,
-                  setup: (p, ctx) => (panel = component.setup(p, ctx)) };
-  const app = createApp({ render: () => Vue.h(spied, { ...given, onUnauthorized: () => events.push("unauthorized") }) });
-  app.mount({});
-  apps.push(app);
-  return { panel, props: given, events };
-}
-
-const settle = () => new Promise((r) => setImmediate(r));
-/** Répond à la plus ancienne requête en attente de cette route. */
-async function reply(method, url, body, status = 200) {
-  const i = pending.findIndex((r) => r.method === method && r.url === url);
-  assert.ok(i >= 0, `${method} ${url} attendu, en attente : ${pending.map((r) => `${r.method} ${r.url}`)}`);
-  pending.splice(i, 1)[0].resolve({ ok: status < 400, status, json: async () => body });
-  await settle();
-}
 
 // ── mémoire ─────────────────────────────────────────────────────────────
 
@@ -53,7 +19,7 @@ const NOTE = "/memories/note.md";
 const FILE = "/ui/memory/file?path=" + encodeURIComponent(NOTE);
 
 test("la relecture au retour sur la vue n'efface ni une frappe, ni le fichier choisi entre-temps", async () => {
-  const { panel, props } = mount(MemoryPanel);
+  const { panel, props } = mount(MemoryPanel, { stamp: 0 });
   await reply("GET", "/ui/memory", { data: [{ path: NOTE }] });
   panel.open(NOTE);
   await reply("GET", FILE, { path: NOTE, content: "abc" });
@@ -187,7 +153,7 @@ test("une suppression attend sa confirmation, que relire la liste annule ; refus
   for (const [component, url, open, one, armed, file] of [
     [MemoryPanel, "/ui/memory", "open", FILE, "confirming", { path: NOTE, content: "abc" }],
     [SolutionsPart, "/ui/solutions", "read", "/ui/solutions/a", "armed", { solution: A }]]) {
-    const { panel, props, events } = mount(component);
+    const { panel, props, events } = mount(component, { stamp: 0 });
     await reply("GET", url, {});
     panel[open](component === MemoryPanel ? NOTE : "a");
     await reply("GET", one, file);

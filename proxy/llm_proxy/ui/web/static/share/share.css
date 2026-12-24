@@ -1,0 +1,12 @@
+/* La page d'une conversation partagée (share.html) : les styles du fil,
+   sans ceux du reste de l'application. */
+@import "../styles/base.css";
+@import "../styles/shell.css";
+@import "../styles/chat.css";
+@import "../styles/chat-panels.css";
+
+.shared { max-width: 1000px; margin: 0 auto; padding: 36px clamp(16px, 4vw, 40px) 48px; }
+.shared header { margin-bottom: 26px; }
+.shared h1 { font-size: clamp(24px, 5vw, 32px); overflow-wrap: anywhere; }
+.shared .shared-thread { display: flex; flex-direction: column; gap: 22px; }
+.shared footer { margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }

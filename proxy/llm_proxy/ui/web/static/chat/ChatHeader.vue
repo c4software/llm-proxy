@@ -2,7 +2,7 @@
 // @ts-check
 // En-tête du chat : titre, sélecteur de modèle, rechargement du catalogue et
 // boutons d'ouverture des panneaux (Incognito, Artifacts, Images, Terminal,
-// Mémoire, Réglages).
+// Mémoire, Partager, Réglages).
 export default {
   props: {
     current: { type: Object, required: true },
@@ -19,10 +19,13 @@ export default {
     memoryEnabled: { type: Boolean, default: false },
     memoryOpen: { type: Boolean, default: false },
     settingsOpen: { type: Boolean, default: false },
+    shareable: { type: Boolean, default: false },
+    shareWait: { type: Boolean, default: false },
   },
   emits: [
     "update:model", "reload-models", "toggle-incognito", "toggle-artifacts",
     "toggle-assets", "toggle-linux", "toggle-memory", "toggle-settings",
+    "share",
   ],
 };
 </script>
@@ -70,6 +73,9 @@ export default {
             title="Mémoire : ce que les modèles ont retenu">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l3 3v15H6zM9 9h6M9 13h6M9 17h4"/></svg>
       <span class="lbl">Mémoire</span></button>
+    <button type="button" class="btn ghost ico-btn share-btn" v-if="shareable"
+            :disabled="shareWait" @click="$emit('share')"
+            title="Partager la conversation par un lien, lisible sans compte">Partager</button>
     <button type="button" class="btn ghost ico-btn" :aria-pressed="String(settingsOpen)"
             @click="$emit('toggle-settings')" title="Réglages">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4"/></svg>
