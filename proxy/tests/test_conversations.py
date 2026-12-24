@@ -2,6 +2,7 @@
 routes sous /ui, cloisonnées par compte. Sur une base temporaire."""
 
 import base64
+import json
 
 import pytest
 
@@ -11,6 +12,7 @@ from llm_proxy.access import auth
 from llm_proxy.storage import conversations
 from llm_proxy.ui import dashboard
 
+JSON = {"content-type": "application/json"}
 PNG = (b"\x89PNG\r\n\x1a\n" + b"\0" * 32)
 PNG_URL = "data:image/png;base64," + base64.b64encode(PNG).decode()
 
@@ -61,6 +63,20 @@ def test_magasin_bornes_et_incognito(monkeypatch):
     # Le micro : WebM (Chrome), MP4 (Safari).
     assert conversations.add_asset("a", "c1", "m.webm", b"\x1aE\xdf\xa3" + b"\0" * 20)["type"] == "audio/webm"
     assert conversations.add_asset("a", "c1", "m.m4a", b"\0\0\0\x20ftypM4A " + b"\0" * 20)["type"] == "audio/mp4"
+
+
+def test_un_texte_coupe_au_milieu_d_un_emoji_s_enregistre(proxy):
+    """La page coupe un titre ou l'aperçu d'un résultat à un nombre de
+    caractères : une moitié d'emoji n'empêche pas l'enregistrement."""
+    proxy.post("/ui/login", json={"key": "sk-a"})
+    half = "\ud83d"
+    doc = conv(title="Titre " + half, messages=[{"role": "assistant", "content": "Entier 😀",
+                                                "tools": [{"preview": "coupé " + half}]}])
+    assert proxy.put("/ui/conversations/c1", content=json.dumps(doc), headers=JSON).status_code == 200
+    got = proxy.get("/ui/conversations/c1").json()
+    assert got["title"].startswith("Titre ") and got["messages"][0]["content"] == "Entier 😀"
+    assert proxy.patch("/ui/conversations/c1", content=json.dumps({"title": "Autre " + half}),
+                       headers=JSON).status_code == 200
 
 
 def test_images_orphelines_effacees(monkeypatch):

@@ -247,6 +247,12 @@ def usage(owner: str) -> dict:
     return _run(q)
 
 
+def _storable(text: str) -> str:
+    """`text` sans moitié d'emoji : la page coupe ses textes (titre, aperçu
+    d'un résultat) sans regarder où, et SQLite ne garde que de l'UTF-8."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def save(owner: str, cid: str, doc, base: int | None = None) -> int:
     """Crée ou remplace la conversation `cid` → sa nouvelle révision ;
     efface ses images que le document ne cite plus (passé ORPHAN_GRACE).
@@ -258,12 +264,12 @@ def save(owner: str, cid: str, doc, base: int | None = None) -> int:
     doc.pop("rev", None)             # tenue par le proxy, pas par le document
     if doc.get("incognito"):
         raise HistoryError("une conversation incognito n'est pas gardée")
-    text = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
+    text = _storable(json.dumps(doc, ensure_ascii=False, separators=(",", ":")))
     size = len(text.encode("utf-8"))
     if size > MAX_DOC_BYTES:
         raise HistoryError(f"conversation trop grande ({size} octets, "
                            f"{MAX_DOC_BYTES} au plus)", 413)
-    title = str(doc.get("title") or "")[:MAX_TITLE]
+    title = _storable(str(doc.get("title") or ""))[:MAX_TITLE]
     now = time.time()
     created = stamp(doc.get("created"), now)
     updated = stamp(doc.get("updated"), now)
@@ -301,7 +307,7 @@ def retitle(owner: str, cid: str, title: str) -> int | None:
     Permis pendant une tâche longue : celle-ci relit la conversation avant
     chaque écriture (webhook_turn)."""
     _check_id(cid)
-    title = str(title).strip()[:MAX_TITLE].rstrip()
+    title = _storable(str(title)).strip()[:MAX_TITLE].rstrip()
     if not title:
         raise HistoryError("titre vide")
 
