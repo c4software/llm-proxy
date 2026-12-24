@@ -44,6 +44,7 @@ const ROOT = { user: "root" };
 const FOLDER = "/folder";            // le dossier ouvert, en lecture seule
 const BOOT_MS = 120_000;             // le démarrage de l'invité, au plus
 const PROMPT_MS = 20_000;            // la première invite d'un terminal neuf, au plus
+const SYNC_MS = 20_000;              // les écritures jusqu'au disque, au plus
 const MAX_CAPTURE = 2_000_000;       // caractères gardés d'une commande tapée
 
 // Un nom pour sh, entre apostrophes.
@@ -428,8 +429,14 @@ class VM {
     return { running: true, log: enc.encode(plain(c && c.started ? con.text.slice(c.from) : "")) };
   }
 
-  // Les écritures de l'invité, jusqu'au disque (IndexedDB dans la page).
-  sync() { return this.kernel.sync(); }
+  // Les écritures de l'invité, jusqu'au disque (IndexedDB dans la page) : la
+  // machine peut s'arrêter dès qu'il rend la main. Pas kernel.sync(), qui
+  // n'attend que la première vidange, avant que le système de fichiers ait
+  // validé le tout.
+  async sync() {
+    const r = await this.sh("sync", { ms: SYNC_MS });
+    if (r.exitCode) throw new Error(text(r.stderr) || `sync : code ${r.exitCode}`);
+  }
 
   destroy() {
     this.dead = true;

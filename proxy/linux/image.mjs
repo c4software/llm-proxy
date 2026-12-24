@@ -21,8 +21,7 @@
 //         versions.json      l'empreinte de chaque fichier (?v= de la page)
 //         packages.txt, LICENSE-*, THIRD-PARTY.md
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, mkdir, readdir, readFile, rm, writeFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,6 +63,20 @@ async function webModules(dist) {
   return [...seen];
 }
 
+// Un magasin aussi lent qu'IndexedDB pour le disque de la page (CowDisk) :
+// `blocks`, ce que ses vidanges ont fini d'écrire.
+const slowStore = (blocks = new Map()) => ({
+  blocks,
+  open: async () => ({ keys: new Set(blocks.keys()), initialized: true }),
+  getBlocks: async (wanted) => new Map(wanted.filter((b) => blocks.has(b)).map((b) => [b, blocks.get(b)])),
+  save: async (puts, dels) => {
+    await new Promise((done) => setTimeout(done, 50));
+    for (const [b, bytes] of puts) blocks.set(b, bytes.slice());
+    for (const b of dels) blocks.delete(b);
+  },
+  clear: async () => blocks.clear(),
+});
+
 async function vendor(guestArg, outArg) {
   const { createVM } = await import("./vm.mjs");
   const guest = resolve(guestArg), out = resolve(outArg);
@@ -83,12 +96,14 @@ async function vendor(guestArg, outArg) {
   await copyFile(join(guest, "packages.txt"), join(out, "packages.txt"));
 
   // La vérification, comme la page démarre la machine : le noyau publié,
-  // l'image, un disque de données tiré du modèle du noyau.
+  // l'image, le même disque de données, tiré du modèle du noyau.
   const kernel = await WebAssembly.compile(await readFile(join(out, sdk, "unkernel.wasm")));
-  const work = await mkdtemp(join(tmpdir(), "linux-vm-"));
-  await UK.createImageFromKwsparse(join(work, "data.img"), UK.bundledBoot(kernel).datadisk);
+  const base = UK.SparseBase.fromKwsparse(await UK.readKwsparse(UK.bundledBoot(kernel).datadisk));
+  let store = slowStore();
   const boot = async () => {
-    const vm = await createVM(UK, { kernel, distro: join(out, "linux.erofs"), disks: [await UK.openDisk(join(work, "data.img"))],
+    const disk = new UK.CowDisk(base, { store });
+    await disk.open();
+    const vm = await createVM(UK, { kernel, distro: join(out, "linux.erofs"), disks: [disk],
                                     memoryMiB: MEMORY_MIB, tz: "Europe/Paris" });
     await vm.ready().catch((e) => fail(`La VM ne démarre pas : ${e.message}`));
     await vm.open("/conversations/build");
@@ -162,13 +177,16 @@ async function vendor(guestArg, outArg) {
     const tried = await vm.exec(script, { timeout: 120 });
     if (tried.exitCode) fail(`${name} ne marche pas (${tried.exitCode}) : ${new TextDecoder().decode(tried.log)}`);
   }
+  // Arrêtée dès que sync() rend la main, la machine a tout gardé.
   await vm.sync();
+  await vm.exec("echo dernier >> /conversations/build/out/r.txt", { timeout: 30 });
+  await vm.sync();
+  store = slowStore(new Map(store.blocks));
   vm.destroy();
   vm = await boot();
   const kept = await vm.exec("cat /work/out/r.txt", { timeout: 30 });
-  if (new TextDecoder().decode(kept.log) !== "ok\n") fail("le disque de données n'a pas gardé /work d'un démarrage à l'autre");
+  if (new TextDecoder().decode(kept.log) !== "ok\ndernier\n") fail("le disque de données n'a pas gardé /work d'un démarrage à l'autre");
   vm.destroy();
-  await rm(work, { recursive: true, force: true });
 
   const size = async (f) => (await stat(join(out, f))).size;
   const packages = (await readFile(join(guest, "packages.txt"), "utf8")).split("\n").filter((l) => / - /.test(l))
