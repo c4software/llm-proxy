@@ -20,21 +20,35 @@ vi.mock("../../llm_proxy/ui/web/static/chat/tools/sandbox/vendor.js", async (rea
   vendorUrl: async (path) => (path === "xterm.js" ? XTERM : `${path}?v=1`),
   vendorFetch: async (path) => (path.endsWith("manifest.json") ? JSON.stringify({ sdk: "uk/web.mjs" }) : ""),
 }));
-const machine = { log: [], boot: Promise.resolve(), fails: false, exec: {} };
+const machine = { log: [], boot: Promise.resolve(), fails: false, exec: {}, disk: {}, persistent: false, stuck: "", refused: "" };
 class FakeWorker {
   terminate() { this.dead = true; }
   async postMessage(m) {
     const reply = (data) => { if (!this.dead) this.onmessage({ data }); };
     if (m.op === "start") {
       this.net = m.relay ? "ouvert" : "coupé";
+      this.dir = m.dir;
       machine.distro = m.distro;
+      machine.worker = this;
       await machine.boot;
-      reply({ op: "started", persistent: false });
+      reply({ op: "started", persistent: machine.persistent });
     } else if (m.op === "call") {
-      const refused = m.method === "folder" && machine.fails;
+      // Le disque : chemin → octets ; /work mène au dossier de la conversation, où « out » est un dossier.
+      const [path, bytes] = m.args, { disk } = machine;
+      if (m.method === machine.stuck) return;            // figée : pas de réponse
+      if (m.method === "open") this.dir = path;
+      const at = String(path).replace(/^\/work(?=\/)/, this.dir);
+      const refused = (m.method === "folder" && machine.fails) || (m.method === "readFiles" && !(at in disk))
+        || (m.method === "writeFile" && at.endsWith("/out")) || m.method === machine.refused;
+      if (m.method === "writeFile" && !refused) disk[at] = bytes;
+      const drop = (test) => { for (const p of Object.keys(disk)) if (test(p)) delete disk[p]; };
+      if (m.method === "empty") drop((p) => p.startsWith(path + "/"));
+      if (m.method === "remove" && !refused) drop((p) => path.some((d) => p === d || p.startsWith(d + "/")));
       if (m.method === "folder" && !refused) this.folder = [...m.args[0].keys()].join();
       if (m.method === "exec") machine.log.push(`${m.args[0]} : réseau ${this.net}, dossier « ${this.folder || ""} »`);
-      reply({ op: "reply", id: m.id, ok: !refused, error: "refusé", value: { log: new Uint8Array(), exitCode: 0, outputs: [], ...machine.exec } });
+      const absent = m.method === "readFiles" && m.method !== machine.refused;
+      reply({ op: "reply", id: m.id, ok: !refused, error: absent ? `« ${path} » n’existe pas` : "refusé", value: { log: new Uint8Array(), exitCode: 0,
+        outputs: m.method === "readFiles" ? [{ name: path, bytes: disk[at] }] : [], ...machine.exec } });
     }
   }
 }
@@ -62,7 +76,7 @@ afterEach(async () => {
   linux.setFolders(() => null);
   linux.vm.relay = false;
   await linux.stop();
-  Object.assign(machine, { log: [], boot: Promise.resolve(), fails: false, exec: {} });
+  Object.assign(machine, { log: [], boot: Promise.resolve(), fails: false, exec: {}, disk: {}, persistent: false, stuck: "", refused: "" });
   vi.unstubAllGlobals();
 });
 
@@ -188,4 +202,115 @@ test("la machine ne tient jamais à la fois le réseau et le dossier, ni le doss
   assert.match(machine.distro, /\/vendor\/@db5a66eba01e\/linux\/linux\.erofs$/);
   assert.deepEqual(machine.log, ["un : réseau ouvert, dossier «  »", "deux : réseau coupé, dossier « a.txt »",
     "trois : réseau ouvert, dossier «  »", "quatre : réseau coupé, dossier « a.txt »", "six : réseau coupé, dossier «  »"]);
+});
+
+test("les pièces jointes sont dans /work sans être demandées, une fois chacune : ce qui y a changé reste", async () => {
+  browser();
+  const text = (name, data) => ({ kind: "text", name, data });
+  const A = { id: "A", messages: [
+    { id: "m1", role: "user", attachments: [text("a.py", "un"), text('l"été".csv', "x"), text("../../etc/passwd", "p"),
+      { kind: "file", name: "b.bin", data: "data:application/octet-stream;base64,AAH/" },
+      { kind: "image", name: "ailleurs.png", data: "https://exemple.fr/x.png" }, text("..", "z"), text("out", "z")] },
+    { id: "r1", role: "assistant", attachments: [{ kind: "image", name: "produite.png", data: "data:image/png;base64,iVBO" }] }] };
+  const work = (conv) => Object.fromEntries(Object.entries(machine.disk).filter(([p]) => p.startsWith(`/conversations/${conv}/`))
+    .map(([p, b]) => [p.split("/").slice(3).join("/"), p.endsWith(".bin") ? [...b].join() : new TextDecoder().decode(b)]));
+  const run = (conv) => linux.exec(conv, "ls", { terminal: false });
+  await run(A);
+  const first = { "a.py": "un", "l'été'.csv": "x", passwd: "p", "b.bin": "0,1,255" };
+  assert.deepEqual(work("A"), first, "sous le nom que lit le modèle, dans /work seulement ; un nom impossible n'arrête rien");
+  assert.match(linux.vm.note, /« out »/);
+  assert.doesNotMatch(linux.vm.note, /ailleurs/, "une adresse d'un autre site n'est pas même demandée");
+
+  await linux.writeFile(A, "a.py", "corrigé");
+  delete machine.disk["/conversations/A/b.bin"];
+  await run({ id: "B", messages: [] });
+  assert.deepEqual(work("B"), {}, "rien dans une autre conversation");
+  await linux.restart(A);
+  await linux.stop();
+  await run(A);
+  assert.deepEqual(work("A"), { "a.py": "corrigé", "l'été'.csv": "x", passwd: "p" }, "ni refait, ni remis, machine redémarrée comprise");
+
+  A.messages.push({ id: "m2", role: "user", attachments: [text("a.py", "deux")] });
+  assert.equal(await linux.readFile(A, "a.py"), "deux", "joint de nouveau : la nouvelle version, pour tous les outils");
+  await linux.restart(A, { wipe: true });
+  assert.deepEqual(work("A"), { ...first, "a.py": "deux" }, "/work vidé : elles y reviennent");
+  await linux.stop();
+  await linux.restart(A, { wipe: true });
+  assert.deepEqual(work("A"), { ...first, "a.py": "deux" }, "de même, machine arrêtée");
+
+  await linux.writeFile(A, "a.py", "corrigé");
+  const [record] = Object.keys(machine.disk).filter((p) => p.includes("/A") && !p.includes("/A/"));
+  for (const [cas, spoil] of [["lecture en échec", () => { machine.refused = "readFiles"; }], ["tronqué", () => { machine.disk[record] = new Uint8Array(); }]]) {
+    spoil();
+    assert.equal((await run(A)).exitCode, 0, cas);
+    machine.refused = "";
+    assert.equal(work("A")["a.py"], "corrigé", `relevé des copies illisible (${cas}) : rien n'est écrasé`);
+    assert.notEqual(linux.vm.note, "", cas);
+    await run({ id: "B", messages: [] });
+    assert.equal(linux.vm.note, "", "la note d'une conversation ne suit pas dans une autre");
+  }
+  await linux.restart(A, { wipe: true });
+  assert.deepEqual(work("A"), { ...first, "a.py": "deux" }, "« Repartir de zéro » remet tout");
+
+  await linux.forget("A");
+  assert.deepEqual(Object.keys(machine.disk).filter((p) => p.includes("/A")), [], "conversation supprimée : rien n'en reste");
+});
+
+test("conversation supprimée alors que la machine ne le peut pas : son dossier part au démarrage suivant", async () => {
+  browser();
+  machine.persistent = true;
+  const left = () => Object.keys(machine.disk).filter((p) => p.startsWith("/conversations/A"));
+  for (const refused of ["remove", "sync"]) {
+    await linux.writeFile({ id: "A" }, "a.txt", "un");
+    machine.refused = refused;
+    await linux.forget("A");
+    await linux.stop();
+    machine.refused = "";
+    machine.disk["/conversations/A/a.txt"] ||= new Uint8Array([1]);     // sans sync, l'effacement est perdu
+    await linux.exec({ id: "B" }, "ls", { terminal: false });
+    assert.deepEqual(left(), [], refused);
+  }
+});
+
+test("machine figée : un second arrêt n'attend pas ses écritures, et le premier ne coupe pas la suivante", async () => {
+  browser();
+  const run = () => linux.exec({ id: "A" }, "ls", { terminal: false });
+  await run();
+  machine.stuck = "sync";
+  const first = linux.stop();
+  await linux.stop();
+  assert.equal(linux.vm.status, "off");
+  machine.stuck = "";
+  const next = run();
+  await first;
+  assert.equal((await next).exitCode, 0);
+  assert.equal(linux.vm.status, "ready");
+});
+
+test("une pièce jointe gardée par le proxy et injoignable n'arrête rien et revient ; machine arrêtée ou en échec, plus rien n'est demandé", async () => {
+  browser();
+  const page = globalThis.fetch, asked = [];
+  let answer = async () => new Response(null, { status: 503 });
+  vi.stubGlobal("fetch", async (url) => (String(url).startsWith("/ui/assets/") ? (asked.push(url), answer()) : page(url)));
+  const kept = (n) => ({ kind: "file", name: `${n}.pdf`, data: `/ui/assets/${n}` });
+  const conv = (id, ...names) => ({ id, messages: [{ id: "m1", role: "user", attachments: names.map(kept) }] });
+  const P = conv("P", "p1"), run = (c = P) => linux.exec(c, "ls", { terminal: false });
+  assert.equal((await run()).exitCode, 0);
+  assert.match(linux.vm.note, /p1\.pdf/);
+  answer = async () => new Response(new Uint8Array([7]));
+  await run();
+  assert.deepEqual([[...machine.disk["/conversations/P/p1.pdf"]], linux.vm.note], [[7], ""]);
+
+  let free;
+  answer = () => new Promise((resolve) => { free = () => resolve(new Response(new Uint8Array([8]))); });
+  for (const [cas, halt] of [["arret", () => linux.stop()], ["panne", () => machine.worker.onmessage({ data: { op: "fatal", error: "panne" } })]]) {
+    asked.length = 0;
+    free = null;
+    const cut = assert.rejects(run(conv(cas, `${cas}-1`, `${cas}-2`)), Error, cas);
+    await vi.waitFor(() => assert.ok(free));
+    await halt();
+    free();
+    await cut;
+    assert.deepEqual(asked, [`/ui/assets/${cas}-1`]);
+  }
 });

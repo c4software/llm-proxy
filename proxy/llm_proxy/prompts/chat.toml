@@ -27,7 +27,7 @@ state = '''[Current state, added by the page]
 nothing = "Nothing in particular (no more artifact, open folder…)."
 generated_image = "(image generated: {names})"
 file = '''<file name="{name}" bytes="{size}">
-(attached, content not shown: to open it, pass its name in `files` of a tool that takes files, such as run_shell or run_sql)
+(attached, content not shown: run_shell finds it in /work; for another tool, such as run_sql, pass its name in `files`)
 </file>'''
 tool_images = "Image(s) rendered by {names}:"
 wakeup = '''[Scheduled wake-up (wakeup), sent by the page, not by the user. Reason: {reason}]

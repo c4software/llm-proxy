@@ -4,10 +4,10 @@
   une Alpine aarch64 sur le noyau Linux compilé en WASM (unkernel), sans
   réseau, que l'utilisateur voit aussi dans le panneau Terminal. Le
   dossier courant est /work, celui de la conversation, gardé avec la
-  machine ; les fichiers de `files` y sont copiés à leur chemin ; ce que
-  le script écrit sous /out pendant l'appel est rendu sous la réponse
-  (files.js), et y reste : /out est /work/out — le terminal montre ce que
-  la réponse présente.
+  machine ; les pièces jointes y sont déjà (linuxvm.js), les fichiers de
+  `files` y sont copiés à leur chemin ; ce que le script écrit sous /out
+  pendant l'appel est rendu sous la réponse (files.js), et y reste : /out
+  est /work/out — le terminal montre ce que la réponse présente.
 
   Le panneau Terminal ouvert (il s'ouvre au premier appel), la commande
   est TAPÉE dans le terminal de l'utilisateur — un script de plusieurs

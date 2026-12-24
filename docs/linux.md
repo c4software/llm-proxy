@@ -155,6 +155,27 @@ fichiers que pour les outils `folder_*` (ni `.git`, ni `node_modules`…).
   utilise la machine, et change avec elle. La machine étant commune, un
   programme qu'une autre conversation a laissé en arrière-plan peut le lire.
 
+## Pièces jointes
+
+Les fichiers que l'utilisateur joint à ses messages, de tout type, sont dans
+`/work` sous leur nom, sans que le modèle les demande. La page les y copie
+avant l'opération qui suit leur envoi : une commande, une lecture, l'ouverture
+du terminal.
+
+- **Une fois chacune** : un fichier que le modèle ou l'utilisateur a modifié
+  ou effacé reste tel quel. Pour retrouver l'original, le modèle le nomme dans
+  `files`.
+- **Un fichier joint de nouveau** sous le même nom, ou un message modifié et
+  renvoyé, remplace celui de `/work`.
+- **`/work` vidé** (*Repartir de zéro*, `reset`) : elles y reviennent.
+- **Une copie qui échoue** est signalée dans le panneau, et refaite à
+  l'opération suivante.
+
+Celles déjà copiées sont notées à côté du dossier de la conversation, dans
+`/conversations/<id>.attachments`. Si ce relevé est illisible, rien n'est
+copié, pour ne pas écraser un fichier modifié : le panneau le signale, et
+*Repartir de zéro* les remet toutes.
+
 ## Le réseau
 
 Le réseau est coupé par défaut : la VM n'a pas de carte réseau. Le bouton
@@ -230,7 +251,7 @@ changer depuis.
 | Paramètre | Rôle |
 |---|---|
 | `script` | le script bash, exécuté dans `/work`, sans entrée standard |
-| `files` | des fichiers du **dossier ouvert** ou des **pièces jointes** (de tout type), copiés sous `/work` à leur chemin (`..` refusé) ; ils ne partent pas au modèle |
+| `files` | des fichiers du **dossier ouvert**, copiés sous `/work` à leur chemin (`..` refusé) ; ou une pièce jointe, dont l'original est recopié ; ils ne partent pas au modèle |
 | `timeout` | en secondes : 60 par défaut, 600 au plus ; le script est tué au-delà (code 137) |
 | `reset` | vider le `/work` de la conversation et redémarrer la VM |
 | `terminal` | `false` : ne pas taper la commande dans le terminal ouvert (défaut : la taper) |

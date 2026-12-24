@@ -292,7 +292,7 @@
    "expected": [
     {
      "role": "user",
-     "content": "total ?\n\n<file name=\"ventes 'T1'.xlsx\" bytes=\"48213\">\n(attached, content not shown: to open it, pass its name in `files` of a tool that takes files, such as run_shell or run_sql)\n</file>\n\n<file name=\"sans-taille.bin\" bytes=\"?\">\n(attached, content not shown: to open it, pass its name in `files` of a tool that takes files, such as run_shell or run_sql)\n</file>"
+     "content": "total ?\n\n<file name=\"ventes 'T1'.xlsx\" bytes=\"48213\">\n(attached, content not shown: run_shell finds it in /work; for another tool, such as run_sql, pass its name in `files`)\n</file>\n\n<file name=\"sans-taille.bin\" bytes=\"?\">\n(attached, content not shown: run_shell finds it in /work; for another tool, such as run_sql, pass its name in `files`)\n</file>"
     }
    ]
   }

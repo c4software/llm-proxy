@@ -4,7 +4,8 @@
 
   En entrée (`files` d'un outil) : des chemins du dossier ouvert, ou des
   noms de pièces jointes du fil — lus ici, passés au bac en octets. Leurs
-  données ne partent pas au modèle.
+  données ne partent pas au modèle. La VM Linux, qui garde ses fichiers,
+  reçoit les pièces jointes d'office (attachments ; linuxvm.js).
 
   En sortie : ce que le code a produit, rendu sous la réponse.
     texte (csv, json, svg, md…)   un fichier à télécharger (save_file)
@@ -53,9 +54,27 @@ export function paths(args) {
 // y devient « ' »), accents composés.
 const named = (name) => String(name).replaceAll('"', "'").normalize("NFC");
 
+// Une pièce jointe que la page peut lire : dans la page, ou gardée par le
+// proxy ; jamais une adresse d'un autre site.
+const readable = (a) => a.kind === "text" || own(a.data);
+const contentOf = async (a) => (a.kind === "text" ? new TextEncoder().encode(a.data) : dataBytes(await keptUrl(a.data)));
+
+/** Ce que l'utilisateur a joint à la conversation, le plus récent de chaque
+ * nom : [{name, from, bytes}] — `from`, le message qui l'apporte.
+ * @param {any} conv @returns {{name: string, from: string, bytes: () => Promise<Uint8Array>}[]} */
+export function attachments(conv) {
+  const last = new Map();
+  for (const m of conv.messages || []) {
+    for (const a of (m.role === "user" && m.attachments) || []) {
+      const name = named(a.name).split("/").pop();
+      if (readable(a) && name && name !== "." && name !== "..") last.set(name, { name, from: String(m.id), bytes: () => contentOf(a) });
+    }
+  }
+  return [...last.values()];
+}
+
 // Les octets d'un fichier nommé par le modèle : le dossier ouvert d'abord,
-// puis la pièce jointe la plus récente de ce nom (dans la page, ou gardée
-// par le proxy ; jamais une adresse d'un autre site).
+// puis la pièce jointe la plus récente de ce nom.
 async function bytesOf(ctx, path) {
   const ws = ctx.ws;
   if (ws && ws.files.has(path)) {
@@ -66,8 +85,8 @@ async function bytesOf(ctx, path) {
   const wanted = [path, path.split("/").pop()].map(named);
   const msgs = (ctx.conv && ctx.conv.messages) || [];
   for (let i = msgs.length - 1; i >= 0; i--) {
-    const a = (msgs[i].attachments || []).find((x) => (x.kind === "text" || own(x.data)) && wanted.includes(named(x.name)));
-    if (a) return a.kind === "text" ? new TextEncoder().encode(a.data) : dataBytes(await keptUrl(a.data));
+    const a = (msgs[i].attachments || []).find((x) => readable(x) && wanted.includes(named(x.name)));
+    if (a) return contentOf(a);
   }
   throw new Error(ws ? `introuvable dans le dossier « ${ws.name} » ni dans les pièces jointes`
     : "introuvable dans les pièces jointes (et aucun dossier n'est ouvert)");

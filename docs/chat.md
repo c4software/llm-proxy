@@ -310,11 +310,11 @@ coller) :
   `<file name="…">`.
 - Tout autre fichier (tableur, PDF, archive, autre format d'image, texte
   plus long) est joint **sans son contenu**, dans la borne
-  `[ui].asset_max_bytes` : le modèle en reçoit le nom et la taille, et le
-  donne à ses outils du navigateur (`files` : [Linux](linux.md), SQL,
-  JavaScript…). La page signale si aucun outil coché ne peut l'ouvrir. Le
-  fichier est gardé par le proxy avec la conversation, comme les images ; en
-  incognito, il reste dans l'onglet.
+  `[ui].asset_max_bytes` : le modèle en reçoit le nom et la taille, et
+  l'ouvre avec ses outils du navigateur : [Linux](linux.md#pièces-jointes) l'a
+  d'office, SQL, JavaScript… le reçoivent par `files`. La page signale si
+  aucun outil coché ne peut l'ouvrir. Le fichier est gardé par le proxy avec
+  la conversation, comme les images ; en incognito, il reste dans l'onglet.
 - Un fichier vide est refusé.
 
 *Joindre → Dossier…* ouvre un [dossier](#dossier-ouvert).

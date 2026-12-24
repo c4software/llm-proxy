@@ -31,6 +31,10 @@
   /folder, en lecture seule : les mêmes fichiers que pour folder_read. Pas
   tant que le réseau est ouvert (folderOf) : rien ne partirait d'un coup.
 
+  Les PIÈCES JOINTES de la conversation sont dans /work sans être
+  demandées (deposit) : copiées une fois, avant l'opération qui suit leur
+  envoi.
+
   Le RÉSEAU est coupé, sauf si l'utilisateur l'ouvre pour la conversation
   (`conv.linuxNetwork`, bouton Réseau du panneau, après un avertissement)
   et que son compte a le RELAIS du proxy ([ui].linux_relay,
@@ -40,6 +44,7 @@
 import * as Vue from "vue";
 import * as sqlbase from "./sqlbase.js";
 import { vendorFetch, vendorUrl, imageUrl } from "./vendor.js";
+import { attachments } from "./files.js";
 import { sources } from "../../workspace.js";
 import { uuid } from "../../../lib/uuid.js";
 
@@ -67,6 +72,9 @@ function safe(/** @type {string} */ id) {
 }
 // Le dossier d'une conversation ; en mémoire (/tmp) pour une incognito.
 const dirOf = (/** @type {any} */ conv) => `${conv.incognito ? "/tmp" : ""}/conversations/${safe(conv.id)}`;
+// Le relevé de ses pièces jointes déjà copiées (nom, message) : à côté du
+// dossier, hors de portée d'un nettoyage de /work.
+const placedOf = (/** @type {any} */ conv) => `${dirOf(conv)}.attachments`;
 const wantsNetwork = (/** @type {any} */ conv) => !!conv.linuxNetwork && vm.relay;
 
 /** @type {(conv: any) => any} */
@@ -148,10 +156,16 @@ let early = "";                      // les frappes d'avant le Worker
 const calls = new Map();
 /** Le démarrage en cours : teardown le fait échouer. @type {{resolve: Function, reject: Function} | null} */
 let booting = null;
-let generation = 0;                  // chaque teardown en ouvre une nouvelle : un démarrage d'avant s'arrête
+let generation = 0;                  // chaque arrêt en ouvre une nouvelle : ce qui a commencé avant s'arrête
+/** Lève `message` si la machine a été arrêtée depuis. @param {string} message */
+function guard(message) {
+  const gen = generation;
+  return () => { if (gen !== generation) throw new Error(message); };
+}
 
 // La machine en échec : son Worker s'arrête et rend son verrou.
 function fail(/** @type {string} */ error) {
+  generation++;
   if (worker) worker.terminate();
   worker = null;
   running = "";
@@ -209,8 +223,7 @@ function onMessage(/** @type {Worker} */ w, /** @type {any} */ d) {
 
 // Démarrer la machine `disk` pour `conv` : /work → son dossier.
 async function start(/** @type {any} */ conv, /** @type {string} */ disk) {
-  const gen = generation;
-  const stopped = () => { if (gen !== generation) throw new Error("VM arrêtée pendant son démarrage"); };
+  const stopped = guard("VM arrêtée pendant son démarrage");
   vm.status = "loading";
   vm.error = "";
   vm.note = "";
@@ -318,8 +331,45 @@ async function share(/** @type {any} */ conv) {
   }
 }
 
+// Les pièces jointes de `conv` → /work, chacune une fois : ce qui y a été
+// changé ou effacé depuis le reste ; le même nom joint de nouveau remplace
+// le fichier. Une copie en échec sera refaite à la prochaine opération.
+const ABSENT = "pièces jointes non copiées dans /work : ";
+async function deposit(/** @type {any} */ conv) {
+  const files = attachments(conv);
+  const note = (/** @type {string} */ text) => { if (text || vm.note.startsWith(ABSENT)) vm.note = text && ABSENT + text; };
+  if (!files.length) return note("");
+  const alive = guard("VM arrêtée");
+  /** @type {Map<string, string>} */
+  let placed = new Map();
+  try {
+    const r = await call("readFiles", placedOf(conv), { maxFiles: 1 });
+    placed = new Map(JSON.parse(new TextDecoder().decode(r.outputs[0].bytes)));
+  } catch (e) {
+    alive();
+    // Relevé illisible (pas absent) : tout recopier écraserait ce qui a changé.
+    if (!/n’existe pas/.test(/** @type {Error} */ (e).message)) return note("leur relevé est illisible ; « Repartir de zéro » les recopie");
+  }
+  const fresh = files.filter((f) => placed.get(f.name) !== f.from);
+  const missing = [];
+  for (const f of fresh) {
+    alive();
+    try {
+      await call("writeFile", `/work/${f.name}`, await f.bytes());
+      placed.set(f.name, f.from);
+    } catch (e) {
+      missing.push(`« ${f.name} » (${/** @type {Error} */ (e).message})`);
+    }
+  }
+  alive();
+  note(missing.join(", "));
+  if (missing.length === fresh.length) return;
+  await call("writeFile", placedOf(conv), new TextEncoder().encode(JSON.stringify([...placed])));
+  sync();
+}
+
 // La machine du compte, démarrée et tournée vers `conv` (dans la file).
-async function ensure(/** @type {any} */ conv) {
+async function turn(/** @type {any} */ conv) {
   const disk = await diskName();
   if (vm.status === "failed") teardown();
   // Un autre compte, ou le réseau changé pour cette conversation : la machine redémarre.
@@ -340,6 +390,12 @@ async function ensure(/** @type {any} */ conv) {
     await migrate(conv);
   }
   await share(conv);
+}
+
+// La même, avec ses pièces jointes.
+async function ensure(/** @type {any} */ conv) {
+  await turn(conv);
+  await deposit(conv);
 }
 
 /** La machine, démarrée et tournée vers cette conversation. @param {any} conv */
@@ -462,12 +518,14 @@ export function writeFile(conv, path, text) {
 export function restart(conv, { wipe = false } = {}) {
   return serial(async () => {
     const fresh = !worker;           // arrêtée : la démarrer suffit
-    await ensure(conv);
-    if (wipe) await call("empty", dirOf(conv));
-    if (fresh) { await sync(); return; }
+    await turn(conv);
+    if (wipe) {
+      await call("empty", dirOf(conv));
+      await call("remove", [placedOf(conv)]);
+    }
     await sync();
-    teardown();
-    await ensure(conv);
+    if (!fresh) teardown();
+    await ensure(conv);              // /work vidé : ses pièces jointes y reviennent
   });
 }
 
@@ -486,28 +544,36 @@ export function follow(conv) {
 }
 
 /** Arrêter la machine (elle reste gardée) ; hors de la file : un
- * démarrage en cours s'arrête aussi. */
+ * démarrage en cours s'arrête aussi. Demandé de nouveau pendant qu'elle
+ * pousse ses écritures (machine figée), il ne les attend plus. */
 export async function stop() {
-  await sync();
-  teardown();
+  const gen = generation;
+  if (!stopping) {
+    stopping = true;
+    await sync();
+    stopping = false;
+  }
+  if (gen === generation) teardown();
 }
+let stopping = false;
 
 /** La conversation est supprimée : son dossier aussi (au prochain
  * démarrage de la machine gardée, si elle n'est pas là). @param {string} convId */
 export function forget(convId) {
   return serial(async () => {
     await sqlbase.drop(`linux:${convId}`).catch(() => {});
-    const dirs = [dirOf({ id: convId }), dirOf({ id: convId, incognito: true })];
+    const kept = [dirOf({ id: convId }), placedOf({ id: convId })];
+    const dirs = [...kept, ...kept.map((d) => `/tmp${d}`)];
     if (vm.owner === convId) vm.owner = "";
     const disk = await diskName();
     // La machine du compte tourne : ses dossiers partent (en mémoire aussi).
     if (worker && vm.status === "ready" && running === disk) {
-      await call("remove", dirs);
-      if (persistent) { await call("sync"); return; }
+      const gone = await call("remove", dirs).then(() => call("sync")).then(() => true, () => false);
+      if (gone && persistent) return;
     }
-    // Gardée mais pas ici : effacé à son prochain démarrage gardé.
+    // Gardée mais pas ici, ou sans réponse : effacé à son prochain démarrage gardé.
     try {
-      localStorage.setItem(forgottenKey(disk), JSON.stringify([...new Set([...forgotten(disk), dirs[0]])]));
+      localStorage.setItem(forgottenKey(disk), JSON.stringify([...new Set([...forgotten(disk), ...kept])]));
     } catch { /* pas de localStorage : le dossier reste */ }
   });
 }

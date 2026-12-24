@@ -504,8 +504,9 @@ réseau est désactivé par défaut. La VM inclut les outils GNU, git, jq,
 sqlite3, un compilateur C et python3 avec pandas, openpyxl, matplotlib et
 reportlab : elle lit et produit des tableurs, des PDF et des graphiques. Le
 dossier ouvert s'y lit sous `/folder`. Le navigateur garde la machine d'une session à l'autre ;
-`/work` est le dossier de la conversation, `files` y copie les fichiers et
-les fichiers écrits sous `/out` sont joints à la réponse.
+`/work` est le dossier de la conversation : les
+[pièces jointes](linux.md#pièces-jointes) y sont déjà, et les fichiers écrits
+sous `/out` sont joints à la réponse.
 
 Le panneau **Terminal** donne accès à la **même machine** (bouton dans
 l'en-tête du chat, toujours disponible ; ouverture automatique lorsque le
