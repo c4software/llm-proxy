@@ -193,7 +193,9 @@ obtenir de privilèges supplémentaires.
   code de l'invité est émulé et n'exécute pas de JavaScript. Il ne joint
   la page que par les périphériques du SDK d'unkernel (terminal, vsock) et
   Internet que par le relais du proxy, s'il est ouvert ([La VM
-  Linux](linux.md#comment-elle-tourne-dans-la-page)).
+  Linux](linux.md#comment-elle-tourne-dans-la-page)). Le dossier ouvert
+  s'y lit sans pouvoir être modifié, et seulement réseau coupé
+  ([Le dossier ouvert](linux.md#le-dossier-ouvert)).
 - **Markdown** : tout le texte est échappé avant l'analyse. Le caractère
   NUL, jeton interne du rendu, est retiré à l'entrée et refusé dans une
   URL. Les images d'un autre site ne sont chargées qu'au clic

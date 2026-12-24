@@ -15,7 +15,7 @@
 
 const DISK_SIZE = 4 * 2 ** 30;       // octets ; seuls les blocs écrits sont gardés
 // Les méthodes du pilote que la page appelle.
-const CALLS = new Set(["open", "sync", "exec", "typeExec", "readFiles", "writeFile", "archive", "restore", "empty", "remove"]);
+const CALLS = new Set(["open", "sync", "exec", "typeExec", "readFiles", "writeFile", "archive", "restore", "empty", "remove", "folder"]);
 
 let vm = null, ready = false, early = "";   // les frappes d'avant le démarrage
 let size = { cols: 80, rows: 24 };           // la dernière taille du terminal
@@ -65,7 +65,8 @@ async function start(d) {
   // Le noyau, compilé une fois : il porte le modèle du disque de données.
   const kernel = await WebAssembly.compileStreaming(fetch(d.kernel));
   const data = await openDisk(UK, d.disk, UK.bundledBoot(kernel).datadisk);
-  vm = await createVM(UK, { kernel, distro: d.distro, disks: [data], net: d.relay ? UK.wispBackend(d.relay) : undefined });
+  vm = await createVM(UK, { kernel, distro: d.distro, disks: [data], net: d.relay ? UK.wispBackend(d.relay) : undefined,
+                            tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
   // Le terminal : ce qu'affiche son pty, regroupé par 16 ms.
   let pending = [], timer = 0;
   vm.onConsole((chunk) => {

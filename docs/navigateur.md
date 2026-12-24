@@ -500,8 +500,10 @@ Chaque appel utilise un environnement neuf.
 
 `run_shell` exécute un script bash dans une **VM Linux** (le noyau Linux
 compilé en WebAssembly par unkernel, Alpine aarch64) dans l'onglet. Le
-réseau est désactivé par défaut. La VM inclut bash, busybox, python3, git,
-jq et sqlite3. Le navigateur garde la machine d'une session à l'autre ;
+réseau est désactivé par défaut. La VM inclut les outils GNU, git, jq,
+sqlite3, un compilateur C et python3 avec pandas, openpyxl, matplotlib et
+reportlab : elle lit et produit des tableurs, des PDF et des graphiques. Le
+dossier ouvert s'y lit sous `/folder`. Le navigateur garde la machine d'une session à l'autre ;
 `/work` est le dossier de la conversation, `files` y copie les fichiers et
 les fichiers écrits sous `/out` sont joints à la réponse.
 

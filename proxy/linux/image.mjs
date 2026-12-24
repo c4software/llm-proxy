@@ -1,23 +1,16 @@
 // L'IMAGE de la VM Linux, et ce que la page en charge (vendor/linux/).
-// Lancé par les étapes `linux-tree` et `linux` de proxy/Dockerfile
-// (proxy/linux/build.sh pour une machine de développement), depuis
-// proxy/wasm, où unkernel est installé :
+// Lancé par l'étape `linux` de proxy/Dockerfile (proxy/linux/build.sh pour
+// une machine de développement), depuis proxy/wasm, où unkernel est
+// installé :
 //
-//   node ../linux/image.mjs tree <sortie>
-//       L'arborescence du système : l'Alpine d'unkernel (aarch64), démarrée
-//       sous Node avec le réseau de l'hôte, y installe LINUX_PACKAGES dans
-//       une copie de sa racine (apk --root : les scripts des paquets
-//       tournent, c'est la même architecture — ce que fait le build
-//       d'unkernel pour ses propres ajouts), la nettoie, lui donne son
-//       identifiant d'image et l'exporte → <sortie>/tree.tar, packages.txt.
-//       L'étape `linux-erofs` en fait linux.erofs (mkfs.erofs, zstd).
-//
-//   node ../linux/image.mjs vendor <invité> <sortie>
-//       <invité> : linux.erofs et packages.txt. L'image est démarrée par le
-//       pilote (vm.mjs), sur un disque de données neuf, et vérifiée — un
-//       script, un fichier fourni, /out, une commande tapée dans le
-//       terminal, la file des appels, un fichier gardé d'un démarrage à
-//       l'autre : une image cassée fait échouer le build, pas la page. <sortie> reçoit :
+//   node ../linux/image.mjs <invité> <sortie>
+//       <invité> : linux.erofs et packages.txt (tree.mjs, puis l'étape
+//       `linux-erofs`). L'image est démarrée par le pilote (vm.mjs), sur un
+//       disque de données neuf, et vérifiée — un script, un fichier fourni,
+//       /out, une commande tapée dans le terminal, la file des appels, le
+//       dossier ouvert, les outils annoncés au modèle, un fichier gardé d'un
+//       démarrage à l'autre : une image cassée fait échouer le build, pas la
+//       page. <sortie> reçoit :
 //         unkernel-<version>/  le SDK pour le navigateur tel que publié
 //                            (web.mjs, _chunks/, unkernel.wasm : le noyau,
 //                            GPL-2.0 ; le SDK, MIT) ; la version dans le nom :
@@ -35,14 +28,22 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const [command, ...args] = process.argv.slice(2);
+const args = process.argv.slice(2);
 const require = createRequire(join(process.cwd(), "/"));
 const ukDir = dirname(require.resolve("unkernel/package.json"));
 const UK = await import(require.resolve("unkernel/node"));
 const ukVersion = JSON.parse(await readFile(join(ukDir, "package.json"), "utf8")).version;
 
-// Des paquets Alpine aarch64 ; chaque Mo pèse sur le téléchargement (docs/linux.md).
-const PACKAGES = (process.env.LINUX_PACKAGES || "").trim().split(/\s+/).filter(Boolean);
+// Ce que la description de run_shell annonce, essayé si le paquet est dans l'image.
+const PROMISED = {
+  "ripgrep": "echo oui > r.txt && rg -q oui r.txt",
+  "tcc": "printf 'int puts(const char *); int main(void) { return puts(\"c\") < 0; }' > t.c && tcc t.c -o t && ./t",
+  "py3-pandas": "python3 -c 'import numpy.testing, pandas.testing'",
+  "py3-openpyxl": `python3 -c "import pandas as p; p.DataFrame({'a': [1, 2]}).to_excel('t.xlsx'); assert p.read_excel('t.xlsx').a.sum() == 3"`,
+  "py3-matplotlib": `python3 -c "import matplotlib.pyplot as t; t.plot([1, 2]); t.savefig('t.png')"`,
+  "py3-reportlab": `python3 -c "from reportlab.pdfgen.canvas import Canvas; c = Canvas('t.pdf'); c.drawString(72, 72, 'bonjour'); c.save()"`,
+  "poppler-utils": "[ ! -f t.pdf ] || pdftotext t.pdf - | grep -q bonjour",
+};
 const MEMORY_MIB = 512;              // l'invité de la vérification (la page prend le défaut du SDK)
 
 function fail(message) {
@@ -61,36 +62,6 @@ async function webModules(dist) {
     }
   }
   return [...seen];
-}
-
-async function tree(outArg) {
-  if (!PACKAGES.length) fail("LINUX_PACKAGES est vide");
-  const out = resolve(outArg);
-  await mkdir(out, { recursive: true });
-  const kernel = await UK.createKernel({ distro: await UK.fetchDistro("alpine"), memoryMiB: 2048, net: UK.directBackend() });
-  const sh = async (script, input) => {
-    const r = await kernel.exec("sh", ["-c", script], { user: "root", input, encoding: "buffer", maxBuffer: 1e9 });
-    if (r.exitCode !== 0) fail(`invité : « ${script.slice(0, 80)}… » a échoué (${r.exitCode}) :\n${new TextDecoder().decode(r.stderr)}`);
-    return r.stdout;
-  };
-  const N = "/mnt/new";
-  await sh(`mount -t tmpfs -o size=1500m tmpfs /mnt && mkdir ${N} && cp -a /run/kw-lower/kw/distro/. ${N}/`);
-  // Les dépôts de l'image d'unkernel : main, et community à la demande.
-  await sh(`apk --root ${N} add -q --no-cache ${PACKAGES.join(" ")}`);
-  // Sans pages de manuel, documentation, cache apk ni tests de Python.
-  await sh(`rm -rf ${N}/usr/share/man ${N}/usr/share/doc ${N}/usr/share/info ${N}/var/cache/apk/*; `
-    + `for py in ${N}/usr/lib/python3.*; do [ -d "$py" ] && rm -rf "$py/test" "$py/idlelib" "$py/tkinter" `
-    + `"$py/turtledemo" "$py/ensurepip" "$py/lib2to3" "$py/pydoc_data" "$py"/config-*; done; true`);
-  await sh(`cat > ${N}/etc/vm-bashrc`, await readFile(join(HERE, "guest/bashrc")));
-  const packages = await sh(`apk --root ${N} info -vv 2>/dev/null | sort`);
-  // L'identifiant de l'image : le disque de données note celui qu'il a vu
-  // (docs/linux.md, « La machine »).
-  const id = createHash("sha256").update(packages).update(await readFile(join(HERE, "guest/bashrc"))).digest("hex").slice(0, 16);
-  await sh(`printf 'llm-proxy-alpine-%s\n' ${id} > ${N}/usr/lib/kw-image`);
-  await writeFile(join(out, "packages.txt"), packages);
-  await writeFile(join(out, "tree.tar"), await sh(`tar -C ${N} -cf - .`));
-  kernel.stop();
-  console.log(`arborescence → ${out}/tree.tar (${PACKAGES.length} paquets demandés)`);
 }
 
 async function vendor(guestArg, outArg) {
@@ -118,7 +89,7 @@ async function vendor(guestArg, outArg) {
   await UK.createImageFromKwsparse(join(work, "data.img"), UK.bundledBoot(kernel).datadisk);
   const boot = async () => {
     const vm = await createVM(UK, { kernel, distro: join(out, "linux.erofs"), disks: [await UK.openDisk(join(work, "data.img"))],
-                                    memoryMiB: MEMORY_MIB });
+                                    memoryMiB: MEMORY_MIB, tz: "Europe/Paris" });
     await vm.ready().catch((e) => fail(`La VM ne démarre pas : ${e.message}`));
     await vm.open("/conversations/build");
     // Le terminal reçoit une commande dès qu'il est ouvert (son invite attendue).
@@ -148,6 +119,13 @@ async function vendor(guestArg, outArg) {
   const typed = await vm.typeExec("echo tape; false", { timeout: 30 });
   const shown = new TextDecoder().decode(typed.log || new Uint8Array(0));
   if (typed.exitCode !== 1 || !shown.includes("tape")) fail(`terminal : vérification échouée (${JSON.stringify(typed)})`);
+  const names = (await readFile(join(guest, "packages.txt"), "utf8")).split("\n").map((l) => l.split(" - ")[0].replace(/-[^-]+-r\d+$/, ""));
+  // L'heure est celle du fuseau donné, pour le modèle comme dans le terminal.
+  const hour = "date -d @0 +%H:%M; python3 -c 'import time; print(time.strftime(\"%H:%M\", time.localtime(0)))'";
+  for (const method of names.includes("tzdata") ? ["exec", "typeExec"] : []) {
+    const at = new TextDecoder().decode((await vm[method](hour, { timeout: 30 })).log).trim();
+    if (!/^01:00\s+01:00$/.test(at)) fail(`fuseau horaire (${method}) : ${JSON.stringify(at)}`);
+  }
   const blank = await vm.typeExec("# rien", { timeout: 10 });
   if (blank.running || blank.busy) fail(`terminal : une ligne sans commande ne revient pas (${JSON.stringify(blank)})`);
   // Un dossier changé pendant un script ne le déplace pas : open() attend son tour.
@@ -160,6 +138,29 @@ async function vendor(guestArg, outArg) {
   await vm.exec("head -c 2000 /dev/zero > big", { timeout: 30 });
   if (!(await vm.readFiles("/work/big", { maxSize: 1000 }).then(() => false, (e) => /plus de 1000 octets/.test(e.message)))) {
     fail("un fichier trop gros n'est pas refusé");
+  }
+  // Le dossier ouvert : lu sous /folder, jamais écrit ; un autre prend sa
+  // place aussitôt, même démonté entre-temps ; fermé, plus rien ne s'y lit.
+  const opened = (text) => vm.folder(new Map([["src/a.txt", new File([text], "a.txt", { lastModified: 1e12 })]]));
+  const seen = [];
+  const look = async (script) => {
+    const r2 = await vm.exec(script, { timeout: 30 });
+    seen.push(`${r2.exitCode} ${new TextDecoder().decode(r2.log).trim()}`);
+  };
+  await opened("ouvert");
+  await look("cat /folder/src/a.txt");
+  await look("echo x > /folder/src/a.txt || cat /folder/src/a.txt");
+  await opened("un autre dossier");
+  await look("cat /folder/src/a.txt; umount /folder");
+  await opened("remonté");
+  await look("cat /folder/src/a.txt");
+  await vm.folder(new Map());
+  await look("cat /folder/src/a.txt");
+  if (seen[0] !== "0 ouvert" || !/Read-only[^]*ouvert$/.test(seen[1]) || seen[2] !== "0 un autre dossier"
+      || seen[3] !== "0 remonté" || !seen[4].startsWith("1 ")) fail(`/folder : ${JSON.stringify(seen)}`);
+  for (const [name, script] of Object.entries(PROMISED).filter(([n]) => names.includes(n))) {
+    const tried = await vm.exec(script, { timeout: 120 });
+    if (tried.exitCode) fail(`${name} ne marche pas (${tried.exitCode}) : ${new TextDecoder().decode(tried.log)}`);
   }
   await vm.sync();
   vm.destroy();
@@ -190,7 +191,6 @@ async function vendor(guestArg, outArg) {
     + `${packages.length} paquets`);
 }
 
-if (command === "tree" && args.length === 1) await tree(args[0]);
-else if (command === "vendor" && args.length === 2) await vendor(args[0], args[1]);
-else fail("usage : node ../linux/image.mjs tree <sortie> | vendor <invité> <sortie>   (depuis proxy/wasm)");
+if (args.length !== 2) fail("usage : node ../linux/image.mjs <invité> <sortie>   (depuis proxy/wasm)");
+await vendor(args[0], args[1]);
 process.exit(0);

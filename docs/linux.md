@@ -23,16 +23,18 @@ est plus lente qu'un conteneur.
 |---|---|
 | Noyau | [unkernel](https://github.com/pithings/unkernel) 0.3.0 : Linux 7.3 compilé en WebAssembly ; les programmes de l'invité (aarch64) sont émulés, avec un JIT (noyau GPL-2.0, SDK MIT) |
 | Système | Alpine Linux 3.24 aarch64, en lecture seule, sous la racine overlay d'unkernel |
-| Paquets | bash, python3, les outils GNU (coreutils, findutils, grep, sed, diffutils, patch), git, jq, sqlite, make, bc, curl, htop, less, tree, procps, xz, et busybox ; pas d'éditeur (le `vi` de busybox) |
+| Paquets | outils GNU (coreutils, findutils, grep, sed, gawk, diffutils, patch, tar), bash, busybox, ripgrep, git, jq, sqlite, xmlstarlet, make, bc, `tcc` (C), curl, openssl, file, nano, htop, less, tree, zip, unzip, 7zip, xz, zstd ; poppler-utils (`pdftotext`, `pdftoppm`) ; python3 avec pandas, numpy, openpyxl, matplotlib, Pillow, reportlab, pypdf, lxml, BeautifulSoup, PyYAML, Jinja2 |
 | Persistance | une machine par navigateur : ses écritures vont au disque de données d'unkernel, dans IndexedDB (4 Go au plus) |
+| Heure | le fuseau horaire du navigateur |
 | Réseau | coupé ; l'utilisateur peut l'ouvrir pour une conversation, si son compte a le relais du proxy |
-| Téléchargé | le noyau (13 Mo) et le SDK (2 Mo) au premier usage, puis revalidés par le navigateur (`304`) ; l'image (≈ 25 Mo) est lue à la demande, par plages |
+| Téléchargé | le noyau (13 Mo) et le SDK (2 Mo) au premier usage, puis revalidés par le navigateur (`304`) ; l'image (≈ 84 Mo) est lue à la demande, par plages : ≈ 15 Mo au démarrage, puis ce qui sert (≈ 40 Mo de plus à la première utilisation de pandas) |
 | Démarrage | ≈ 0,4 s à froid (mesuré sous Node, au build) |
 | Navigateurs | Chrome et Edge 137+, Firefox 153+, Safari 27+ : ceux qui ont JSPI (WebAssembly) |
 
 Les programmes sont émulés, le noyau non : appels système, `fork` et accès
 aux fichiers sont proches de la vitesse native, le calcul pur est plus lent
-(`sum(i*i for i in range(10**6))` prend environ 1,4 s dans Chrome).
+(`sum(i*i for i in range(10**6))` prend environ 1,4 s dans Chrome, et
+`import pandas` environ 4 s).
 
 ## Côté utilisateur
 
@@ -130,6 +132,27 @@ au démarrage d'une commande et `PROMPT_COMMAND` émet `D;<code>` au retour de
 l'invite. La sortie correspond au texte affiché entre ces marqueurs, après
 retrait des séquences d'échappement.
 
+## Le dossier ouvert
+
+Le [dossier ouvert](chat.md#dossier-ouvert) dans la conversation se lit dans
+la VM sous `/folder`, sans copie : le modèle y lance `rg`, un script ou des
+tests, et l'utilisateur le parcourt dans le terminal. Il contient les mêmes
+fichiers que pour les outils `folder_*` (ni `.git`, ni `node_modules`…).
+
+- **En lecture seule** : une écriture dans `/folder` échoue. Le modèle copie
+  dans `/work` ce qu'il veut modifier, et propose ses écritures par
+  `folder_edit` ou `folder_write`, avec leur diff.
+- **À jour** : dans Chrome et Edge, un fichier modifié sur le disque se lit
+  dans sa nouvelle version, au plus une seconde après. Dans les autres
+  navigateurs, la VM lit les fichiers tels qu'à l'ouverture du dossier. Un
+  fichier créé hors de la page n'apparaît qu'en rouvrant le dossier.
+- **Pas avec le réseau** : tant que le réseau de la VM est ouvert pour la
+  conversation, `/folder` est absent. Le modèle nomme alors dans `files` les
+  fichiers dont il a besoin.
+- **Pour une conversation** : `/folder` montre le dossier de celle qui
+  utilise la machine, et change avec elle. La machine étant commune, un
+  programme qu'une autre conversation a laissé en arrière-plan peut le lire.
+
 ## Le réseau
 
 Le réseau est coupé par défaut : la VM n'a pas de carte réseau. Le bouton
@@ -205,7 +228,7 @@ changer depuis.
 | Paramètre | Rôle |
 |---|---|
 | `script` | le script bash, exécuté dans `/work`, sans entrée standard |
-| `files` | des fichiers du **dossier ouvert** ou des **pièces jointes**, copiés sous `/work` à leur chemin (`..` refusé) ; ils ne partent pas au modèle |
+| `files` | des fichiers du **dossier ouvert** ou des **pièces jointes** (de tout type), copiés sous `/work` à leur chemin (`..` refusé) ; ils ne partent pas au modèle |
 | `timeout` | en secondes : 60 par défaut, 600 au plus ; le script est tué au-delà (code 137) |
 | `reset` | vider le `/work` de la conversation et redémarrer la VM |
 | `terminal` | `false` : ne pas taper la commande dans le terminal ouvert (défaut : la taper) |
@@ -272,11 +295,12 @@ proxy/linux/build.sh       # → proxy/llm_proxy/ui/web/static/vendor/linux/
 ```
 
 Le script exécute les étapes `linux-tree`, `linux-erofs` et `linux` de
-`proxy/Dockerfile`, puis exporte leur résultat. Le premier build prend
-environ 3 min ; les builds suivants sont plus rapides grâce au cache.
-L'image du proxy (`docker compose up -d --build`) construit la même VM avec
-les mêmes étapes ; aucune opération manuelle supplémentaire n'est
-nécessaire en production.
+`proxy/Dockerfile`, puis exporte leur résultat. Le premier build télécharge
+environ 110 Mo de paquets, puis compresse l'image sur tous les cœurs (2 à
+5 min) ; les builds suivants sont plus rapides grâce au cache. L'image du
+proxy (`docker compose up -d --build`) construit la même VM avec les mêmes
+étapes ; aucune opération manuelle supplémentaire n'est nécessaire en
+production.
 
 Hors Docker, la page sert la VM lorsque `vendor/linux/` existe. Sinon,
 `run_shell` et le panneau indiquent que la VM est absente et qu'elle doit
@@ -286,16 +310,16 @@ Hors Docker, la page sert la VM lorsque `vendor/linux/` existe. Sinon,
 
 | Étape (`proxy/Dockerfile`) | Ce qu'elle fait |
 |---|---|
-| `linux-tree` (depuis l'étape `wasm`, où unkernel est installé) | `node /linux/image.mjs tree` démarre sous Node l'Alpine publiée avec unkernel, avec le réseau de l'hôte. Dans l'invité, elle copie sa racine, y installe `LINUX_PACKAGES` avec les dépôts de l'image (`apk --root` : les scripts des paquets s'exécutent, l'architecture est la même ; c'est ainsi que le build d'unkernel ajoute ses propres paquets), retire pages de manuel, documentation, cache apk et tests Python, ajoute la configuration de `proxy/linux/guest/` et l'identifiant de l'image, puis exporte l'arborescence (`tree.tar`) et la liste des paquets. |
+| `linux-tree` (depuis l'étape `wasm`, où unkernel est installé) | `node /linux/tree.mjs` démarre sous Node l'Alpine publiée avec unkernel, avec le réseau de l'hôte. Dans l'invité, elle copie sa racine, y installe `LINUX_PACKAGES` avec les dépôts `main` et `community` d'Alpine (`apk --root` : les scripts des paquets s'exécutent, l'architecture est la même ; c'est ainsi que le build d'unkernel ajoute ses propres paquets), retire pages de manuel, documentation, cache apk et tests Python, ajoute la configuration de `proxy/linux/guest/` et l'identifiant de l'image, puis exporte l'arborescence (`tree.tar`) et la liste des paquets. |
 | `linux-erofs` (`alpine:3.24.2`) | Compile erofs-utils 1.9.4 (la version de l'outillage d'unkernel) avec zstd, dont celui d'Alpine est dépourvu, et crée `linux.erofs` (zstd niveau 19, jusqu'à 256 Ko compressés d'un tenant), étiquetée `kwroot` comme l'attend l'initramfs d'unkernel. |
-| `linux` (depuis l'étape `wasm`) | `node /linux/image.mjs vendor` démarre l'image avec le pilote, sur un disque de données neuf tiré du modèle du noyau, puis **la vérifie** : un script exécute `python3`, lit un fichier fourni et écrit dans `/out` ; une commande tapée dans le terminal rend son code de sortie ; après un redémarrage, le fichier de `/out` est toujours là. En cas d'échec, le build échoue. Il produit `vendor/linux/`. |
+| `linux` (depuis l'étape `wasm`) | `node /linux/image.mjs` démarre l'image avec le pilote, sur un disque de données neuf tiré du modèle du noyau, puis **la vérifie** : un script exécute `python3`, lit un fichier fourni et écrit dans `/out` ; une commande tapée dans le terminal rend son code de sortie ; `/folder` se lit et ne s'écrit pas ; les outils annoncés au modèle (`tcc`, pandas, Excel, graphique, PDF…) tournent, pour ceux que l'image contient ; après un redémarrage, le fichier de `/out` est toujours là. En cas d'échec, le build échoue. Il produit `vendor/linux/`. |
 | `linux-vendor` | Exporte uniquement les fichiers de la VM pour `build.sh` (`--output`). |
 
 ### Les fichiers produits (`vendor/linux/`)
 
 | Fichier | Rôle | Taille |
 |---|---|---|
-| `linux.erofs` | le système, en lecture seule | ≈ 25 Mo |
+| `linux.erofs` | le système, en lecture seule | ≈ 84 Mo |
 | `unkernel-<version>/` | le SDK pour le navigateur tel que publié (`web.mjs`, `_chunks/`) et le noyau (`unkernel.wasm`, avec son initramfs et le modèle du disque de données) ; la version dans le nom, car ses modules s'importent entre eux sans empreinte | 15 Mo |
 | `vm.js`, `worker.js` | le pilote (`proxy/linux/vm.mjs`) et le Worker de la page (`proxy/linux/worker.mjs`) | 20 Ko |
 | `manifest.json` | version d'unkernel, chemin du SDK, temps de démarrage, tailles, paquets | — |
@@ -310,15 +334,17 @@ Le terminal, xterm.js, est servi avec les autres runtimes
 | Fichier | Rôle |
 |---|---|
 | `build.sh` | le build local (ci-dessus) |
-| `image.mjs` | l'arborescence (`tree`), la vérification et `vendor/linux/` (`vendor`) |
-| `vm.mjs` | le **pilote**, le même au build (Node) et dans la page (Worker) : démarrage, dossier de la conversation, `exec`, le terminal |
+| `tree.mjs` | l'arborescence : les paquets installés, nettoyés, exportés |
+| `image.mjs` | la vérification de l'image, et `vendor/linux/` |
+| `vm.mjs` | le **pilote**, le même au build (Node) et dans la page (Worker) : démarrage, dossier de la conversation, dossier ouvert, `exec`, le terminal |
 | `worker.mjs` | le Worker de la page : le SDK, le disque de données (un onglet à la fois), le relais, les messages de la page |
 | `guest/bashrc` | le bash du terminal (`/etc/vm-bashrc`) : invite `\w# `, repères OSC 633 |
 
 ### Ajouter des paquets
 
 Les paquets inclus au build sont disponibles sans réseau. Avec le réseau
-ouvert, `apk add` installe un paquet sur la machine, qui le garde. Python
+ouvert, `apk add` installe un paquet des dépôts `main` et `community` sur la
+machine, qui le garde ; le premier appel télécharge leurs index (3 Mo). Python
 n'a pas pip : ses bibliothèques s'installent en paquets Alpine (`py3-*`).
 Définir les paquets du build avec `LINUX_PACKAGES`, une liste de paquets
 Alpine **aarch64** :
@@ -338,11 +364,13 @@ services:
         LINUX_PACKAGES: "bash python3 jq sqlite git coreutils"
 ```
 
-Chaque Mo supplémentaire augmente la taille de l'image et la description de
-`run_shell`. Cette dernière doit rester cohérente avec les outils
-disponibles dans la VM (`[run_shell]` de `prompts/page.toml`). La
+Un paquet supplémentaire alourdit l'image du proxy ; le navigateur, lui, ne
+télécharge que ce qui sert. La description de `run_shell` (`[run_shell]` de
+`prompts/page.toml`) doit rester cohérente avec les outils disponibles dans
+la VM : l'adapter dans *Configuration → Prompts* si la liste en retire. Sans
+`tzdata`, la VM est à l'heure UTC. La
 configuration par défaut (`LINUX_PACKAGES` dans `proxy/Dockerfile`) produit
-une image d'environ 25 Mo ; `build.sh` affiche la taille obtenue.
+une image d'environ 84 Mo ; `build.sh` affiche la taille obtenue.
 
 ### Mettre à jour unkernel
 
@@ -387,6 +415,8 @@ au dépôt d'unkernel à la version fixée.
 - **aarch64** : les binaires sont ceux d'Alpine aarch64.
 - **Calcul émulé** : le code des programmes est émulé (avec un JIT), donc
   plus lent que la machine hôte ; le noyau, lui, est compilé.
+- **Pas de document Word ni PowerPoint** : Alpine n'a pas de paquet pour
+  python-docx ni python-pptx, et pip n'est pas installé.
 - **Un seul utilisateur, root** : le modèle et l'utilisateur sont root sur
   la même machine et accèdent aux mêmes fichiers.
 - **Une machine par navigateur**, gardée par un seul onglet à la fois ;

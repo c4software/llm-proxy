@@ -33,10 +33,13 @@ export function useChatCards({
     const w = m.waiting;
     if (!w || w.busy || streaming.value) return;
     const c = current.value;
+    const ctx = toolCtx(c, m);
+    const rev = ctx.ws && ctx.ws.rev;
     let out = null;
     w.busy = true;
     try {
-      out = await tools.act(w, action, toolCtx(c, m), payload);
+      out = await tools.act(w, action, ctx, payload);
+      if (ctx.ws && ctx.ws.rev !== rev) folderTick.value++;   // écrit dans le dossier ouvert
     } catch (e) {
       status.value = e.message;
     } finally {

@@ -87,7 +87,7 @@ import { useChatImages } from "./useChatImages.js";
 import { useChatCards } from "./useChatCards.js";
 import { useChatCompact } from "./useChatCompact.js";
 import { useChatTasks, COMMAND as TASK_COMMAND, LIVE_ID } from "./useChatTasks.js";
-import { setOpener as setLinuxOpener, vm as linuxVm } from "./tools/sandbox/linuxvm.js";
+import { follow as linuxFollow, setFolders, setOpener as setLinuxOpener, vm as linuxVm } from "./tools/sandbox/linuxvm.js";
 import { setWaker } from "./tools/device/notifications.js";
 import { download } from "../lib/files.js";
 import { Markdown } from "../lib/markdown.js";
@@ -384,6 +384,11 @@ const ChatPanel = {
       && folders.has(current.value.id)));
     const folderCount = computed(() => (folderTick.value, current.value
       && folders.has(current.value.id) ? folders.get(current.value.id).count : 0));
+    // La VM Linux le montre sous /folder.
+    setFolders((conv) => folders.get(conv.id));
+    watch(folderTick, () => {
+      if (current.value) linuxFollow(current.value).catch(() => { /* dit par le panneau */ });
+    });
     // Sans le sélecteur de dossier qui permet d'écrire (canPick) : un
     // dossier lu par useFileDialog, ses écritures téléchargées.
     // Une conversation supprimée (ou partie avec un autre compte) : son

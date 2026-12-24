@@ -27,6 +27,10 @@
     le modèle      run_shell → exec() : un programme sur des tubes, invisible ;
     l'utilisateur  le terminal du panneau : un bash sur un pty.
 
+  Le DOSSIER ouvert dans la conversation (chat/workspace.js) se lit sous
+  /folder, en lecture seule : les mêmes fichiers que pour folder_read. Pas
+  tant que le réseau est ouvert (folderOf) : rien ne partirait d'un coup.
+
   Le RÉSEAU est coupé, sauf si l'utilisateur l'ouvre pour la conversation
   (`conv.linuxNetwork`, bouton Réseau du panneau, après un avertissement)
   et que son compte a le RELAIS du proxy ([ui].linux_relay,
@@ -36,6 +40,7 @@
 import * as Vue from "vue";
 import * as sqlbase from "./sqlbase.js";
 import { vendorFetch, vendorUrl } from "./vendor.js";
+import { sources } from "../../workspace.js";
 import { uuid } from "../../../lib/uuid.js";
 
 /** L'état montré par le panneau et l'outil.
@@ -63,6 +68,14 @@ function safe(/** @type {string} */ id) {
 // Le dossier d'une conversation ; en mémoire (/tmp) pour une incognito.
 const dirOf = (/** @type {any} */ conv) => `${conv.incognito ? "/tmp" : ""}/conversations/${safe(conv.id)}`;
 const wantsNetwork = (/** @type {any} */ conv) => !!conv.linuxNetwork && vm.relay;
+
+/** @type {(conv: any) => any} */
+let folders = () => null;
+/** D'où vient le dossier ouvert d'une conversation (ChatPanel) : conv → le
+ * dossier de workspace.js, ou rien. @param {(conv: any) => any} fn */
+export function setFolders(fn) { folders = fn; }
+/** Le dossier que la VM montre pour `conv`, ou null. @param {any} conv */
+export const folderOf = (conv) => (wantsNetwork(conv) ? null : folders(conv) || null);
 
 // Le nom du disque de la machine (et de son verrou entre onglets) : un
 // condensé du compte — pas son adresse en clair.
@@ -127,6 +140,8 @@ function terminal() {
 /** @type {Worker | null} */
 let worker = null;
 let running = "";                    // le disque de la machine démarrée
+/** Le dossier que la machine montre sous /folder. @type {{ws: any, rev: number}} */
+let shown = { ws: null, rev: 0 };
 let persistent = false;              // elle est gardée (sinon : en mémoire, un autre onglet la garde)
 let early = "";                      // les frappes d'avant le Worker
 /** @type {Map<string, {resolve: Function, reject: Function}>} */
@@ -140,6 +155,7 @@ function fail(/** @type {string} */ error) {
   if (worker) worker.terminate();
   worker = null;
   running = "";
+  shown = { ws: null, rev: 0 };
   vm.status = "failed";
   vm.error = error;
   vm.owner = "";
@@ -275,6 +291,7 @@ function teardown() {
   if (worker) worker.terminate();
   worker = null;
   running = "";
+  shown = { ws: null, rev: 0 };
   for (const c of calls.values()) c.reject(new Error("VM arrêtée"));
   calls.clear();
   vm.status = "off";
@@ -283,6 +300,23 @@ function teardown() {
 }
 
 const sync = () => call("sync").catch(() => {});
+
+// /folder → le dossier ouvert de `conv`, s'il a changé ; rien si CETTE
+// machine a le réseau, même coupé depuis (elle redémarrera au prochain tour
+// de la file). En échec, la machine sert sans lui ; avec celui d'une autre
+// conversation, elle s'arrête : la prochaine est neuve.
+async function share(/** @type {any} */ conv) {
+  const ws = vm.network ? null : folderOf(conv);
+  if (ws === shown.ws && (!ws || ws.rev === shown.rev)) return;
+  const next = { ws, rev: ws ? ws.rev : 0 };
+  try {
+    await call("folder", ws ? sources(ws) : new Map());
+    shown = next;
+  } catch (e) {
+    if (shown.ws && shown.ws !== ws) { teardown(); throw e; }
+    vm.note = `dossier ouvert absent de la VM : ${/** @type {Error} */ (e).message}`;
+  }
+}
 
 // La machine du compte, démarrée et tournée vers `conv` (dans la file).
 async function ensure(/** @type {any} */ conv) {
@@ -305,6 +339,7 @@ async function ensure(/** @type {any} */ conv) {
     vm.owner = conv.id;
     await migrate(conv);
   }
+  await share(conv);
 }
 
 /** La machine, démarrée et tournée vers cette conversation. @param {any} conv */
@@ -441,6 +476,12 @@ export function restart(conv, { wipe = false } = {}) {
  * @param {any} conv @param {boolean} on */
 export function setNetwork(conv, on) {
   conv.linuxNetwork = !!on;
+  return follow(conv);
+}
+
+/** La machine, si elle sert `conv`, suit ce qui vient d'y changer (réseau,
+ * dossier ouvert). @param {any} conv */
+export function follow(conv) {
   return serial(async () => { if (worker && vm.owner === conv.id) await ensure(conv); });
 }
 

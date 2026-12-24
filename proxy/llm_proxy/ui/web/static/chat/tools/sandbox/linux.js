@@ -24,6 +24,8 @@
     shell_write  un fichier entier (créé, ou remplacé)
   Les chemins : absolus, ou relatifs à /work. Chacun ouvre le terminal,
   comme run_shell.
+
+  Le dossier ouvert dans la conversation se lit sous /folder.
 */
 import { TOOL, FAMILY, PageTool, defineFamily, failure, oneLine } from "../contract.js";
 import { paths as pathsOf, inputs, deliver } from "./files.js";
@@ -207,6 +209,7 @@ export const FAMILIES = [defineFamily({
   state: (ctx) => (!linux.vm.relay ? prompt("family.linux.state_no_relay")
     : ctx && ctx.conv && ctx.conv.linuxNetwork ? prompt("family.linux.state_network_relay")
     : prompt("family.linux.state_no_network"))
+    + (!ctx || !ctx.ws ? "" : " " + (linux.folderOf(ctx.conv) ? prompt("family.linux.state_folder") : prompt("family.linux.state_folder_hidden")))
     + (ctx && ctx.conv && linux.visible(ctx.conv) ? " " + prompt("family.linux.state_terminal") : ""),
   tools: [new RunShell(), new ShellRead(), new ShellGrep(), new ShellEdit(), new ShellWrite()],
 })];

@@ -9,8 +9,9 @@
 // sur des tubes, par vsock), le terminal de l'utilisateur par un bash sur
 // un pty (spawn). Chaque conversation a son dossier ; /work y mène.
 //
-//   createVM(UK, {kernel, distro, disks, net, memoryMiB})
-//                                      UK : le module unkernel
+//   createVM(UK, {kernel, distro, disks, net, memoryMiB, tz})
+//                                      UK : le module unkernel ; `tz` : le
+//                                      fuseau des scripts et du terminal
 //   vm.ready()                         l'invité répond
 //   vm.open(dossier, {cols, rows, ephemeral})
 //                                      /work → ce dossier ; un terminal neuf
@@ -23,6 +24,10 @@
 //   vm.writeFile(chemin, octets)       un fichier, ses dossiers créés
 //   vm.archive(), vm.restore(octets)   /work en tar.gz, et son contraire
 //   vm.empty(dossier), vm.remove(chemins)
+//   vm.folder(fichiers)                le dossier ouvert de la conversation, lu
+//                                      sous /folder : chemin → File, ou
+//                                      FileSystemFileHandle (relu à chaque
+//                                      ouverture) ; une Map vide : plus rien
 //
 // Tout ce qui touche /work passe par une FILE : un appel à la fois, et
 // open() attend son tour — un script ne change pas de dossier en route.
@@ -34,8 +39,9 @@
 //                                      → {log, exitCode} | {busy} | {running, log}
 //   vm.sync(), vm.destroy()
 
-const BASHRC = "/etc/vm-bashrc";     // guest/bashrc, posé dans l'image par image.mjs
+const BASHRC = "/etc/vm-bashrc";     // guest/bashrc, posé dans l'image par tree.mjs
 const ROOT = { user: "root" };
+const FOLDER = "/folder";            // le dossier ouvert, en lecture seule
 const BOOT_MS = 120_000;             // le démarrage de l'invité, au plus
 const PROMPT_MS = 20_000;            // la première invite d'un terminal neuf, au plus
 const MAX_CAPTURE = 2_000_000;       // caractères gardés d'une commande tapée
@@ -45,9 +51,56 @@ export const quote = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 const nonce = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(36)).join("").slice(0, 12);
 const text = (b) => new TextDecoder().decode(b).trim();
 
-export async function createVM(UK, { kernel, distro, disks = [], net, memoryMiB }) {
+export async function createVM(UK, { kernel, distro, disks = [], net, memoryMiB, tz }) {
   const k = await UK.createKernel({ kernel, distro, disks, ...(net ? { net } : {}), ...(memoryMiB ? { memoryMiB } : {}) });
-  return new VM(k);
+  return new VM(k, tz ? { TZ: tz } : {}, new Folder(UK.FsError));
+}
+
+// Le dossier ouvert par l'utilisateur, tel que le SDK le monte (Fs) : les
+// fichiers que la page connaît, et eux seuls.
+class Folder {
+  constructor(FsError) {
+    this.FsError = FsError;
+    this.generation = 0;             // un autre dossier : le contenu de l'ancien, en cache, ne sert plus
+    this.set(new Map());
+  }
+  set(files) {
+    this.generation = (this.generation + 1) % 1000;
+    this.files = files;
+    this.dirs = new Map([["", new Map()]]);
+    for (const path of files.keys()) {
+      let dir = "";
+      for (const [i, name] of path.split("/").entries()) {
+        const here = dir ? `${dir}/${name}` : name;
+        const last = i === path.split("/").length - 1;
+        this.dirs.get(dir).set(name, last ? "file" : "dir");
+        if (!last && !this.dirs.has(here)) this.dirs.set(here, new Map());
+        dir = here;
+      }
+    }
+  }
+  async file(path) {
+    const f = this.files.get(path);
+    if (!f) throw new this.FsError(this.dirs.has(path) ? "EISDIR" : "ENOENT");
+    if (!f.getFile) return f;
+    return f.getFile().catch(() => { throw new this.FsError("ENOENT"); });   // effacé, ou accès repris
+  }
+  async getattr(path) {
+    const p = path.replace(/^\/+/, "");
+    if (this.dirs.has(p)) return { type: "dir", mode: 0o755, version: this.generation };
+    const f = await this.file(p);
+    return { type: "file", mode: 0o644, size: f.size, mtimeMs: f.lastModified,
+             version: f.lastModified * 1000 + this.generation };
+  }
+  readdir(path) {
+    const dir = this.dirs.get(path.replace(/^\/+/, ""));
+    if (!dir) throw new this.FsError("ENOTDIR");
+    return [...dir].map(([name, type]) => ({ name, type }));
+  }
+  async open(path) {
+    const f = await this.file(path.replace(/^\/+/, ""));
+    return { read: async (offset, length) => new Uint8Array(await f.slice(offset, offset + length).arrayBuffer()) };
+  }
 }
 
 // Le terminal de l'utilisateur, suivi : son bash émet des séquences
@@ -122,8 +175,11 @@ function plain(latin1) {
 }
 
 class VM {
-  constructor(kernel) {
+  constructor(kernel, env, shared) {
     this.kernel = kernel;
+    this.shared = shared;            // Folder
+    this.mounted = null;
+    this.env = env;                  // les variables des scripts et du terminal
     this.console = new Console();
     this.listeners = [];
     this.notes = [];
@@ -199,7 +255,7 @@ class VM {
   async terminal() {
     // PWD : bash montre /work, pas le dossier où il mène ; une conversation
     // éphémère (incognito) ne laisse pas d'historique.
-    const env = { PWD: "/work", ...(this.ephemeral ? { HISTFILE: "/dev/null" } : {}) };
+    const env = { ...this.env, PWD: "/work", ...(this.ephemeral ? { HISTFILE: "/dev/null" } : {}) };
     const pty = await this.kernel.spawn("bash", ["--rcfile", BASHRC, "-i"], { ...ROOT, cwd: "/work", env, ...this.size });
     this.pty = pty;
     const con = this.console = new Console();
@@ -260,7 +316,7 @@ class VM {
     }
     lines.push("exit $rc");
     // Une marge : les fichiers fournis et /out passent hors délai.
-    const r = await this.kernel.exec("bash", ["-c", lines.join("\n")], { ...ROOT, cwd: "/", encoding: "buffer",
+    const r = await this.kernel.exec("bash", ["-c", lines.join("\n")], { ...ROOT, cwd: "/", env: this.env, encoding: "buffer",
       maxBuffer: 160e6, signal: AbortSignal.timeout((timeout + 120) * 1000) });
     let outputs = [];
     if (out) {
@@ -299,6 +355,17 @@ class VM {
   // /work en tar.gz ; et une archive de ce genre dépliée dans /work.
   archive() { return this.serial(() => this.must(`${this.links()} && cd /work && tar -czf - .`)); }
   restore(bytes) { return this.serial(() => this.must(`${this.links()} && cd /work && tar -xzf -`, bytes)); }
+
+  // Monté au premier dossier, puis gardé : en changer, ou le fermer, change
+  // ses fichiers (un terminal placé dedans ne gêne pas).
+  folder(files) {
+    return this.serial(async () => {
+      this.shared.set(files);
+      // L'invité garde noms et tailles une seconde : qu'il les redemande.
+      if (this.mounted?.mounted) await this.sh("echo 3 > /proc/sys/vm/drop_caches");
+      else if (files.size) this.mounted = await this.kernel.mount(FOLDER, this.shared, { readOnly: true });
+    });
+  }
 
   // Vider un dossier ; effacer des chemins.
   empty(dir) { return this.serial(() => this.must(`[ ! -d ${quote(dir)} ] || find ${quote(dir)} -mindepth 1 -delete`)); }

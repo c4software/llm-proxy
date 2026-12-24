@@ -282,7 +282,7 @@ LINUX_FAMILY = Family(
     FamilyKey.LINUX,
     label='Linux',
     tools=(ToolName.RUN_SHELL, ToolName.SHELL_READ, ToolName.SHELL_GREP, ToolName.SHELL_EDIT, ToolName.SHELL_WRITE),
-    hint=('Une VM Linux en WASM (unkernel, Alpine : bash, python3, git, outils GNU…), sans réseau, '
+    hint=('Une VM Linux en WASM (unkernel, Alpine : bash, git, python3, pandas, Excel, PDF…), sans réseau, '
           'partagée avec le panneau Terminal'),
     authored=True,
 )

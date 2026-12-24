@@ -11,6 +11,9 @@
   écriture), sinon le fichier modifié est téléchargé. Dans les deux cas,
   le dossier en mémoire prend la nouvelle version.
 
+  La VM Linux lit aussi ce dossier, sous /folder (sources ; tools/sandbox/
+  linuxvm.js). `rev` change à chaque écriture appliquée.
+
   Ignorés à l'ouverture : .git, node_modules, environnements Python et
   caches. Un dossier n'est gardé qu'en mémoire : après un rechargement, la
   conversation dit son nom et demande de le rouvrir (le navigateur ne rend
@@ -75,6 +78,7 @@ export async function apply(ws, path, after, download) {
     const out = await handle.createWritable();
     await out.write(after);
     await out.close();
+    ws.handles.set(path, handle);
     where = "écrit dans le dossier";
   } else {
     download({ name, content: after });
@@ -82,6 +86,7 @@ export async function apply(ws, path, after, download) {
   ws.files.set(path, new File([after], name, { type: "text/plain" }));
   ws.cache.set(path, after);
   ws.count = ws.files.size;
+  ws.rev++;
   return where;
 }
 
@@ -90,19 +95,24 @@ export async function apply(ws, path, after, download) {
 export const canPick = () => typeof window.showDirectoryPicker === "function";
 export async function pickFolder() {
   const root = await window.showDirectoryPicker({ mode: "read" });
-  const files = new Map();
+  const files = new Map(), handles = new Map();
   let ignored = 0;
   async function walk(dir, prefix) {
     for await (const [entry, handle] of dir.entries()) {
       if (IGNORED.has(entry)) { ignored++; continue; }
       const path = prefix ? prefix + "/" + entry : entry;
       if (handle.kind === "directory") await walk(handle, path);
-      else files.set(path, await handle.getFile());
+      else { files.set(path, await handle.getFile()); handles.set(path, handle); }
     }
   }
   await walk(root, "");
-  return { name: root.name, files, count: files.size, ignored, cache: new Map(), root };
+  return { name: root.name, files, count: files.size, ignored, cache: new Map(), rev: 0, root, handles };
 }
+
+// Les fichiers du dossier pour la VM : chemin → l'accès au fichier, qui en
+// donne la version du disque à chaque lecture, sinon le File lu à l'ouverture.
+export const sources = (ws) => new Map([...ws.files]
+  .map(([path, file]) => [path, (ws.handles && ws.handles.get(path)) || file]));
 
 // Un dossier choisi (<input webkitdirectory>) → {name, files, count, ignored}.
 // `files` : chemin relatif à la racine → File.
@@ -116,7 +126,7 @@ export function openFolder(fileList) {
     if (rel.some((p) => IGNORED.has(p))) { ignored++; continue; }
     files.set(rel.join("/"), file);
   }
-  return { name, files, count: files.size, ignored, cache: new Map() };
+  return { name, files, count: files.size, ignored, cache: new Map(), rev: 0 };
 }
 
 const clean = (p) => String(p || "").replace(/^\.?\/+/, "").replace(/\/+$/, "");

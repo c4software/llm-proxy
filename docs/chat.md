@@ -522,7 +522,10 @@ reste **dans le navigateur** ; le modèle ne lit que les fichiers qu'il
 ouvre.
 
 - `.git`, `node_modules`, les environnements Python et les caches sont
-  ignorés. Les fichiers binaires sont refusés.
+  ignorés. Les fichiers binaires sont refusés à la lecture ; les outils à
+  `files` les ouvrent.
+- La VM Linux lit ce dossier sous `/folder`, en lecture seule
+  ([Le dossier ouvert](linux.md#le-dossier-ouvert)).
 - Après un rechargement, rouvrir le dossier : le navigateur ne restaure
   pas automatiquement l'accès.
 - Chaque écriture proposée est affichée en **diff** avec 3 lignes de

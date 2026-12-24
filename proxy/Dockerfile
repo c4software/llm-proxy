@@ -25,16 +25,20 @@ RUN npx vite build
 # le noyau Linux compilé en WebAssembly (unkernel) et une Alpine aarch64
 # en lecture seule (linux.erofs). L'arborescence : l'Alpine d'unkernel,
 # démarrée sous Node avec le réseau du build, y installe LINUX_PACKAGES
-# (proxy/linux/image.mjs tree).
+# (proxy/linux/tree.mjs).
 FROM wasm AS linux-tree
-# Chaque Mo pèse sur le téléchargement de la page (docs/linux.md,
-# « Ajouter des paquets ») : ni éditeur (vim pèse 32 Mo), ni file (10 Mo).
-ARG LINUX_PACKAGES="bash python3 jq sqlite htop git coreutils findutils grep sed diffutils patch less tree make bc procps curl xz"
-# Seuls le script et la configuration de l'invité : retoucher le pilote ne
-# refait pas l'arborescence.
-COPY proxy/linux/image.mjs /linux/
+# La page lit l'image à la demande : un paquet pèse sur l'image du proxy, et
+# sur le téléchargement de ceux qui s'en servent (docs/linux.md, « Ajouter
+# des paquets »). La description de run_shell (prompts/page.toml) les annonce.
+ARG LINUX_PACKAGES="bash coreutils findutils grep sed gawk diffutils patch less tree file nano htop procps util-linux-misc \
+ make bc jq sqlite git ripgrep curl openssl tzdata tar xz zstd zip unzip 7zip xmlstarlet poppler-utils \
+ tcc tcc-libs-static musl-dev python3 py3-pandas py3-openpyxl py3-matplotlib py3-reportlab py3-pypdf \
+ py3-yaml py3-beautifulsoup4 py3-jinja2 py3-dateutil py3-tabulate"
+# Seuls le script et la configuration de l'invité : retoucher le pilote ou la
+# vérification ne refait pas l'arborescence.
+COPY proxy/linux/tree.mjs /linux/
 COPY proxy/linux/guest/ /linux/guest/
-RUN LINUX_PACKAGES="$LINUX_PACKAGES" node /linux/image.mjs tree /guest
+RUN LINUX_PACKAGES="$LINUX_PACKAGES" node /linux/tree.mjs /guest
 
 # L'image : mkfs.erofs avec zstd, la plus petite (celui d'Alpine est
 # construit sans), étiquetée kwroot comme l'attend l'initramfs d'unkernel ;
@@ -48,15 +52,15 @@ RUN apk add --no-cache build-base autoconf automake libtool pkgconf lz4-dev zstd
  && tar xzf e.tgz && cd "erofs-utils-$EROFS_UTILS_VERSION" && ./autogen.sh && ./configure --with-libzstd --enable-lz4 \
  && make -j"$(nproc)" && make install && cd / && rm -rf /tmp/*
 COPY --from=linux-tree /guest/ /guest/
-RUN mkfs.erofs --quiet -Lkwroot -zzstd,level=19 -C262144 -Eall-fragments,dedupe --tar=f /guest/linux.erofs /guest/tree.tar \
+RUN mkfs.erofs --quiet -Lkwroot -zzstd,level=19 -C262144 -Efragments --tar=f /guest/linux.erofs /guest/tree.tar \
  && rm /guest/tree.tar
 
 # Ce que la page charge, l'image démarrée et vérifiée par le pilote
-# (proxy/linux/image.mjs vendor) → /vendor/linux.
+# (proxy/linux/image.mjs) → /vendor/linux.
 FROM wasm AS linux
 COPY --from=linux-erofs /guest/ /guest/
 COPY proxy/linux/ /linux/
-RUN node /linux/image.mjs vendor /guest /vendor/linux
+RUN node /linux/image.mjs /guest /vendor/linux
 
 # Les seuls fichiers de la VM, pour proxy/linux/build.sh (docker build
 # --target linux-vendor --output …).
