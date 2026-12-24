@@ -133,13 +133,13 @@ async function vendor(guestArg, outArg) {
   if (linked.length !== 1 || new TextDecoder().decode(linked[0].bytes) !== "fourni\n") fail("readFiles(lien) : le fichier visé n'est pas lu");
   // La liste de /work et un fichier, hors de la file : pendant qu'un script tourne.
   await vm.exec("mkdir -p 'un dossier/.git'; echo é > 'un dossier/é \"1\".txt'; echo x > 'un dossier/.git/config'; echo n > $'saut\n1 1 ligne '; touch -d 1969-07-21 ancien", { timeout: 30 });
-  let over = false;
-  const script = vm.exec("sleep 3", { timeout: 30 }).then(() => { over = true; });
+  let finished = false;
+  const script = vm.exec("sleep 3", { timeout: 30 }).then(() => { finished = true; });
   const inside = await vm.list("/work"), one = inside.files.find((f) => f.path === 'un dossier/é "1".txt');
   if (!one || one.size !== 3 || Math.abs(one.at - Date.now() / 1000) > 300 || inside.more || inside.files.some((f) => f.path.includes(".git"))
       || !inside.files.some((f) => f.path === "saut\n1 1 ligne ")
       || !inside.files.some((f) => f.path === "ancien" && f.at < 0)) fail(`list : ${JSON.stringify(inside)}`);
-  if (new TextDecoder().decode((await vm.read(`/work/${one.path}`))[0].bytes) !== "é\n" || over) fail("read : le fichier n'est pas lu pendant un script");
+  if (new TextDecoder().decode((await vm.read(`/work/${one.path}`))[0].bytes) !== "é\n" || finished) fail("read : le fichier n'est pas lu pendant un script");
   const cut = await vm.list("/work", 1);
   if (cut.files.length !== 1 || !cut.more) fail(`list bornée : ${JSON.stringify(cut)}`);
   await script;
@@ -203,10 +203,12 @@ http.server.ThreadingHTTPServer(("127.0.0.1", 8123), H).serve_forever()
     if (!(await vm.http(port, path).then(() => false, () => true))) fail(`http : pas d'erreur pour ${port}${path}`);
   }
   await Promise.all([vm.http(8123, "/c1"), vm.http(8123, "/c2")]);
-  const jar = [await told("/d")];
+  // Dans l'ordre alphabétique : celui des deux simultanées dépend de leur course.
+  const cookies = async () => (await told("/d")).split(" | ")[2].slice("/d ".length).split("; ").sort().join("; ");
+  const jar = [await cookies()];
   await vm.http(8123, "/oubli");
-  jar.push(await told("/d"));
-  if (jar.join("\n") !== "200 | /d | /d recu=un-DELETE; c1=1; c2=1 | oui\n200 | /d | /d recu=un-DELETE; c2=1 | oui") fail(`http, cookies : ${JSON.stringify(jar)}`);
+  jar.push(await cookies());
+  if (jar.join("\n") !== "c1=1; c2=1; recu=un-DELETE\nc2=1; recu=un-DELETE") fail(`http, cookies : ${JSON.stringify(jar)}`);
   // Le dossier ouvert : lu sous /folder, jamais écrit ; un autre prend sa
   // place aussitôt, même démonté entre-temps ; fermé, plus rien ne s'y lit.
   const opened = (text) => vm.folder(new Map([["src/a.txt", new File([text], "a.txt", { lastModified: 1e12 })]]));

@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node build.mjs && vite build && vite build --mode share",
     "dev": "vite",
-    "check": "vue-tsc -p tsconfig.json --noEmit && node check-tools.mjs && vitest run",
+    "check": "vue-tsc -p tsconfig.json --noEmit && for f in ../linux/*.mjs; do node --check $f || exit 1; done && node check-tools.mjs && vitest run",
     "test": "vitest run"
   },
   "dependencies": {
