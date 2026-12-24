@@ -2,10 +2,10 @@
 
 La page web du proxy est accessible par `GET /ui` (ou `/`). Elle fournit
 les vues *Activité* (onglets [*En direct*](#la-vue-en-direct) et
-[*Statistiques*](#la-vue-statistiques)), [*Chat*](chat.md), *Musique* et
-*Configuration*. *En direct* est l'accueil : la page s'y ouvre sans
-adresse (`#live`) et après la connexion, et le logo comme le titre
-*Activité* y ramènent. Le mode
+[*Statistiques*](#la-vue-statistiques)), [*Chat*](chat.md), *Musique*,
+[*Connaissances*](#la-vue-connaissances) et *Configuration*. *En direct*
+est l'accueil : la page s'y ouvre sans adresse (`#live`) et après la
+connexion, et le logo comme le titre *Activité* y ramènent. Le mode
 d'accès dépend de la configuration : accès sans clé si `proxy.api_keys`
 n'est pas défini, accès par une [clé](#connexion-par-clé) sinon, ou accès
 par des [comptes OIDC](#comptes-oidc) si `[oidc]` est configuré. La page
@@ -17,14 +17,14 @@ proxy, l'image la construit elle-même ([Architecture](architecture.md)).
 Le **menu latéral** devient un tiroir ☰ sous 760 px de large. Il affiche
 en haut *Chat* et la liste des conversations ; en bas, une ligne d'icônes
 (*Activité*, *Musique* quand elle est disponible
-([Musique](musique.md)), *Configuration*, le thème : auto, clair,
-sombre), la clé connectée, *Se déconnecter* et la **version** de l'image.
-Cette version est le tag ou, à défaut, `sha-xxxxxxx` ; hors image, elle
-vaut `dev`. Quand `LLM_PROXY_SOURCE` est posé (une adresse http ou
-https), elle mène au dépôt de l'image : au tag d'une version publiée, au
-commit d'un `sha-…`. La CI fournit les deux au build via
-`LLM_PROXY_VERSION` et `LLM_PROXY_SOURCE`. La génération du chat continue pendant
-la consultation des statistiques.
+([Musique](musique.md)), *Connaissances* quand un de ses outils est
+actif, *Configuration*, le thème : auto, clair, sombre), la clé
+connectée, *Se déconnecter* et la **version** de l'image. Cette version est
+le tag ou, à défaut, `sha-xxxxxxx` ; hors image, elle vaut `dev`. Quand
+`LLM_PROXY_SOURCE` est posé (une adresse http ou https), elle mène au dépôt
+de l'image : au tag d'une version publiée, au commit d'un `sha-…`. La CI
+fournit les deux au build via `LLM_PROXY_VERSION` et `LLM_PROXY_SOURCE`. La
+génération du chat continue pendant la consultation des statistiques.
 
 Le bouton à côté du logo active le **mode compact** : le menu devient un
 rail d'icônes avec libellés en bulles, sans liste des conversations ni
@@ -110,6 +110,22 @@ Les données proviennent de `/ui/usage` et `/ui/usage/tools`, équivalents
 (voir [Statistiques](statistiques.md)), mais authentifiés par le cookie
 de la page. La page ne consomme des tokens que lorsque le chat est ouvert
 (`[ui] chat = true`).
+
+## La vue Connaissances
+
+La vue <kbd>#knowledge</kbd> réunit ce que les modèles gardent d'une
+conversation à l'autre pour le compte connecté (ou la clé), une partie par
+outil actif :
+
+- *Mémoire* (`[tools.memory]`) : les fichiers de l'outil `memory`, à lire,
+  corriger, renommer ou supprimer. Voir
+  [Mémoire persistante](outils-heberges.md#mémoire-persistante-memory) ;
+- *Solutions* (`[tools.solution]`) : les solutions de l'outil `solution`, à
+  chercher, lire en graphe ou supprimer ; elles ne se modifient pas. Voir
+  [Solutions gardées](outils-heberges.md#solutions-gardées-solution).
+
+La liste de la partie ouverte est relue à chaque retour sur elle ; un
+fichier de mémoire en cours de modification est gardé tel quel.
 
 ## Connexion par clé
 

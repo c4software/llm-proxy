@@ -3,7 +3,7 @@
 /*
   L'application de la page : la SESSION et l'entrée, les VUES et le menu
   latéral (montée par main.js). Chaque vue est un composant dans son
-  dossier (stats/, chat/, config/, memory/, music/) ; lib/ : appels, formats,
+  dossier (stats/, chat/, config/, knowledge/, music/) ; lib/ : appels, formats,
   fichiers, Markdown, thème.
 
   La page lit d'abord /ui/session : auth active sans clé valide (401), elle
@@ -23,6 +23,7 @@ import * as Vue from "vue";
 import * as VueUse from "@vueuse/core";
 import { ChatStore } from "./chat/store.js";
 import { useTheme } from "./lib/theme.js";
+import { knowledgeParts } from "./knowledge/parts.js";
 import Loading from "./Loading.vue";
 
 const { ref, reactive, computed, watch, onMounted, onUnmounted, defineAsyncComponent } = Vue;
@@ -35,17 +36,19 @@ const ConfigPanel = lazy(() => import("./config/ConfigPanel.vue"));
 const StatsView = lazy(() => import("./stats/StatsView.vue"));
 const LiveView = lazy(() => import("./stats/LiveView.vue"));
 const MusicView = lazy(() => import("./music/MusicView.vue"));
+const KnowledgeView = lazy(() => import("./knowledge/KnowledgeView.vue"));
 const SetupPanel = lazy(() => import("./config/SetupPanel.vue"));
 const REFRESH = 5000;
 const HOME = "live";
 
 export default {
-  components: { ConfigPanel, StatsView, LiveView, MusicView, SetupPanel },
+  components: { ConfigPanel, StatsView, LiveView, MusicView, KnowledgeView, SetupPanel },
   setup() {
     // ── vues ────────────────────────────────────────────────────────────
     // Activité : deux onglets, En direct (live) et Statistiques (stats).
     const views = [{ id: "live", label: "En direct" }, { id: "stats", label: "Statistiques" },
                    { id: "chat", label: "Chat" }, { id: "music", label: "Musique" },
+                   { id: "knowledge", label: "Connaissances" },
                    { id: "config", label: "Configuration" }];
     const ACTIVITY = ["live", "stats"];
     const ALIASES = { usage: "live" };
@@ -120,6 +123,8 @@ export default {
       if (/^sha-[0-9a-f]+$/.test(version)) return `${source}/commit/${version.slice(4)}`;
       return source;
     });
+    // La vue Connaissances n'est au menu que si un de ses outils est actif.
+    const hasKnowledge = computed(() => !!session.value && knowledgeParts(session.value).length > 0);
     const needLogin = ref(false);
     const loginKey = ref("");
     const loginError = ref("");
@@ -247,7 +252,7 @@ export default {
     });
 
     return { views, view, visited, setView, ACTIVITY, HOME, navOpen, navCompact, chats, chatState, chatList, moreRef, openChat, tryTool,
-             newChat, session, needLogin, loginKey, loginError,
+             newChat, session, hasKnowledge, needLogin, loginKey, loginError,
              loginBusy, login, logout, onUnauthorized, authMode, authLabel,
              inactive, setup, loadSession, health, theme, themeLabel, cycleTheme, versionLink };
   },
@@ -325,6 +330,9 @@ export default {
         <button type="button" class="nav-item" v-if="session.music" :aria-current="view === 'music' ? 'page' : null"
                 @click="setView('music')" title="Musique" aria-label="Musique">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></button>
+        <button type="button" class="nav-item" v-if="hasKnowledge" :aria-current="view === 'knowledge' ? 'page' : null"
+                @click="setView('knowledge')" title="Connaissances : ce que les modèles ont gardé" aria-label="Connaissances">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></button>
         <button type="button" class="nav-item" :aria-current="view === 'config' ? 'page' : null"
                 @click="setView('config')" title="Configuration" aria-label="Configuration">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M16 4v4M10 10v4M18 16v4"/></svg></button>
@@ -373,6 +381,7 @@ export default {
       </div>
     </template>
     <h1 v-else-if="view === 'music'">Musique</h1>
+    <h1 v-else-if="view === 'knowledge'">Connaissances</h1>
     <h1 v-else-if="view === 'config'">Configuration</h1>
   </header>
 
@@ -423,6 +432,9 @@ export default {
 
   <config-panel v-if="session && visited.config" v-show="view === 'config'" :session="session"
                 :health="health" @session="loadSession" @try="tryTool"></config-panel>
+
+  <knowledge-view v-if="session && visited.knowledge" v-show="view === 'knowledge'" :session="session"
+                  :active="view === 'knowledge'" @unauthorized="onUnauthorized"></knowledge-view>
 
   <stats-view v-if="session && visited.stats" v-show="view === 'stats'" :session="session" :health="health"
               :active="view === 'stats'" @unauthorized="onUnauthorized"></stats-view>

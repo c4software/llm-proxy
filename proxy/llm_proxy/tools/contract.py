@@ -46,6 +46,7 @@ class ToolName(StrEnum):
     CODE_EXECUTION = "code_execution"
     IMAGE_GENERATION = "image_generation"
     MEMORY = "memory"
+    SOLUTION = "solution"
     WEBHOOK = "webhook"
     REMINDER = "reminder"
     REPOSITORY = "repository"

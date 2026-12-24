@@ -21,11 +21,11 @@
   jamais être écrasée par la liste. Elle se relit à l'ouverture, après
   chaque action, et par « Actualiser ».
 
-  Deux présentations : la partie « Mémoire » de la configuration
+  Deux présentations : la partie « Mémoire » de la vue Connaissances
   (`expanded` : ouverte d'emblée), et le panneau latéral du chat
-  (`compact`), où `stamp` change quand le modèle vient d'appeler l'outil
-  `memory` : la liste se relit, et le fichier ouvert aussi s'il n'est pas
-  en cours de modification.
+  (`compact`). `stamp` change quand la partie revient à l'écran, ou quand
+  le modèle vient d'appeler l'outil `memory` : la liste se relit, et le
+  fichier ouvert aussi s'il n'est pas en cours de modification.
 */
 import * as Vue from "vue";
 import { call } from "../lib/http.js";
@@ -35,8 +35,8 @@ const MemoryPanel = {
   props: { compact: { type: Boolean, default: false },
            expanded: { type: Boolean, default: false },
            stamp: { type: Number, default: 0 } },
-  emits: ["close"],
-  setup(props) {
+  emits: ["close", "unauthorized"],
+  setup(props, { emit }) {
     const { ref, computed, onMounted, watch } = Vue;
     const enabled = ref(null);       // null : pas encore su
     const files = ref([]);
@@ -82,17 +82,23 @@ const MemoryPanel = {
         const j = await call("GET", "/ui/memory");
         files.value = j.data || [];
         usage.value = j.usage || null;
+        if (enabled.value === null) say("");   // l'échec d'avant
         enabled.value = true;
       } catch (e) {
+        // L'écran d'entrée démonte la vue : pas devant un texte non enregistré.
+        if (e.status === 401 && !dirty.value) emit("unauthorized");
         if (e.status === 404) enabled.value = false;
         else say(`Lecture impossible : ${e.message}`, true);
       }
     }
 
-    async function open(p) {
+    // `again` : une relecture du fichier déjà ouvert, que l'on n'a pas
+    // demandée. Elle s'efface devant ce qui s'est fait en l'attendant.
+    async function open(p, again = false) {
       if (busy.value) return;
       try {
         const j = await call("GET", "/ui/memory/file?path=" + encodeURIComponent(p));
+        if (again && (dirty.value || selected.value !== p)) return;
         selected.value = j.path;
         path.value = j.path;
         content.value = original.value = j.content;
@@ -162,7 +168,7 @@ const MemoryPanel = {
     onMounted(load);
     watch(() => props.stamp, async () => {
       await load();
-      if (selected.value !== null && !dirty.value) open(selected.value);
+      if (selected.value !== null && !dirty.value) open(selected.value, true);
     });
     return { enabled, files, usage, selected, path, content, until, lifetime,
              status, error, confirming, busy, dirty, renaming, open, fresh,
@@ -293,4 +299,6 @@ export default MemoryPanel;
       </section>
     </div>
   </section>
+  <!-- La première lecture a échoué : le dire, plutôt que rien. -->
+  <p class="err" v-else-if="enabled === null && error && !compact" role="status">{{ status }}</p>
 </template>

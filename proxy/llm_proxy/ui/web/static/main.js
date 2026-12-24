@@ -2,7 +2,7 @@
 /*
   L'entrée de la page (index.html) : l'application (App.vue), et les
   composants que plusieurs vues nomment sans les importer — le chat et la
-  mémoire (aussi dans Configuration → Mémoire).
+  mémoire (aussi dans Connaissances → Mémoire).
 */
 import { createApp } from "vue";
 import App from "./App.vue";

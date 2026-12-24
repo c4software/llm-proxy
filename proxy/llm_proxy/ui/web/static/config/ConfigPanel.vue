@@ -15,7 +15,6 @@
     BackendsPart.vue  ses backends (si [user_backends] est actif)
     RuntimePart.vue   les bacs de l'exécuteur (les siens ; tous pour un
                       admin) et les caches du proxy (admin), à nettoyer
-    ../memory/        ce que l'outil `memory` a gardé (si actif)
     QuotasPart.vue    l'état du limiteur des backends à quotas (admin, ou
                       proxy sans comptes)
     ExtensionsPart.vue les extensions chargées, à éteindre ou rallumer
@@ -70,7 +69,6 @@ const ConfigPanel = {
     const parts = computed(() => [
       { id: "clients", label: "Clients" },
       ...(account.value ? [{ id: "keys", label: "Clés" }] : []),
-      ...(props.session.memory ? [{ id: "memory", label: "Mémoire" }] : []),
       ...(props.session.webhooks ? [{ id: "webhooks", label: "Webhooks" }] : []),
       ...(props.session.reminders ? [{ id: "reminders", label: "Rappels" }] : []),
       ...(props.session.repos ? [{ id: "repos", label: "Dépôts" }] : []),
@@ -131,9 +129,6 @@ export default ConfigPanel;
               @try="$emit('try', $event)"></mcp-part>
     <backends-part v-else-if="part === 'backends'" :session="session"></backends-part>
     <runtime-part v-else-if="part === 'runtime'"></runtime-part>
-    <div class="config-keys" v-else-if="part === 'memory'">
-      <memory-panel expanded></memory-panel>
-    </div>
     <quotas-part v-else-if="part === 'quotas'"></quotas-part>
     <extensions-part v-else-if="part === 'extensions'"></extensions-part>
     <prompts-part v-else-if="part === 'prompts'"></prompts-part>

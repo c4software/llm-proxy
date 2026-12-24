@@ -16,8 +16,8 @@ Cette page porte principalement sur les outils exécutés par le proxy.
 Le code vit dans `proxy/llm_proxy/tools/` :
 
 - les outils du proxy : `web_search`, `web_fetch`, `web_grep`, `ocr`,
-  `transcribe`, `code_execution`, `image_generation`, `memory`, `webhook`,
-  `reminder`, `repository`, `clock`, `finish_task` ;
+  `transcribe`, `code_execution`, `image_generation`, `memory`, `solution`,
+  `webhook`, `reminder`, `repository`, `clock`, `finish_task` ;
 - `page/`, les déclarations des outils du navigateur et de leurs familles ;
 - un **fournisseur**, `mcp.py`, qui ajoute les outils des
   [serveurs MCP](#serveurs-mcp) configurés ;
@@ -589,10 +589,10 @@ au site.
   Sinon une URL inventée qui a échoué deviendrait connue par son message
   d'erreur. Ni ce que le modèle a pu écrire lui-même et relit : la sortie
   de `code_execution`, ce que `memory` relit (l'utilisateur peut y écrire
-  aussi : une URL qu'il y range ne rend pas non plus son site connu), la
-  sortie des bacs de code de la page (JavaScript, PHP, SQL, PostgreSQL,
-  Linux, Code Mode) et ses artifacts. Le dossier ouvert, lui,
-  compte : il contient les fichiers de l'utilisateur.
+  aussi : une URL qu'il y range ne rend pas non plus son site connu), ce
+  que `solution` relit, la sortie des bacs de code de la page (JavaScript,
+  PHP, SQL, PostgreSQL, Linux, Code Mode) et ses artifacts. Le dossier
+  ouvert, lui, compte : il contient les fichiers de l'utilisateur.
   Une URL qu'un script tire d'un fichier joint n'est donc pas lisible :
   l'utilisateur la colle dans son message.
 - **Pendant une réponse**, chaque résultat réussi ajoute ses sites : une

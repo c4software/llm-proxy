@@ -43,9 +43,9 @@ def test_extraction_des_sites_et_d_une_conversation():
     ]
     # Ce que le modèle a écrit lui-même et relit : la sortie d'un script
     # (code_execution, et les bacs de la page que la route désigne), un
-    # fichier de sa mémoire.
+    # fichier de sa mémoire, une solution qu'il a gardée.
     page = frozenset({"run_javascript", "run_tools_program", "read_artifact"})
-    for i, name in enumerate(("code_execution", "memory", *sorted(page))):
+    for i, name in enumerate(("code_execution", "memory", "solution", *sorted(page))):
         msgs += [{"role": "assistant", "content": None, "tool_calls": [{"id": f"a{i}", "function": {
                      "name": name, "arguments": "{}"}}]},
                  {"role": "tool", "tool_call_id": f"a{i}", "content": f"https://invente{i}.exemple/fuite"}]
@@ -56,7 +56,7 @@ def test_extraction_des_sites_et_d_une_conversation():
         "exemple.org", "crates.io", "rust-lang.org", "serde.rs"}
     # Sans les outils de la page désignés, leur sortie compte (un client
     # de l'API a ses propres outils).
-    assert "invente2.exemple" in provenance.hosts_in_messages(msgs)
+    assert "invente3.exemple" in provenance.hosts_in_messages(msgs)
 
 
 def test_le_refus(monkeypatch):

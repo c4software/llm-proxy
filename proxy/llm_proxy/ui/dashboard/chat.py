@@ -129,7 +129,9 @@ async def ui_session(request: Request):
             # Le relais réseau de la VM Linux ([ui].linux_relay).
             "linux_relay": linux_relay.allowed(user),
         },
+        # La vue Connaissances (knowledge/parts.js) : la mémoire, les solutions.
         "memory": tools.memory.ENABLED,
+        "solutions": tools.solution.TOOL.enabled,
         # Les webhooks du compte (Configuration → Webhooks).
         "webhooks": tools.webhook.ENABLED and UI_CHAT,
         # Les rappels du compte (Configuration → Rappels).

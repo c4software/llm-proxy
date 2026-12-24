@@ -2,7 +2,7 @@
 La MÉMOIRE persistante des clients : des fichiers texte sous `/memories`,
 rangés par client, que le modèle lit et écrit par l'outil `memory`
 (tools/memory.py) et que l'utilisateur voit, corrige ou efface dans le
-tableau de bord (/ui, section Mémoire).
+tableau de bord (Connaissances → Mémoire).
 
 CLOISONNÉE PAR CLÉ : chaque fichier appartient au client dont la clé du
 proxy l'a écrit, et ne se lit qu'avec elle. Un client = identity.owner(clé),

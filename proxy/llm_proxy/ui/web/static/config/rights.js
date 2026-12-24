@@ -10,6 +10,7 @@ export const TOOL_LABELS = {
   web_grep: "Recherche dans une page", ocr: "OCR (images, PDF)",
   transcribe: "Transcription audio", code_execution: "Exécution de code",
   image_generation: "Génération d'images", memory: "Mémoire persistante",
+  solution: "Solutions gardées",
   webhook: "Webhooks sortants", repository: "Dépôts de code",
   clock: "Heure du proxy",
 };

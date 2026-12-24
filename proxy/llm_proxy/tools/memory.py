@@ -21,7 +21,7 @@ inchangée (un nouveau fichier est persistant). L'échéance se lit dans
 À ne pas confondre avec les mémoires de CONVERSATION (tools.Memory,
 chat_api) : celle-ci survit aux conversations et au redémarrage, et c'est
 le modèle qui décide de ce qu'il y range. L'utilisateur la voit et la
-corrige dans le tableau de bord (/ui, section Mémoire). Elle ne s'écrit
+corrige dans le tableau de bord (Connaissances → Mémoire). Elle ne s'écrit
 que sur DEMANDE de l'utilisateur (voir la description) : un modèle à qui
 l'on disait d'y noter « au fil de l'eau » l'avancement de ses tâches la
 remplissait de notes de travail, relues ensuite par d'autres tâches.

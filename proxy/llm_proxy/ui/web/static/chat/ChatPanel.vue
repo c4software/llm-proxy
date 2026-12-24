@@ -110,7 +110,7 @@ const ChatPanel = {
     // Noms lisibles des types d'outils ; un type inconnu garde le sien.
     const TOOL_LABELS = {
       web_search: "Web", code_execution: "Code", code_interpreter: "Code",
-      image_generation: "Images", memory: "Mémoire", ocr: "OCR",
+      image_generation: "Images", memory: "Mémoire", solution: "Solutions", ocr: "OCR",
       transcribe: "Transcription", webhook: "Webhooks", repository: "Dépôts",
       clock: "Heure du proxy",
     };
@@ -1346,6 +1346,10 @@ const ChatPanel = {
       if (t.name === "memory" && a.command) {
         return [a.command, a.path || a.old_path, a.new_path ? "→ " + a.new_path : ""]
           .filter(Boolean).join(" ");
+      }
+      // Une solution : la commande et son titre, pas le raisonnement écrit.
+      if (t.name === "solution" && a.command) {
+        return [a.command, a.title || a.query || a.id].filter(Boolean).join(" ");
       }
       const v = a.query || a.queries || a.url || a.urls || a.pattern || a.prompt
         || a.path || a.command || a.code || Object.values(a)[0];

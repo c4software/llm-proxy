@@ -1,0 +1,143 @@
+// Les panneaux de la vue Connaissances (memory/MemoryPanel.vue,
+// knowledge/SolutionsPart.vue) devant des réponses qui tardent : le test
+// répond à chaque requête quand il veut. Montés sans affichage : ce que le
+// gabarit lit et appelle, rien du rendu.
+import "./setup.mjs";
+import { afterEach, test } from "vitest";
+import assert from "node:assert/strict";
+import * as Vue from "vue";
+
+const { default: MemoryPanel } = await import("../../llm_proxy/ui/web/static/memory/MemoryPanel.vue");
+const { default: SolutionsPart } = await import("../../llm_proxy/ui/web/static/knowledge/SolutionsPart.vue");
+
+const realFetch = globalThis.fetch;
+let pending = [];
+let apps = [];
+afterEach(() => {
+  apps.forEach((app) => app.unmount());
+  globalThis.fetch = realFetch;
+  pending = []; apps = [];
+});
+
+const { createApp } = Vue.createRenderer({ insert() {}, remove() {}, createComment: () => ({}),
+                                           parentNode: () => null, nextSibling: () => null });
+
+/** Un composant monté : ce que rend son setup(), ses props, ses événements. */
+function mount(component, props = {}) {
+  globalThis.fetch = (url, { method }) => new Promise((resolve) => pending.push({ method, url, resolve }));
+  const given = Vue.reactive({ stamp: 0, ...props });
+  const events = [];
+  let panel;
+  const spied = { ...component, render: () => null,
+                  setup: (p, ctx) => (panel = component.setup(p, ctx)) };
+  const app = createApp({ render: () => Vue.h(spied, { ...given, onUnauthorized: () => events.push("unauthorized") }) });
+  app.mount({});
+  apps.push(app);
+  return { panel, props: given, events };
+}
+
+const settle = () => new Promise((r) => setImmediate(r));
+/** Répond à la plus ancienne requête en attente de cette route. */
+async function reply(method, url, body, status = 200) {
+  const i = pending.findIndex((r) => r.method === method && r.url === url);
+  assert.ok(i >= 0, `${method} ${url} attendu, en attente : ${pending.map((r) => `${r.method} ${r.url}`)}`);
+  pending.splice(i, 1)[0].resolve({ ok: status < 400, status, json: async () => body });
+  await settle();
+}
+
+// ── mémoire ─────────────────────────────────────────────────────────────
+
+const NOTE = "/memories/note.md";
+const FILE = "/ui/memory/file?path=" + encodeURIComponent(NOTE);
+
+test("la relecture au retour sur la vue n'efface ni une frappe, ni le fichier choisi entre-temps", async () => {
+  const { panel, props } = mount(MemoryPanel);
+  await reply("GET", "/ui/memory", { data: [{ path: NOTE }] });
+  panel.open(NOTE);
+  await reply("GET", FILE, { path: NOTE, content: "abc" });
+
+  // Sans rien toucher : le fichier se relit.
+  props.stamp++;
+  await settle();
+  await reply("GET", "/ui/memory", { data: [{ path: NOTE }] });
+  await reply("GET", FILE, { path: NOTE, content: "abcd" });
+  assert.equal(panel.content.value, "abcd");
+
+  // Une frappe pendant la relecture : gardée, et toujours dite modifiée.
+  props.stamp++;
+  await settle();
+  await reply("GET", "/ui/memory", { data: [{ path: NOTE }] });
+  panel.content.value = "abcd, ma frappe";
+  await reply("GET", FILE, { path: NOTE, content: "abcd" });
+  assert.equal(panel.content.value, "abcd, ma frappe");
+  assert.ok(panel.dirty.value);
+
+  // « Nouveau fichier » pendant la relecture : l'ancien ne revient pas.
+  panel.content.value = "abcd";
+  props.stamp++;
+  await settle();
+  await reply("GET", "/ui/memory", { data: [{ path: NOTE }] });
+  panel.fresh();
+  await reply("GET", FILE, { path: NOTE, content: "abcd" });
+  assert.equal(panel.selected.value, null);
+});
+
+// ── solutions ───────────────────────────────────────────────────────────
+
+const A = { id: "a", title: "A", steps: [] }, B = { id: "b", title: "B", steps: [] };
+
+test("une réponse tardive ne touche pas à la solution ouverte depuis", async () => {
+  const { panel } = mount(SolutionsPart);
+  await reply("GET", "/ui/solutions", { solutions: [A, B], max: 500 });
+
+  // A demandée, puis B : ni A, ni son erreur ne remplacent B.
+  for (const [body, status] of [[{ solution: A }, 200], [{ error: { message: "inconnue" } }, 404]]) {
+    panel.read("a");
+    panel.read("b");
+    await reply("GET", "/ui/solutions/b", { solution: B });
+    await reply("GET", "/ui/solutions/a", body, status);
+    if (status === 404) await reply("GET", "/ui/solutions", { solutions: [B], max: 500 });
+    assert.equal(panel.open.value.id, "b", String(status));
+    assert.equal(panel.error.value, "", String(status));
+  }
+
+  // La suppression de A confirmée, puis B ouverte : B reste.
+  panel.read("a");
+  await reply("GET", "/ui/solutions/a", { solution: A });
+  panel.remove();
+  panel.remove();
+  panel.read("b");
+  await reply("GET", "/ui/solutions/b", { solution: B });
+  await reply("DELETE", "/ui/solutions/a", { id: "a", deleted: true });
+  assert.equal(panel.open.value?.id, "b");
+});
+
+// ── les deux ────────────────────────────────────────────────────────────
+
+test("une session expirée ramène à l'entrée, sauf si un fichier est en cours de modification", async () => {
+  for (const [component, url] of [[MemoryPanel, "/ui/memory"], [SolutionsPart, "/ui/solutions"]]) {
+    const { events } = mount(component);
+    await reply("GET", url, {}, 401);
+    assert.deepEqual(events, ["unauthorized"], url);
+  }
+  const { panel, events } = mount(MemoryPanel);
+  await reply("GET", "/ui/memory", { data: [] });
+  panel.content.value = "pas encore enregistré";
+  panel.load();
+  await reply("GET", "/ui/memory", {}, 401);
+  assert.deepEqual(events, []);
+  assert.match(panel.status.value, /Lecture impossible/);
+});
+
+test("l'erreur d'une lecture s'efface à la suivante, réussie", async () => {
+  for (const [component, url, message] of [[MemoryPanel, "/ui/memory", (p) => p.status.value],
+                                           [SolutionsPart, "/ui/solutions", (p) => p.error.value]]) {
+    const { panel, events } = mount(component);
+    await reply("GET", url, { error: { message: "base illisible" } }, 500);
+    assert.match(message(panel), /base illisible/, url);
+    assert.deepEqual(events, [], url);
+    panel.load();
+    await reply("GET", url, {});
+    assert.equal(message(panel), "", url);
+  }
+});

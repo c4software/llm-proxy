@@ -103,6 +103,10 @@ réglage et outil.
 - **Mémoire persistante** (`[tools.memory]`) : des fichiers texte sous
   `/memories`, cloisonnés par clé ou par compte.
   [Mémoire persistante](outils-heberges.md#mémoire-persistante-memory)
+- **Solutions gardées** (`[tools.solution]`) : le raisonnement par lequel un
+  modèle a résolu un problème, relu d'un autre client ou d'une autre
+  conversation, affiché en graphe, jamais modifié.
+  [Solutions gardées](outils-heberges.md#solutions-gardées-solution)
 - **Serveurs MCP** : leurs outils deviennent des outils hébergés. Partagés
   (`[tools.mcp.<serveur>]`), avec une clé commune ou le jeton de chaque
   compte ; ou personnels (`[user_mcp]`), ajoutés par un compte pour lui

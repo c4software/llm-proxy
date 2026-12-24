@@ -69,6 +69,7 @@ applique les règles suivantes :
   cache web (recherches, pages, OCR, transcriptions) sont désactivés ;
 - l'outil `memory` est retiré, même s'il est déclaré ;
 - l'outil `reminder` refuse toute commande ;
+- l'outil `solution` relit, mais ne garde rien ;
 - un fichier produit par un outil est conservé uniquement le temps de son
   affichage : `[files].incognito_ttl`, 900 s par défaut (au plus `[files].ttl`) ;
 - les journaux d'un appel d'outil hébergé ne contiennent ni ses arguments
@@ -428,6 +429,9 @@ Lorsque `[chat] hosted_tools = true`, la section *Proxy* affiche les
 - *Web* : `{"type": "web_search"}`, soit `web_search`, `web_fetch` et
   `web_grep` ;
 - *Code*, *Images* et *Mémoire* (outil `memory`) ;
+- *Solutions* (outil `solution`) : la façon dont un problème a été résolu,
+  gardée et relue. Voir
+  [Solutions gardées](outils-heberges.md#solutions-gardées-solution) ;
 - *Webhooks* (outil `webhook`) : envoi à la demande d'un message vers un
   webhook sortant du compte. Voir [Webhooks](webhooks.md) ;
 - *Dépôts* (outil `repository`) : lecture d'un projet hébergé sur une

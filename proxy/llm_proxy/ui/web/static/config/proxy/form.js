@@ -20,6 +20,7 @@ export const TOOL_LIST = [
   { id: "ocr", label: "OCR", model: true },
   { id: "transcribe", label: "Transcription", model: true },
   { id: "memory", label: "Mémoire persistante" },
+  { id: "solution", label: "Solutions gardées" },
 ];
 
 // L'état d'un formulaire neuf (avant préremplissage).

@@ -109,6 +109,7 @@ ou d'office par `[chat].always`, et s'appellent par
 | `clock` (`timezone`) | L'heure du proxy, en UTC et dans le fuseau IANA donné. Sur `/v1/responses`, rendu en élément `clock_call`. Dans la page (*Heure du proxy*), `device_context` donne en plus le fuseau de l'appareil ; `clock` sert surtout aux tours sans navigateur (rappels, webhooks) ; dans une [tâche longue](taches.md), il donne aussi l'échéance et le temps restant | L'horloge du proxy |
 | `finish_task` (`outcome`, `summary`) | Clôt la [tâche longue](taches.md) en cours : `done` (finie) ou `blocked` (bloquée sans l'utilisateur), avec un résumé. Offert dans les tours d'une tâche seulement | La boucle des tâches du proxy |
 | `memory` (`command`, `path`…) | Fichiers texte persistants sous `/memories`, cloisonnés par clé. Voir [Mémoire persistante](#mémoire-persistante-memory) | SQLite (`data/memory.db`) |
+| `solution` (`command`, `title`, `problem`, `steps`, `result`…) | Garde la façon dont un problème a été résolu et la relit d'une autre conversation ou d'un autre client ; rien ne se modifie. Voir [Solutions gardées](#solutions-gardées-solution) | SQLite (`data/conversations.db`) |
 | `webhook` (`text`, `webhook`) | Poste un message sur un webhook sortant du compte, exposé à l'outil, à la demande de l'utilisateur. Voir [Webhooks](webhooks.md) | Apprise ; hors Apprise, `POST` JSON `{"text"}` en mrkdwn (`net.post`) |
 | `reminder` (`command`, `name`, `prompt`…) | Programme une tâche que le proxy mène plus tard sans navigateur, une fois ou selon un cron ; `list`, `delete`. Voir [Rappels](rappels.md) | SQLite (`data/conversations.db`) ; passages par la boucle du proxy |
 | `repository` (`command`, `project`, `source`…) | Lit un projet d'une forge du compte : `tree`, `read`, `grep` ; rien du projet n'est exécuté. Voir [Dépôts](depots.md) | Archive de la forge (`net.download`) ou `git fetch` + `git archive`, décompressée et lue dans un bac de l'exécuteur (`POST /v1/execute`) |
@@ -648,7 +649,7 @@ Présentée sur `/v1/chat/completions` (`{"type": "memory"}` ou `[chat].always`)
 `/v1/tools` et le [serveur MCP](#serveur-mcp--mcp). Rien sur `/v1/messages` :
 l'outil memory d'Anthropic s'exécute chez le client.
 
-**Tableau de bord** : *Configuration → Mémoire* montre les fichiers de la clé
+**Tableau de bord** : *Connaissances → Mémoire* montre les fichiers de la clé
 connectée à `/ui` (lecture, édition, renommage, suppression), jamais ceux d'une
 autre clé, avec leur échéance (« expire le … » dans la liste ; *Durée de vie* :
 *Persistant* ou *Jusqu'au* une date, dans l'éditeur). Routes, même cookie :
@@ -657,7 +658,64 @@ autre clé, avec leur échéance (« expire le … » dans la liste ; *Durée de
 
 > Ce qu'un modèle range ici revient dans les conversations suivantes : une page
 > web lue par un agent peut lui faire écrire une consigne durable. Relisez-la
-> dans *Configuration → Mémoire*.
+> dans *Connaissances → Mémoire*.
+
+## Solutions gardées (`solution`)
+
+L'outil garde la **logique de résolution** d'un problème et la rend à une
+autre conversation, ou à un autre client du même compte : une solution
+trouvée dans un agent par le [serveur MCP](#serveur-mcp--mcp) se relit dans
+le chat de la page, et inversement. Actif avec `[tools.solution].enabled`.
+
+| Commande | Arguments | Effet |
+|---|---|---|
+| `save` | `title`, `problem`, `steps`, `result` (tous requis) | garde une solution et rend son identifiant : l'énoncé, les étapes du raisonnement, le résultat |
+| `search` | `query` (facultatif) | 20 solutions au plus (identifiant, date, titre, début de l'énoncé) : celles qui contiennent le plus de mots cherchés, sans casse ni accents, puis les plus récentes. Sans `query`, les plus récentes |
+| `read` | `id` | une solution entière, avec sa date et le modèle qui l'a écrite (inconnu par `/v1/tools` et `/mcp`) |
+
+**Les étapes** (`steps`, 60 au plus) forment un graphe, du problème au
+résultat. Chacune a :
+
+- `kind` : `hypothesis` (piste), `check` (vérification), `finding` (constat),
+  `dead_end` (piste écartée), `cause` ou `action` ;
+- `text` : une à trois phrases ;
+- `after` (facultatif) : les numéros des étapes dont elle découle, à partir
+  de 1, `0` pour le problème. Absent : l'étape précédente. Un numéro qui
+  n'est pas celui d'une étape précédente est refusé.
+
+**En ajout et en lecture seulement** : aucune commande ni route ne modifie
+une solution. Pour en corriger une, le modèle en garde une nouvelle qui cite
+l'identifiant de l'ancienne. Seul l'utilisateur supprime, dans le tableau de
+bord.
+
+**À l'initiative du modèle** : à la différence de
+[`memory`](#mémoire-persistante-memory), la description de l'outil lui
+demande de chercher avant un problème non trivial, et de garder une solution
+une fois le problème résolu et le résultat vérifié ; ni avancement, ni notes
+de travail, ni secret.
+
+**Cloisonnées** comme la mémoire persistante : par compte, sinon par clé ;
+communes sur un proxy ouvert. Bornes : `max_per_user` solutions, `max_chars`
+caractères chacune ([réglages](configuration.md#toolssolution)). Au-delà,
+`save` est refusé, rien n'est effacé. Dans une conversation incognito, `save`
+est refusé ; `search` et `read` restent permis.
+
+Présenté sur `/v1/chat/completions` (`{"type": "solution"}` ou
+`[chat].always`), `/v1/tools` et le [serveur MCP](#serveur-mcp--mcp).
+
+**Tableau de bord** : *Connaissances → Solutions* cherche, lit et supprime
+les solutions du compte connecté. Une solution s'affiche en **graphe** : un
+nœud par étape, avec sa nature et le début de son texte, les pistes écartées
+en pointillés ; choisir un nœud affiche son texte entier. Le résultat est
+relié aux étapes que rien ne suit, hors pistes écartées (à défaut, à la
+dernière étape qui n'en est pas une). Routes, même cookie :
+`GET /ui/solutions` (`?q=` : les mots cherchés),
+`GET|DELETE /ui/solutions/{id}`.
+
+> Une solution revient dans d'autres conversations : comme pour la mémoire,
+> une page lue par un agent, ou un tiers qui écrit à un webhook entrant où
+> l'outil est coché, peut en faire garder une trompeuse. Relisez-les dans
+> *Connaissances → Solutions*.
 
 ## Mémoire des résultats
 

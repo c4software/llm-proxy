@@ -502,6 +502,21 @@ max_files = 500
 max_file_chars = 100000
 max_total_chars = 2000000
 
+# SOLUTIONS : l'outil hébergé `solution` garde la façon dont le modèle a
+# résolu un problème (énoncé, étapes du raisonnement, résultat) et la relit
+# dans une autre conversation ou un autre client. Ajout et lecture
+# seulement : rien ne se modifie ; /ui, vue Connaissances, les montre en
+# graphe, et seul l'utilisateur y supprime. Déclaré {"type": "solution"} ou
+# par [chat].always, par /v1/tools et [mcp_server]. Cloisonnées comme la
+# mémoire ; même mise en garde.
+[tools.solution]
+enabled = false
+# Solutions au plus par compte (ou par clé).
+max_per_user = 500
+# Caractères d'une solution, tous champs confondus. À garder nettement sous
+# [tools].max_result_chars : le modèle ne relirait pas les dernières étapes.
+max_chars = 20000
+
 # HORLOGE : l'outil hébergé `clock` rend l'heure du proxy, en UTC et dans
 # le fuseau IANA demandé. Sans état ni réseau. Déclaré {"type": "clock"}
 # (chat/completions, Responses), ou par [chat].always.

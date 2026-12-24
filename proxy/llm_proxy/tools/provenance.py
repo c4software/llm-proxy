@@ -32,9 +32,10 @@ MODE = config.text("tools.net.provenance", "site").strip().lower()
 
 # Les outils hébergés dont le TEXTE rendu peut avoir été écrit par le
 # modèle : il ne fait connaître aucun site. La sortie d'un script
-# (code_execution), ce que memory relit. Ceux de la page (ses bacs de
-# code) sont donnés par la route (hosts_in_messages, `authored`).
-AUTHORED = frozenset({ToolName.CODE_EXECUTION, ToolName.MEMORY})
+# (code_execution), ce que memory et solution relisent. Ceux de la page
+# (ses bacs de code) sont donnés par la route (hosts_in_messages,
+# `authored`).
+AUTHORED = frozenset({ToolName.CODE_EXECUTION, ToolName.MEMORY, ToolName.SOLUTION})
 
 # Une URL, et un nom de domaine écrit nu (« regarde frerestoque.fr »).
 _URL = re.compile(r"https?://[^\s<>\"'`)\]}]+", re.IGNORECASE)

@@ -58,6 +58,7 @@ from . import (  # noqa: F401
     webcache,
     repository,
     reminder,
+    solution,
     webhook,
     extensions,
     page,
@@ -156,6 +157,7 @@ register(transcribe.TOOL)
 register(code_execution.TOOL)
 register(image_generation.TOOL)
 register(memory.TOOL)
+register(solution.TOOL)
 register(webhook.TOOL)
 register(reminder.TOOL)
 register(repository.TOOL)

@@ -498,11 +498,22 @@ reste dans *Configuration → Proxy → Avancé*. Détails et mises en garde :
 
 | Clé | Défaut | Rôle |
 |---|---|---|
-| `enabled` | `false` | Offre l'outil `memory` et la partie *Mémoire* de la configuration de `/ui` |
+| `enabled` | `false` | Offre l'outil `memory` et la partie *Mémoire* de la vue [*Connaissances*](tableau-de-bord.md#la-vue-connaissances) |
 | `database` | `"memory.db"` | Base SQLite. Relatif = à côté de `config.toml` |
 | `max_files` | `500` | Fichiers par clé |
 | `max_file_chars` | `100000` | Caractères d'un fichier |
 | `max_total_chars` | `2000000` | Caractères par clé, tous fichiers confondus |
+
+## `[tools.solution]`
+
+Les solutions gardées par le modèle, en ajout et en lecture seulement. Voir
+[Solutions gardées](outils-heberges.md#solutions-gardées-solution).
+
+| Clé | Défaut | Rôle |
+|---|---|---|
+| `enabled` | `false` | Offre l'outil hébergé `solution` et la partie *Solutions* de la vue [*Connaissances*](tableau-de-bord.md#la-vue-connaissances) |
+| `max_per_user` | `500` | Solutions au plus par compte (ou par clé) |
+| `max_chars` | `20000` | Caractères d'une solution, tous champs confondus. À garder nettement sous `[tools].max_result_chars`, qui compte aussi le numéro et la nature des étapes : au-delà, le modèle ne relit pas les dernières |
 
 ## `[tools.clock]`
 

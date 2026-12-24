@@ -1,6 +1,6 @@
 """La mémoire persistante : le magasin (memories.py), l'outil `memory`
 (tools/memory.py), son cloisonnement par clé par /mcp et /v1/tools, et
-les routes de la section Mémoire de /ui. Sur une base temporaire."""
+les routes de la partie Mémoire de /ui. Sur une base temporaire."""
 
 import time
 
