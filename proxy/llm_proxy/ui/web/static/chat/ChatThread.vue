@@ -8,8 +8,10 @@ import { ownImage } from "./history.js";
 import { num, size } from "../lib/format.js";
 import * as Compact from "./compact.js";
 import { timeline } from "./turn.js";
+import ToolCall from "./ToolCall.vue";
 
 export default {
+  components: { ToolCall },
   props: {
     current: { type: Object, required: true },
     sentFrom: { type: Number, default: 0 },
@@ -179,17 +181,7 @@ export default {
               <div class="md" v-else v-html="part.html"></div>
             </template>
             <div class="tool-calls" v-if="seg.tools.length">
-              <details v-for="c in seg.tools" :key="c.id" class="tool" :class="c.status">
-                <summary>
-                  <i class="state"></i><b>{{ c.name }}</b>
-                  <span class="arg">{{ argSummary(c) }}</span>
-                  <span class="dim" v-if="c.status === 'writing'">écriture… {{ num(c.chars) }} car.</span>
-                  <span class="dim" v-else-if="c.status === 'running'">en cours…</span>
-                  <span class="dim" v-else-if="c.status === 'limit'">limite d'appels atteinte</span>
-                  <span class="dim" v-else-if="c.chars !== undefined">{{ num(c.chars) }} car.</span>
-                </summary>
-                <pre v-if="c.preview">{{ c.preview }}{{ c.chars > c.preview.length ? "\n…" : "" }}</pre>
-              </details>
+              <tool-call v-for="c in seg.tools" :key="c.id" :c="c" :summary="argSummary(c)"></tool-call>
             </div>
           </template>
         </template>

@@ -301,10 +301,13 @@ body:has(> #app:not([v-cloak])) > .boot { display: none; }
 .tool .state { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
 .tool.running .state, .tool.writing .state { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 .tool.error .state { background: var(--err); }
-.tool pre {
-  margin: 0; padding: 10px 12px; border-top: 1px solid var(--line); max-height: 260px; overflow: auto;
-  font: 12px/1.5 ui-monospace, SFMono-Regular, monospace; white-space: pre-wrap; color: var(--muted);
+.tool-detail { border-top: 1px solid var(--line); padding: 8px 12px 10px; max-height: 360px; overflow: auto; }
+.tool-detail p { margin: 0; font-size: 11.5px; }
+.tool-detail pre {
+  margin: 2px 0 8px; font: 12px/1.5 ui-monospace, SFMono-Regular, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted);
 }
+.tool-detail > :last-child { margin-bottom: 0; }
 .sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .sources a {
   font-size: 12px; color: var(--ink); text-decoration: none; padding: 3px 10px;

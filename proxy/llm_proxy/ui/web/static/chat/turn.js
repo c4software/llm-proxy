@@ -202,3 +202,17 @@ export function timeline(m) {
   });
   return { head: reasoning, segments };
 }
+
+/** Une carte durable placée dans le texte d'une réponse : seule sur sa ligne,
+ * ![titre](chart:<slot>). */
+export const SLOT_MARK = /^[ \t]*!\[[^\]\n]*\]\((?:chart|card):([\w.-]+)\)[ \t]*$/gm;
+
+/** Ce qu'un appel d'outil cherche, en une ligne, d'après ses arguments.
+ * @param {Record<string, any>} a */
+export function argText(a) {
+  const v = a.query || a.queries || a.url || a.urls || a.pattern || a.prompt
+    || a.path || a.command || a.code || Object.values(a)[0];
+  const s = Array.isArray(v) ? v.join(" · ") : typeof v === "string" ? v
+    : v === undefined ? "" : JSON.stringify(v);
+  return s.length > 140 ? s.slice(0, 140) + "…" : s;
+}

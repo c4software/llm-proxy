@@ -294,6 +294,11 @@ Lorsqu'il est replié, une phrase complète est affichée et actualisée au
 plus toutes les 1,8 s pendant le flux. Le nombre de tokens et la durée sont
 affichés sous la réponse.
 
+**Appel d'outil** : sa carte se déplie à tout moment. Elle montre les
+arguments, puis le début du résultat à la fin de l'appel. La carte d'un outil
+de la page paraît dès que le modèle commence à l'écrire et suit l'écriture ;
+celle d'un outil du proxy paraît à l'exécution.
+
 **Réponse en plusieurs tours d'outils** : elle s'affiche dans l'ordre où
 elle s'écrit. Pour chaque tour : son raisonnement, son texte, puis les
 appels d'outils qu'il a faits. Les outils du proxy (recherche, lecture…)

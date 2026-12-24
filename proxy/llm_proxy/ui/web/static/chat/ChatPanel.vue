@@ -66,7 +66,7 @@ import { call } from "../lib/http.js";
 import { readAttachment } from "./attachments.js";
 import { imagePrompt, oneImage } from "./images.js";
 import * as runs from "./runs.js";
-import { partialString } from "../lib/partialjson.js";
+import { callArguments, partialString } from "../lib/partialjson.js";
 import { modelCaps } from "./browser.js";
 import * as workspace from "./workspace.js";
 import * as notify from "./notify.js";
@@ -95,7 +95,7 @@ import { num, size, titleOf } from "../lib/format.js";
 import * as Compact from "./compact.js";
 import * as prompts from "../lib/prompts.js";
 import * as api from "./api.js";
-import { chipFor, recordCall, endStep, closeStep, pushStep, timeline } from "./turn.js";
+import { SLOT_MARK, argText, chipFor, recordCall, endStep, closeStep, pushStep, timeline } from "./turn.js";
 
 const ChatPanel = {
   components: { ArtifactPanel, AssetPanel, LinuxPanel, MemoryPanel, ChatHeader, ChatSettings, ChatModals,
@@ -769,7 +769,7 @@ const ChatPanel = {
                 }
               }
               got = await runs.read(run, r, live, {
-                calls, onCall: (slot) => writing(live, slot), onMemory: () => { memoryStamp.value++; },
+                calls, onCall: (slot) => writing(live, slot, calls), onMemory: () => { memoryStamp.value++; },
               }, {
                 signal: controller.signal, window: detachWindow(),
                 onRetry: (n) => { status.value = n ? `Connexion perdue : reprise de la réponse (essai ${n})…` : ""; },
@@ -893,21 +893,29 @@ const ChatPanel = {
       }
     }
 
+    /** Ce qui est écrit d'un appel, dans sa puce (dépliée, elle le montre). */
+    function note(chip, slot) {
+      Object.assign(chip, { at: Date.now(), chars: slot.arguments.length, arguments: slot.arguments });
+    }
+
     // Un appel de la page qui s'écrit encore (un artifact peut prendre des
     // minutes) : sa puce paraît dès son nom, « écriture… », et compte ce
     // qui s'écrit — mise à jour quatre fois par seconde au plus.
-    function writing(live, slot) {
+    function writing(live, slot, calls) {
       if (!slot.name || !tools.isTool(slot.name)) return;
       if (!slot.id) slot.id = "call_" + uid();
       let chip = live.tools.find((t) => t.id === slot.id);
       if (!chip) {
         live.tools.push({ id: slot.id, name: slot.name, arguments: "", status: "writing", chars: 0, at: 0 });
         chip = live.tools[live.tools.length - 1];
+        // L'appel précédent est écrit en entier : sa puce aussi.
+        for (const s of calls) {
+          const other = s !== slot && live.tools.find((t) => t.id === s.id && t.status === "writing");
+          if (other) note(other, s);
+        }
       }
-      const now = Date.now();
-      if (chip.status !== "writing" || now - chip.at < 250) return;
-      chip.at = now;
-      chip.chars = slot.arguments.length;
+      if (chip.status !== "writing" || Date.now() - chip.at < 250) return;
+      note(chip, slot);
       // Le titre (ou le nom, le chemin) : au début des arguments.
       if (!chip.label) {
         const head = slot.arguments.slice(0, 2000);
@@ -1200,7 +1208,6 @@ const ChatPanel = {
     // placent (un graphique interactif : celles à `slot` et à composant).
     // Le modèle en place une en écrivant, sur une ligne seule,
     // ![titre](chart:<slot>) ; une carte qu'il ne place pas va en tête.
-    const SLOT_MARK = /^[ \t]*!\[[^\]\n]*\]\((?:chart|card):([\w.-]+)\)[ \t]*$/gm;
     const slotted = (m) => (m.kept || []).filter((k) => k.slot && tools.keptComponent(k));
     // `src` : le texte d'un segment de la chronologie (le `k`-ième, qui
     // commence à `start` dans m.content) ; une carte n'est placée qu'à son
@@ -1363,10 +1370,9 @@ const ChatPanel = {
     // Ce que l'appel d'outil cherchait, en une ligne.
     function argSummary(t) {
       if (t.status === "writing") return t.label || "";
-      let a = {};
-      try { a = JSON.parse(t.arguments || "{}"); } catch { return t.arguments; }
+      const a = callArguments(t.arguments);
       // Les outils de la page : ce qui les distingue, lisible (leur `summary`).
-      if (tools.isTool(t.name)) return tools.summary(t.name, a);
+      if (tools.isTool(t.name)) return tools.summary(t.name, a) || a.arguments || "";
       // La mémoire : la commande et le fichier, pas le texte écrit.
       if (t.name === "memory" && a.command) {
         return [a.command, a.path || a.old_path, a.new_path ? "→ " + a.new_path : ""]
@@ -1376,11 +1382,7 @@ const ChatPanel = {
       if (t.name === "solution" && a.command) {
         return [a.command, a.title || a.query || a.id].filter(Boolean).join(" ");
       }
-      const v = a.query || a.queries || a.url || a.urls || a.pattern || a.prompt
-        || a.path || a.command || a.code || Object.values(a)[0];
-      const s = Array.isArray(v) ? v.join(" · ") : typeof v === "string" ? v
-        : v === undefined ? "" : JSON.stringify(v);
-      return s.length > 140 ? s.slice(0, 140) + "…" : s;
+      return argText(a);
     }
 
     const when = S.when;
