@@ -36,6 +36,7 @@
 import * as Vue from "vue";
 import * as sqlbase from "./sqlbase.js";
 import { vendorFetch, vendorUrl } from "./vendor.js";
+import { uuid } from "../../../lib/uuid.js";
 
 /** L'état montré par le panneau et l'outil.
  * status : off | loading (téléchargement) | starting | ready | failed */
@@ -152,7 +153,7 @@ function fail(/** @type {string} */ error) {
 function call(method, ...args) {
   return new Promise((resolve, reject) => {
     if (!worker || vm.status !== "ready") { reject(new Error("la VM n'est pas démarrée")); return; }
-    const id = crypto.randomUUID();
+    const id = uuid();
     calls.set(id, { resolve, reject });
     worker.postMessage({ op: "call", id, method, args });
   });
@@ -355,7 +356,7 @@ export function exec(conv, script, opts) {
       if (typed.length > MAX_TYPED || typed.includes("\t")) return { ...(await call("exec", script, opts)), long: true };
       // Les fichiers fournis et le repère de /out d'abord, par le canal ; puis
       // la commande, tapée ; puis ce qu'elle a écrit sous /out depuis le repère.
-      const mark = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+      const mark = uuid().replace(/-/g, "").slice(0, 12);
       await call("exec", ":", { timeout: 60, inputs: opts.inputs || [], mark });
       vm.typing = true;
       let r;

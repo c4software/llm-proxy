@@ -7,6 +7,7 @@
 // son geste) et laisse une CARTE DURABLE, pour relire ou arrêter.
 import { TOOL, FAMILY, PageTool, defineFamily, failure } from "../contract.js";
 import * as voice from "../../voice/index.js";
+import { uuid } from "../../../lib/uuid.js";
 
 /** @typedef {import("../contract.js").Kept} Kept */
 
@@ -30,7 +31,7 @@ class Speak extends PageTool {
     const text = String(args.text || "").replace(/[*_#`>]/g, "").trim().slice(0, this.settings.max_text);
     if (!text) return failure("`text` attendu.");
     const lang = String(args.lang || navigator.language || "fr-FR");
-    const ref = crypto.randomUUID();
+    const ref = uuid();
     say(ref, text, lang);
     return { result: `Lu à voix haute (${text.length} caractères) ; une carte sous la réponse permet de le relire.`,
              keep: { ref, text, lang } };

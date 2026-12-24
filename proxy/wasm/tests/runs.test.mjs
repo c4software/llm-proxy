@@ -112,3 +112,14 @@ test("ni l'arrêt, ni une erreur de la page, ni une coupure au-delà de la garde
     assert.deepEqual(f.asked, [], "aucun rebranchement");
   } finally { f.restore(); }
 });
+
+test("un identifiant se tire aussi hors HTTPS, où crypto.randomUUID n'existe pas", () => {
+  const native = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(crypto), "randomUUID");
+  delete Object.getPrototypeOf(crypto).randomUUID;
+  try {
+    assert.equal(crypto.randomUUID, undefined);
+    const ids = Array.from({ length: 50 }, () => runs.newRun());
+    for (const id of ids) assert.match(id, /^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$/);
+    assert.equal(new Set(ids).size, ids.length);
+  } finally { Object.defineProperty(Object.getPrototypeOf(crypto), "randomUUID", native); }
+});

@@ -11,6 +11,7 @@
 import * as Vue from "vue";
 import { TOOL, FAMILY, PageTool, defineFamily, refused, failure } from "../contract.js";
 import { show } from "../../notify.js";
+import { uuid } from "../../../lib/uuid.js";
 
 /** @typedef {import("../contract.js").Card} Card */
 /** @typedef {import("../contract.js").Kept} Kept */
@@ -41,7 +42,7 @@ function send(args, maxDelay) {
   }
   const body = String(args.body || "").slice(0, 300);
   const delay = Math.max(0, Math.min(maxDelay, Number(args.delay_minutes) || 0));
-  const ref = crypto.randomUUID();
+  const ref = uuid();
   if (!delay) {
     show(title, body);
     return { result: "Notification envoyée.", keep: { ref, title, body, at: 0 } };
@@ -193,7 +194,7 @@ class Wakeup extends PageTool {
     // Un seul réveil armé par conversation : celui-ci remplace le précédent.
     const replaced = supersede(ctx);
     const at = Date.now() + Math.round(delay * 60_000);
-    const keep = { ref: crypto.randomUUID(), conv: ctx.conv.id, prompt,
+    const keep = { ref: uuid(), conv: ctx.conv.id, prompt,
                    reason: String(args.reason || "").trim().slice(0, 200), at, chain: chain + 1 };
     arm(keep);
     return { result: `Wake-up scheduled for ${hour(at)} (in ${delay} min), if the page stays open`

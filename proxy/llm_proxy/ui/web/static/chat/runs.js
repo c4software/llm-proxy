@@ -23,11 +23,12 @@
   stop(run)                  l'arrêt : fermer la connexion n'arrête rien
 */
 import { readStream } from "./stream.js";
+import { uuid } from "../lib/uuid.js";
 
 const BASE = "/ui/chat/runs/";
 const MAX_DELAY = 15_000;
 
-export const newRun = () => crypto.randomUUID().replace(/-/g, "");
+export const newRun = () => uuid().replace(/-/g, "");
 
 /** Un fetch dont l'échec réseau est marqué `network` (l'arrêt ne l'est pas).
  * @param {string} url @param {RequestInit} [init] */

@@ -85,6 +85,7 @@ import * as sql from "./sandbox/sql.js";
 import * as postgres from "./sandbox/postgres.js";
 import * as linux from "./sandbox/linux.js";
 import * as programs from "./sandbox/programs.js";
+import { uuid } from "../../lib/uuid.js";
 
 export { TOOL, FAMILY, failure } from "./contract.js";
 
@@ -345,7 +346,7 @@ function keep(name, got, ctx) {
   if (!got || !got.keep || !ctx.live) return;
   const list = ctx.live.kept || (ctx.live.kept = []);
   for (const k of Array.isArray(got.keep) ? got.keep : [got.keep]) {
-    list.push({ id: "kept_" + crypto.randomUUID(), name, ...k });
+    list.push({ id: "kept_" + uuid(), name, ...k });
   }
 }
 

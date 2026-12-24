@@ -28,6 +28,13 @@ test("un composant .vue ne s'exporte que par défaut", () => {
   }
 });
 
+test("la page servie en HTTP : aucun module n'appelle crypto.randomUUID (lib/uuid.js)", () => {
+  const files = readdirSync(STATIC, { recursive: true })
+    .filter((f) => /\.(js|vue)$/.test(f) && !f.startsWith("vendor"));
+  const callers = files.filter((f) => /\brandomUUID\s*\(/.test(readFileSync(join(STATIC, f), "utf8")));
+  assert.deepEqual(callers, []);
+});
+
 test("le Vue de la page compile un gabarit texte (la carte d'une extension)", async () => {
   // `vue` tel que le build de la page le résout (vite.config.mjs), depuis
   // son entrée — pas celui que Node trouverait.

@@ -4,6 +4,7 @@
 // qui survit à la page, contrairement à un rappel.
 import { TOOL, FAMILY, PageTool, defineFamily, failure } from "../contract.js";
 import { saveFile } from "../page/save.js";
+import { uuid } from "../../../lib/uuid.js";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const pad = (n) => String(n).padStart(2, "0");
@@ -22,7 +23,7 @@ function event(args, ctx) {
   if (!title || !start) return failure("`title` et `start` attendus.");
   const allDay = DAY.test(start);
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//llm-proxy//chat//FR", "BEGIN:VEVENT",
-    `UID:${crypto.randomUUID()}@llm-proxy`, `DTSTAMP:${utc(new Date())}`, `SUMMARY:${text(title)}`];
+    `UID:${uuid()}@llm-proxy`, `DTSTAMP:${utc(new Date())}`, `SUMMARY:${text(title)}`];
   if (allDay) {
     const next = new Date(start + "T12:00");
     const endDay = args.end && DAY.test(args.end) ? new Date(args.end + "T12:00") : next;

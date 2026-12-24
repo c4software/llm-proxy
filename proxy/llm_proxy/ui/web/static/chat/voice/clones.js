@@ -15,6 +15,7 @@
 import * as Vue from "vue";
 import { base64 } from "./audio.js";
 import { call } from "../../lib/http.js";
+import { uuid } from "../../lib/uuid.js";
 
 const BASE = "/ui/voices/";
 
@@ -42,7 +43,7 @@ export function load() {
 /** @param {Omit<Clone, "id" | "created"> & {wav: Blob}} v @returns {Promise<Clone>} */
 export async function add(v) {
   const { wav: blob, ...meta } = v;
-  const id = crypto.randomUUID();
+  const id = uuid();
   const clone = await call("PUT", BASE + id, { ...meta, data: "data:audio/wav;base64," + await base64(blob) });
   blobs.set(id, Promise.resolve(blob));
   clones.value = [...clones.value, clone];

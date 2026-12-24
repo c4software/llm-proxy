@@ -21,6 +21,7 @@
 */
 import * as Vue from "vue";
 import { vendorFetch } from "./tools/sandbox/vendor.js";
+import { uuid } from "../lib/uuid.js";
 const WAIT_LOAD = 8_000;        // ms pour que le panneau charge l'artifact
 const WAIT_REPLY = 20_000;      // ms d'une demande (une capture, un script)
 
@@ -98,7 +99,7 @@ function ready(id, version) {
 export async function call(id, version, op, payload = {}) {
   if (op === "shot") payload = { ...payload, lib: await loadCaptureLib() };
   const { frame, version: got } = await ready(id, version);
-  const ask = crypto.randomUUID();
+  const ask = uuid();
   busy.value = id;
   try {
     return await new Promise((resolve, reject) => {
