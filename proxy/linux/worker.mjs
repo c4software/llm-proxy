@@ -15,7 +15,8 @@
 
 const DISK_SIZE = 4 * 2 ** 30;       // octets ; seuls les blocs écrits sont gardés
 // Les méthodes du pilote que la page appelle.
-const CALLS = new Set(["open", "sync", "exec", "typeExec", "readFiles", "writeFile", "archive", "restore", "empty", "remove", "folder"]);
+const CALLS = new Set(["open", "sync", "exec", "typeExec", "readFiles", "writeFile", "archive", "restore", "empty", "remove", "folder",
+                       "ports", "http"]);
 
 let vm = null, ready = false, early = "";   // les frappes d'avant le démarrage
 let size = { cols: 80, rows: 24 };           // la dernière taille du terminal
@@ -101,11 +102,12 @@ onmessage = async ({ data: d }) => {
     if (ready && vm.console.idle()) vm.redraw();
   } else if (d.op === "call" && CALLS.has(d.method)) {
     try {
-      // La réponse : des octets → {log}, des fichiers (readFiles) → {outputs}.
+      // La réponse : des octets → {log}, des fichiers (readFiles) → {outputs} ;
+      // une réponse de serveur (http) porte les siens dans `body`.
       const r = await vm[d.method](...d.args);
       const value = r instanceof Uint8Array ? { log: r } : Array.isArray(r) ? { outputs: r } : r || {};
       postMessage({ op: "reply", id: d.id, ok: true, value },
-                  [...(value.log ? [value.log.buffer] : []), ...(value.outputs || []).map((f) => f.bytes.buffer)]);
+                  [...[value.log, value.body].filter(Boolean).map((b) => b.buffer), ...(value.outputs || []).map((f) => f.bytes.buffer)]);
     } catch (e) {
       postMessage({ op: "reply", id: d.id, ok: false, error: String((e && e.message) || e) });
     }

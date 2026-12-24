@@ -215,6 +215,9 @@ obtenir de privilèges supplémentaires.
 - **Artifacts** : la politique de contenu est appliquée avant le contenu.
   La capture rendue par un artifact n'est conservée que si elle est en
   base64, au format JPEG ou PNG et dans les limites définies.
+- **Aperçu d'une appli de la VM Linux** : même cadre et même politique qu'un
+  artifact. Le cadre ne joint que des serveurs de la VM, par des messages que
+  la page n'accepte que de lui ([La VM Linux](linux.md#aperçu-dune-appli-web)).
 
 ## Outils hébergés et exécution de code
 

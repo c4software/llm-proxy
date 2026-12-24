@@ -31,6 +31,10 @@
 //
 // Tout ce qui touche /work passe par une FILE : un appel à la fois, et
 // open() attend son tour — un script ne change pas de dossier en route.
+//   vm.ports()                         les ports où un serveur écoute → {ports}
+//   vm.http(port, chemin, {method, headers, body})
+//                                      une requête à ce serveur, hors de la
+//                                      file → {status, port, path, headers, body}
 //   vm.onConsole(fn), vm.type(octets)  le terminal de l'utilisateur
 //   vm.onNote(fn)                      un incident à montrer (terminal perdu)
 //   vm.resize(cols, rows), vm.redraw()
@@ -45,12 +49,30 @@ const FOLDER = "/folder";            // le dossier ouvert, en lecture seule
 const BOOT_MS = 120_000;             // le démarrage de l'invité, au plus
 const PROMPT_MS = 20_000;            // la première invite d'un terminal neuf, au plus
 const SYNC_MS = 20_000;              // les écritures jusqu'au disque, au plus
+const HTTP_S = 30;                   // la réponse d'un serveur de l'invité, au plus
+const MAX_HTTP = 20_000_000;         // octets de cette réponse
 const MAX_CAPTURE = 2_000_000;       // caractères gardés d'une commande tapée
 
 // Un nom pour sh, entre apostrophes.
 export const quote = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 const nonce = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(36)).join("").slice(0, 12);
 const text = (b) => new TextDecoder().decode(b).trim();
+
+// Une requête à un serveur de l'invité : les arguments de curl, dont toute
+// connexion va à localhost, même par une redirection. Des cookies, ne sont
+// repris que ceux que la requête a changés : deux requêtes simultanées
+// gardent chacune les siens. Sur stderr : statut, adresse atteinte et
+// en-têtes.
+const CURL = `j=/run/preview-cookies; t=$(mktemp "$j.XXXXXX"); trap 'rm -f "$t"*' EXIT; touch "$j" "$t.n"; cp "$j" "$t"
+curl -sSg --follow --compressed --connect-to ::localhost: --max-time ${HTTP_S} --max-filesize ${MAX_HTTP} -b "$t" -c "$t.n" \
+  -w '%{stderr}\n%{http_code} %{url_effective}\n%{header_json}' "$@"; c=$?
+[ ! -s "$t.n" ] || { flock 9; awk -F'\t' '{ k = $1 FS $3 FS $6 }
+  f == 1 { was[k] = $0; next } f == 2 { now[k] = $0; next } was[k] == now[k]
+  END { for (k in now) if (now[k] != was[k]) print now[k] }' f=1 "$t" f=2 "$t.n" f=3 "$j" > "$t.j" && mv "$t.j" "$j"; } 9> "$j.lock"
+exit $c`;
+const HEADER = /^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$/;
+// Ceux que curl pose lui-même.
+const OWN_HEADERS = /^(host|content-length|connection|cookie|accept-encoding|expect)$/i;
 
 export async function createVM(UK, { kernel, distro, disks = [], net, memoryMiB, tz }) {
   const k = await UK.createKernel({ kernel, distro, disks, ...(net ? { net } : {}), ...(memoryMiB ? { memoryMiB } : {}) });
@@ -206,8 +228,8 @@ class VM {
 
   // Un programme de l'invité, en root, hors de /work : {stdout, stderr,
   // exitCode} en octets.
-  async sh(script, { input, ms = 300_000, maxBuffer = 256e6 } = {}) {
-    const r = await this.kernel.exec("sh", ["-c", script], { ...ROOT, cwd: "/", input, encoding: "buffer", maxBuffer,
+  async sh(script, { args = [], input, ms = 300_000, maxBuffer = 256e6 } = {}) {
+    const r = await this.kernel.exec("sh", ["-c", script, "sh", ...args], { ...ROOT, cwd: "/", input, encoding: "buffer", maxBuffer,
                                                             timeout: BOOT_MS, signal: AbortSignal.timeout(ms) });
     return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode ?? 128 + (r.signal || 9) };
   }
@@ -427,6 +449,32 @@ class VM {
     const c = con.capture;
     con.capture = null;
     return { running: true, log: enc.encode(plain(c && c.started ? con.text.slice(c.from) : "")) };
+  }
+
+  // Les ports TCP où un serveur de l'invité écoute.
+  async ports() {
+    const lines = text(await this.must("netstat -ltn")).matchAll(/^tcp\S*\s+\d+\s+\d+\s+\S+:(\d+)\s/gm);
+    return { ports: [...new Set([...lines].map((m) => +m[1]))].sort((a, b) => a - b) };
+  }
+
+  // Une requête à un serveur de l'invité, réseau coupé compris, hors de la
+  // file : une commande peut tourner. Par le curl de l'invité, qui suit les
+  // redirections et tient les cookies ; de kernel.fetch(), un navigateur
+  // retirerait les Set-Cookie. `port`, `path` : ceux de la page atteinte.
+  async http(port, path, { method = "GET", headers = [], body = null } = {}) {
+    const args = [["expect", ""], ["content-type", ""], ...headers].filter(([n], i) => i < 2 || (HEADER.test(n) && !OWN_HEADERS.test(n)))
+      .flatMap(([n, v]) => ["-H", `${n}: ${String(v).replace(/[\r\n]+/g, " ")}`]);
+    if (!HEADER.test(method)) throw new Error(`méthode « ${method} »`);
+    const input = body instanceof ArrayBuffer ? new Uint8Array(body)
+      : ArrayBuffer.isView(body) ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength) : undefined;
+    if (method === "HEAD") args.push("-I", "-o", "/dev/null");
+    else if (method !== "GET") args.push("--data-binary", "@-", ...(method === "POST" ? [] : ["-X", method]));
+    const r = await this.sh(CURL, { args: [...args, "--", `http://localhost:${+port}/${String(path).replace(/^\/+/, "")}`], input,
+                                    ms: (HTTP_S + 5) * 1000 });
+    const end = text(r.stderr), at = end.match(/^(\d{3}) (\S+)\n(\{[^]*)$/m);
+    if (r.exitCode || !at) throw new Error(end.split("\n")[0].replace(/^curl: \(\d+\) /, "") || `curl : code ${r.exitCode}`);
+    return { status: +at[1], port: +new URL(at[2]).port || 80, path: at[2].replace(/^\w+:\/\/[^/?#]+/, "") || "/", body: r.stdout,
+             headers: Object.entries(JSON.parse(at[3])).flatMap(([n, all]) => all.map((v) => [n, v])) };
   }
 
   // Les écritures de l'invité, jusqu'au disque (IndexedDB dans la page) : la

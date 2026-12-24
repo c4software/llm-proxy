@@ -52,6 +52,7 @@ bash exécuté en root dans `/work`, sur la même machine que celle du modèle.
 
 | Bouton | Effet |
 |---|---|
+| Aperçu | une appli web qui tourne dans la VM, à la place du terminal ([ci-dessous](#aperçu-dune-appli-web)) |
 | Télécharger | `/work` en `work.tar.gz` |
 | Réseau | ouvrir ou couper le réseau de la VM pour cette conversation (ci-dessous) ; la VM redémarre ; absent sans relais pour le compte |
 | Redémarrer | la VM redémarre ; la machine est gardée |
@@ -176,6 +177,28 @@ Celles déjà copiées sont notées à côté du dossier de la conversation, dan
 copié, pour ne pas écraser un fichier modifié : le panneau le signale, et
 *Repartir de zéro* les remet toutes.
 
+## Aperçu d'une appli web
+
+Un serveur lancé dans la VM, par le modèle ou dans le terminal
+(`python3 -m http.server 8000`, `python3 app.py`…), se consulte par le bouton
+**Aperçu** du panneau, même **réseau coupé** ; ouvert avant le serveur, il
+l'attend. Une barre d'adresse choisit le port, parmi ceux où un serveur
+écoute, et la page ; son bouton recharge les deux.
+
+- **Isolée comme un artifact** : la page de l'appli est dans un cadre sans
+  accès à celle du proxy ni à la session, sous la même
+  [politique de contenu](chat.md#artifacts). Elle ne joint que des serveurs de
+  la VM ; scripts et styles des CDN autorisés aux artifacts se chargent aussi.
+- **Fonctionnent** : liens, formulaires (envoi de fichiers compris),
+  redirections, cookies, `fetch` et `XMLHttpRequest`, images, une API sur un
+  autre port de `localhost`. Les cookies vivent jusqu'au redémarrage de la VM,
+  `localStorage` jusqu'à la fermeture de l'aperçu.
+- **Ne fonctionnent pas** : WebSocket et flux d'événements, `XMLHttpRequest`
+  synchrone, modules qui en importent d'autres par fichier (le serveur de
+  développement de Vite), navigation par `location` ou `history`,
+  `document.cookie`, vidéo et son.
+- **Bornes** : une réponse fait au plus 20 Mo et arrive en 30 s.
+
 ## Le réseau
 
 Le réseau est coupé par défaut : la VM n'a pas de carte réseau. Le bouton
@@ -276,7 +299,8 @@ page (chat)                                 Worker (vendor/linux/worker.js)
 run_shell ──► linuxvm.js ──postMessage──►  SDK unkernel + vm.js (le pilote)
 LinuxPanel ─┘   │                            │  exec() : les scripts du modèle
                 ▼                            │  pty    : le bash du terminal
-           xterm.js (le terminal)            ▼
+           xterm.js (le terminal)            │  http() : les serveurs (aperçu)
+           preview.js (l'aperçu)             ▼
                                         noyau Linux (unkernel.wasm)
                                           ├─ linux.erofs   lu par plages (HTTP)
                                           └─ disque de données (IndexedDB)
@@ -296,6 +320,11 @@ LinuxPanel ─┘   │                            │  exec() : les scripts du 
     (`spawn` du SDK), root, dans `/work` ; relancé s'il se termine ;
   - le modèle passe par des programmes sur des tubes (`exec` du SDK) :
     l'entrée, la sortie et le code de sortie, invisibles dans le terminal.
+
+- **L'aperçu** passe par un pont : le cadre demande à la page, par message,
+  ce que l'appli demande à son serveur ; le pilote l'obtient par le `curl` de
+  l'invité, qui suit les redirections et garde les cookies
+  (`/run/preview-cookies`), pendant qu'une commande tourne au besoin.
 
 Un appel `run_shell` suit les étapes suivantes (`vm.mjs`) :
 
@@ -335,7 +364,7 @@ Hors Docker, la page sert la VM lorsque `vendor/linux/` existe. Sinon,
 |---|---|
 | `linux-tree` (depuis l'étape `wasm`, où unkernel est installé) | `node /linux/tree.mjs` démarre sous Node l'Alpine publiée avec unkernel, avec le réseau de l'hôte. Dans l'invité, elle copie sa racine, y installe `LINUX_PACKAGES` avec les dépôts `main` et `community` d'Alpine (`apk --root` : les scripts des paquets s'exécutent, l'architecture est la même ; c'est ainsi que le build d'unkernel ajoute ses propres paquets), retire pages de manuel, documentation, cache apk et tests Python, ajoute la configuration de `proxy/linux/guest/` et l'identifiant de l'image, puis exporte l'arborescence (`tree.tar`) et la liste des paquets. |
 | `linux-erofs` (`alpine:3.24.2`) | Compile erofs-utils 1.9.4 (la version de l'outillage d'unkernel) avec zstd, dont celui d'Alpine est dépourvu, et crée `linux.erofs` (zstd niveau 19, jusqu'à 256 Ko compressés d'un tenant), étiquetée `kwroot` comme l'attend l'initramfs d'unkernel. |
-| `linux` (depuis l'étape `wasm`) | `node /linux/image.mjs` démarre l'image avec le pilote, sur un disque de données neuf tiré du modèle du noyau, puis **la vérifie** : un script exécute `python3`, lit un fichier fourni et écrit dans `/out` ; une commande tapée dans le terminal rend son code de sortie ; `/folder` se lit et ne s'écrit pas ; les outils annoncés au modèle (`tcc`, pandas, Excel, graphique, PDF…) tournent, pour ceux que l'image contient ; après un redémarrage, le fichier de `/out` est toujours là. En cas d'échec, le build échoue. Il produit `vendor/linux/`. |
+| `linux` (depuis l'étape `wasm`) | `node /linux/image.mjs` démarre l'image avec le pilote, sur un disque de données neuf tiré du modèle du noyau, puis **la vérifie** : un script exécute `python3`, lit un fichier fourni et écrit dans `/out` ; une commande tapée dans le terminal rend son code de sortie ; `/folder` se lit et ne s'écrit pas ; les outils annoncés au modèle (`tcc`, pandas, Excel, graphique, PDF…) tournent, pour ceux que l'image contient ; un serveur de l'invité répond (redirection, cookie) pendant qu'une commande tourne ; après un redémarrage, le fichier de `/out` est toujours là. En cas d'échec, le build échoue. Il produit `vendor/linux/`. |
 | `linux-vendor` | Exporte uniquement les fichiers de la VM pour `build.sh` (`--output`). |
 
 ### Les fichiers produits (`vendor/linux/`)

@@ -20,7 +20,8 @@ import { vendorUrl } from "./tools/sandbox/vendor.js";
 const CDN = "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com";
 const CSP = `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${CDN}; `
   + `style-src 'unsafe-inline' ${CDN} https://fonts.googleapis.com; `
-  + `font-src data: ${CDN} https://fonts.gstatic.com; img-src data: blob:; media-src data: blob:`;
+  + `font-src data: ${CDN} https://fonts.gstatic.com; img-src data: blob:; media-src data: blob:; `
+  + "connect-src blob:; form-action 'none'";
 // Réseau ouvert par l'utilisateur : tout site, mais toujours pas de
 // formulaire (le cadre reste isolé de la page).
 const OPEN_CSP = "default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; form-action 'none'";
@@ -196,9 +197,11 @@ export function loadHighlighter() {
   return highlighter;
 }
 
-export function artifactDoc(version, { network = false, debug = false, hl = null } = {}) {
+/** Le document d'un artifact ; `head` : ce que la page met avant lui.
+ * @param {any} version @param {{network?: boolean, debug?: boolean, hl?: any, head?: string}} [opts] */
+export function artifactDoc(version, { network = false, debug = false, hl = null, head = "" } = {}) {
   const { type, content } = version;
-  const META = meta(network ? OPEN_CSP : CSP) + (debug ? BRIDGE : "");
+  const META = meta(network ? OPEN_CSP : CSP) + (debug ? BRIDGE : "") + head;
   if (type === "html") {
     // La politique TOUJOURS en premier, avant le moindre octet de
     // l'artifact : chercher son <head> ne suffit pas (`<header>`, un
@@ -239,6 +242,20 @@ function resolveIn(from, href) {
   return parts.join("/");
 }
 
+const ATTR = /\s([^\s=>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+const attrs = (tag) => [...tag.matchAll(ATTR)].map((m) => ({ name: m[1].toLowerCase(), raw: m[0], value: m[2] ?? m[3] ?? m[4] ?? "" }));
+const valueOf = (a, name) => (a.find((x) => x.name === name) || {}).value || "";
+const LINK = /<link\b[^>]*>/gi, SCRIPT = /<script\b([^>]*)>\s*<\/script>/gi;
+// Le lien d'une balise <link> : sa feuille de style, ou « ».
+const sheetOf = (tag) => { const a = attrs(tag.slice(5)); return /\bstylesheet\b/i.test(valueOf(a, "rel")) ? valueOf(a, "href") : ""; };
+
+/** Les fichiers que projectDoc met en ligne dans la page `html` de chemin
+ * `path` : ses feuilles de style et ses scripts. @param {string} html @param {string} path */
+export function linkedFiles(html, path) {
+  const hrefs = [...[...html.matchAll(LINK)].map((m) => sheetOf(m[0])), ...[...html.matchAll(SCRIPT)].map((m) => valueOf(attrs(m[1]), "src"))];
+  return [...new Set(hrefs.map((h) => h && resolveIn(path, h)).filter(Boolean))];
+}
+
 /** L'APERÇU d'un fichier HTML du projet : ses feuilles de style et scripts
  * qui sont des fichiers du projet, mis en ligne ; le reste tel quel (une
  * URL, un `import` de module, une image du projet ne sont pas résolus).
@@ -248,24 +265,20 @@ function resolveIn(from, href) {
  * @param {any} version @param {string} path @param {object} [opts] */
 export function projectDoc(version, path, opts = {}) {
   const files = new Map(version.files.map((f) => [f.path, f.content]));
-  const fileAt = (href) => { const p = resolveIn(path, href); return p === null ? undefined : files.get(p); };
-  const ATTR = /\s([^\s=>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
-  const attrs = (tag) => [...tag.matchAll(ATTR)].map((m) => ({ name: m[1].toLowerCase(), raw: m[0], value: m[2] ?? m[3] ?? m[4] ?? "" }));
+  const fileAt = (href) => { const p = href ? resolveIn(path, href) : null; return p === null ? undefined : files.get(p); };
   // Ce qui fermerait la balise (`</style`, `</script`, casse gardée) ou
   // ouvrirait un commentaire dans un script, échappé.
   const inStyle = (css) => css.replace(/<\/(style)/gi, "<\\/$1");
   const inScript = (js) => js.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
   const deferred = [];
   let html = (files.get(path) || "")
-    .replace(/<link\b[^>]*>/gi, (tag) => {
-      const a = attrs(tag.slice(5));
-      const css = a.some((x) => x.name === "rel" && /\bstylesheet\b/i.test(x.value))
-        ? fileAt((a.find((x) => x.name === "href") || {}).value || "") : undefined;
+    .replace(LINK, (tag) => {
+      const css = fileAt(sheetOf(tag));
       return css === undefined ? tag : `<style>${inStyle(css)}</style>`;
     })
-    .replace(/<script\b([^>]*)>\s*<\/script>/gi, (tag, inner) => {
+    .replace(SCRIPT, (tag, inner) => {
       const a = attrs(inner);
-      const js = fileAt((a.find((x) => x.name === "src") || {}).value || "");
+      const js = fileAt(valueOf(a, "src"));
       if (js === undefined) return tag;
       const module = a.some((x) => x.name === "type" && /^module$/i.test(x.value));
       const later = !module && a.some((x) => x.name === "defer" || x.name === "async");

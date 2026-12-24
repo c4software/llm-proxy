@@ -211,6 +211,13 @@
 /* Le terminal Linux : l'élément xterm.js de linuxvm.js, posé dans .linux-term. */
 .linux-term { flex: 1; min-height: 0; padding: 6px 2px 2px 8px; background: var(--panel); overflow: hidden; }
 .linux-xterm { overflow: hidden; }
+/* L'aperçu d'une appli de la VM : son adresse, au-dessus du cadre. */
+.linux-address { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.linux-address input { flex: 1; min-width: 0; }
+.linux-address input, .linux-address select {
+  font: 13px ui-monospace, SFMono-Regular, monospace; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
+}
 .linux-note {
   margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted);
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;

@@ -154,6 +154,47 @@ async function vendor(guestArg, outArg) {
   if (!(await vm.readFiles("/work/big", { maxSize: 1000 }).then(() => false, (e) => /plus de 1000 octets/.test(e.message)))) {
     fail("un fichier trop gros n'est pas refusé");
   }
+  // Un serveur de l'invité, joint pendant qu'une commande tourne : la
+  // redirection suivie, son cookie gardé pour la requête suivante, ceux de
+  // deux requêtes simultanées aussi ; jamais hors de la machine.
+  await vm.writeFile("/work/srv.py", new TextEncoder().encode(`import http.server, threading
+both = threading.Barrier(2, timeout=20)
+class H(http.server.BaseHTTPRequestHandler):
+    def answer(s, code, body=b"", **h):
+        s.send_response(code)
+        for k, v in h.items(): s.send_header(k.replace("_", "-"), v)
+        s.send_header("content-length", str(len(body))); s.end_headers(); s.wfile.write(body)
+    def do_GET(s):
+        if s.path in ("/c1", "/c2"): both.wait(); return s.answer(200, set_cookie=f"{s.path[1:]}=1")
+        if s.path == "/oubli": return s.answer(200, set_cookie="c1=; Max-Age=0")
+        if s.path == "/ailleurs": return s.answer(302, location="https://exemple.invalid/")
+        s.answer(200, f"{s.path} {s.headers['cookie']}".encode(), x_essai="oui")
+    def do_POST(s):
+        got = s.rfile.read(int(s.headers["content-length"])).decode()
+        s.answer(303, location="/lu", set_cookie=f"recu={got}-{s.headers['x-jeton']}; HttpOnly")
+    do_DELETE = do_POST
+http.server.ThreadingHTTPServer(("127.0.0.1", 8123), H).serve_forever()
+`));
+  await vm.exec("(setsid python3 srv.py >/dev/null 2>&1 &); for i in $(seq 100); do netstat -ltn | grep -q :8123 && break; sleep .1; done", { timeout: 30 });
+  if (!(await vm.ports()).ports.includes(8123)) fail("ports : le serveur de l'invité n'est pas vu");
+  let over = false;
+  const busy = vm.exec("sleep 2", { timeout: 30 }).then(() => { over = true; });
+  const told = async (...request) => { const a = await vm.http(8123, ...request); return [a.status, a.path, new TextDecoder().decode(a.body), new Headers(a.headers).get("x-essai")].join(" | "); };
+  const answers = [await told("/a?b=1")];
+  for (const method of ["POST", "DELETE"]) answers.push(await told("/x", { method, headers: [["x-jeton", method]], body: new TextEncoder().encode("un") }));
+  answers.push(await told("/b"));
+  if (over || answers.join("\n") !== "200 | /a?b=1 | /a?b=1 None | oui\n200 | /lu | /lu recu=un-POST | oui\n200 | /lu | /lu recu=un-DELETE | oui\n200 | /b | /b recu=un-DELETE | oui") {
+    fail(`http : ${over ? "attend la commande en cours" : JSON.stringify(answers)}`);
+  }
+  await busy;
+  for (const [port, path] of [[8124, "/"], [8123, "/ailleurs"]]) {
+    if (!(await vm.http(port, path).then(() => false, () => true))) fail(`http : pas d'erreur pour ${port}${path}`);
+  }
+  await Promise.all([vm.http(8123, "/c1"), vm.http(8123, "/c2")]);
+  const jar = [await told("/d")];
+  await vm.http(8123, "/oubli");
+  jar.push(await told("/d"));
+  if (jar.join("\n") !== "200 | /d | /d recu=un-DELETE; c1=1; c2=1 | oui\n200 | /d | /d recu=un-DELETE; c2=1 | oui") fail(`http, cookies : ${JSON.stringify(jar)}`);
   // Le dossier ouvert : lu sous /folder, jamais écrit ; un autre prend sa
   // place aussitôt, même démonté entre-temps ; fermé, plus rien ne s'y lit.
   const opened = (text) => vm.folder(new Map([["src/a.txt", new File([text], "a.txt", { lastModified: 1e12 })]]));

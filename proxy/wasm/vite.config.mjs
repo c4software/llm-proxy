@@ -64,7 +64,8 @@ export default defineConfig(({ mode }) => ({
     strictPort: true,
     fs: { allow: [ROOT, here(".")] },
     proxy: {
-      "^/ui(?!/static/)": { target: PROXY, changeOrigin: true, ws: true },
+      // vendor/, déjà construit : servi tel quel, et à ses adresses à empreinte.
+      "^/ui(?!/static/(?!vendor/))": { target: PROXY, changeOrigin: true, ws: true },
       "/v1": { target: PROXY, changeOrigin: true },
       "/hooks": { target: PROXY, changeOrigin: true },
       "/share": { target: PROXY, changeOrigin: true },

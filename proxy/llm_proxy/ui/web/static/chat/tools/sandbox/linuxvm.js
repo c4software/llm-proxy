@@ -578,6 +578,15 @@ export function forget(convId) {
   });
 }
 
+/** Les ports où un serveur de la VM écoute. @returns {Promise<number[]>} */
+export const ports = async () => (await call("ports")).ports;
+
+/** Une requête à un serveur de la VM (preview.js), hors de la file : une
+ * commande peut tourner. @param {number} port @param {string} path
+ * @param {{method?: string, headers?: [string, string][], body?: ArrayBuffer | null}} [request]
+ * @returns {Promise<{status: number, path: string, headers: [string, string][], body: Uint8Array}>} */
+export const http = (port, path, { method, headers, body } = {}) => call("http", port, path, { method, headers, body });
+
 /** /work de la conversation de la VM, en tar.gz (le bouton Télécharger). */
 export function archive() {
   return serial(async () => (await call("archive")).log);
