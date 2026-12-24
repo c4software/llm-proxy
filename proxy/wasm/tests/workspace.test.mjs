@@ -15,8 +15,9 @@ import { FAMILIES } from "../../llm_proxy/ui/web/static/chat/tools/sandbox/linux
 const XTERM = "data:text/javascript," + encodeURIComponent(`
   export class Terminal { cols = 80; rows = 24; options = {}; loadAddon() {} open() {} onData() {} onResize() {} reset() {} write() {} }
   export class FitAddon { fit() {} }`);
-vi.mock("../../llm_proxy/ui/web/static/chat/tools/sandbox/vendor.js", () => ({
-  vendorUrl: async (path) => (path === "xterm.js" ? XTERM : path),
+vi.mock("../../llm_proxy/ui/web/static/chat/tools/sandbox/vendor.js", async (real) => ({
+  imageUrl: (await real()).imageUrl,
+  vendorUrl: async (path) => (path === "xterm.js" ? XTERM : `${path}?v=1`),
   vendorFetch: async (path) => (path.endsWith("manifest.json") ? JSON.stringify({ sdk: "uk/web.mjs" }) : ""),
 }));
 const machine = { log: [], boot: Promise.resolve(), fails: false };
@@ -26,6 +27,7 @@ class FakeWorker {
     const reply = (data) => { if (!this.dead) this.onmessage({ data }); };
     if (m.op === "start") {
       this.net = m.relay ? "ouvert" : "coupé";
+      machine.distro = m.distro;
       await machine.boot;
       reply({ op: "started", persistent: false });
     } else if (m.op === "call") {
@@ -152,6 +154,9 @@ test("la machine ne tient jamais à la fois le réseau et le dossier, ni le doss
   machine.fails = true;
   await assert.rejects(run({ id: "B" }, "cinq"));
   await run({ id: "B" }, "six");
+  // Son image se lit par plages, gardées une à une par le navigateur : le SDK
+  // ne les garde pas si l'adresse a une requête (« ?v= »).
+  assert.match(machine.distro, /\/linux\/linux\.erofs$/);
   assert.deepEqual(machine.log, ["un : réseau ouvert, dossier «  »", "deux : réseau coupé, dossier « a.txt »",
     "trois : réseau ouvert, dossier «  »", "quatre : réseau coupé, dossier « a.txt »", "six : réseau coupé, dossier «  »"]);
 });

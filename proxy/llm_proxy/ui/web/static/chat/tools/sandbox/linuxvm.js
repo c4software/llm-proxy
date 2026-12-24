@@ -39,7 +39,7 @@
 */
 import * as Vue from "vue";
 import * as sqlbase from "./sqlbase.js";
-import { vendorFetch, vendorUrl } from "./vendor.js";
+import { vendorFetch, vendorUrl, imageUrl } from "./vendor.js";
 import { sources } from "../../workspace.js";
 import { uuid } from "../../../lib/uuid.js";
 
@@ -221,7 +221,7 @@ async function start(/** @type {any} */ conv, /** @type {string} */ disk) {
   });
   const dir = manifest.sdk.slice(0, manifest.sdk.lastIndexOf("/") + 1);
   const [sdk, kernel, driver, script, distro, relay] = await Promise.all([vendorUrl(`linux/${manifest.sdk}`),
-    vendorUrl(`linux/${dir}unkernel.wasm`), vendorUrl("linux/vm.js"), vendorUrl("linux/worker.js"), vendorUrl("linux/linux.erofs"),
+    vendorUrl(`linux/${dir}unkernel.wasm`), vendorUrl("linux/vm.js"), vendorUrl("linux/worker.js"), imageUrl("linux/linux.erofs"),
     vm.network ? relayUrl() : "", terminal()]);
   if (vm.network && !relay) vm.note = "réseau indisponible : le relais du proxy a refusé";
   stopped();

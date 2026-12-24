@@ -392,6 +392,11 @@ n'est jamais mis en cache. Une modification change l'adresse du fichier ;
 une version inchangée conserve la même adresse et n'est pas retéléchargée
 (`chat/tools/sandbox/vendor.js`).
 
+L'image `linux.erofs` fait exception : elle est demandée **sans empreinte**.
+Le SDK la lit par blocs et ne les laisse au cache du navigateur que si
+l'adresse n'a pas de requête. Il compare l'`ETag` de chaque bloc : une image
+changée n'est pas mélangée à l'ancienne.
+
 ## Licences
 
 - **unkernel** : le noyau (`unkernel.wasm`) GPL-2.0, le SDK MIT ;

@@ -7,7 +7,8 @@ web/static par proxy/wasm, `npm run build`) et les runtimes des bacs
     /ui/static/assets/…       scripts et styles du build, à empreinte dans
                               leur nom : gardés un an (immutable)
     /ui/static/vendor/…       les runtimes WASM, la VM Linux : demandés avec
-                              leur empreinte (?v=, vendor/versions.json)
+                              leur empreinte (?v=, vendor/versions.json),
+                              sauf l'image disque de la VM, lue par plages
     /ui/static/…              le reste de dist (icônes, manifeste), sauf
                               index.html : l'application ne s'ouvre que sous
                               /ui, avec ses en-têtes de sécurité

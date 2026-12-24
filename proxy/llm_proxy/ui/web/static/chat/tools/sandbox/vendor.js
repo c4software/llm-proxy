@@ -13,6 +13,12 @@
 
     vendorFetch(chemin, "text" | "arrayBuffer")
     vendorUrl(chemin)        son adresse, pour un import()
+    imageUrl(chemin)         celle d'une image disque lue par plages, SANS
+                             empreinte : le SDK d'unkernel ne donne une
+                             entrée de cache à chaque bloc que si l'adresse
+                             n'a pas de requête ; avec ?v=, l'image se
+                             retéléchargerait à chaque démarrage. Il compare
+                             l'ETag de chaque plage : pas de bloc périmé
 */
 const VENDOR = new URL("/ui/static/vendor/", location.href);
 
@@ -36,6 +42,9 @@ export async function vendorUrl(path) {
   const v = (await versionsOf(dir))[path.slice(dir.length)];
   return new URL(path + (v ? `?v=${v}` : ""), VENDOR).href;
 }
+
+/** @param {string} path */
+export const imageUrl = (path) => new URL(path, VENDOR).href;
 
 /** Un fichier de vendor/ (« php.wasm », « linux/manifest.json »).
  * @param {string} path @param {"text" | "arrayBuffer"} as @returns {Promise<any>} */
