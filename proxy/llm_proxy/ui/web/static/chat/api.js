@@ -5,7 +5,7 @@
 
     history(conv, upto, guidance)  l'échange, que le PROXY met en messages
                                    (ui/chat_history.py : x_history,
-                                   /ui/chat/messages, /ui/chat/compact)
+                                   /ui/chat/system, /ui/chat/compact)
     takesFiles(specs)              un de ces outils prend-il des fichiers ?
     requestTools(conv, ctx, o)     les outils d'une requête : hébergés, de
                                    la page, leurs consignes, leur état
@@ -48,24 +48,20 @@ export const takesFiles = (specs) => specs.some((t) => {
 });
 
 /** Les outils d'une requête. Incognito : rien de persistant, donc pas
- * l'outil `memory` ; ce que le modèle ne sait pas faire (`caps`) n'est pas
- * envoyé. Ceux de la page (tools/) : ceux des familles actives — le
- * dossier s'il est ouvert. `guidance` : les consignes des uns et des
+ * l'outil `memory`. Ceux de la page (tools/) : ceux des familles actives —
+ * le dossier s'il est ouvert. `guidance` : les consignes des uns et des
  * autres, au prompt système. Pose `ctx.hosted` : les fonctions des outils
  * hébergés présentés (`groups`, ceux de /ui/session), ce qu'un programme du
  * Code Mode peut appeler.
  * @param {any} conv @param {any} ctx
- * @param {{caps: any, available: Set<string>, families: string[],
+ * @param {{available: Set<string>, families: string[],
  *   groups?: {type: string, tools: string[], guidance?: string}[]}} o */
-export function requestTools(conv, ctx, { caps, available, families, groups = [] }) {
-  const hosted = caps.hostedTools ? conv.tools.filter((/** @type {string} */ t) => available.has(t)
-    && !(conv.incognito && t === "memory")) : [];
+export function requestTools(conv, ctx, { available, families, groups = [] }) {
+  const hosted = conv.tools.filter((/** @type {string} */ t) => available.has(t)
+    && !(conv.incognito && t === "memory"));
   const shown = groups.filter((g) => hosted.includes(g.type));
   ctx.hosted = shown.flatMap((g) => g.tools);
-  if (!caps.folder) ctx.ws = null;
-  const page = tools.specs(ctx, families)
-    .filter((/** @type {any} */ t) => !caps.pageTools || caps.pageTools.includes(t.function.name));
-  return { hosted, page,
+  return { hosted, page: tools.specs(ctx, families),
            guidance: [...shown.map((g) => g.guidance), tools.guidance(ctx, families)].filter(Boolean).join("\n\n"),
            state: tools.state(ctx, families) };
 }

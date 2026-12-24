@@ -41,18 +41,17 @@ test("takesFiles : une famille cochée dont un outil prend des fichiers par leur
   ]) assert.equal(takesFiles(page), want, cas);
 });
 
-test("requestTools : pas de mémoire en incognito, rien d'hébergé sans la capacité", () => {
+test("requestTools : ce que le proxy propose et que la conversation coche ; pas de mémoire en incognito", () => {
   const conv = { tools: ["web_search", "memory", "absent"], incognito: true };
-  const ctx = { ws: {} };
+  const ctx = {};
   const groups = [{ type: "web_search", tools: ["web_search", "web_fetch"], guidance: "Cherche d'abord." },
                   { type: "memory", tools: ["memory"], guidance: "Note tout." }];
-  const got = requestTools(conv, ctx, { caps: { hostedTools: true }, available: new Set(["web_search", "memory"]),
+  const got = requestTools(conv, ctx, { available: new Set(["web_search", "memory"]),
                                         families: [], groups });
   assert.deepEqual(got.hosted, ["web_search"]);
   assert.equal(got.guidance, "Cherche d'abord.", "la consigne d'un outil présenté, d'aucun autre");
   assert.deepEqual(ctx.hosted, ["web_search", "web_fetch"], "un programme du Code Mode ne joint que les outils présentés");
-  assert.equal(ctx.ws, null, "sans la capacité folder, le dossier n'est pas présenté");
-  assert.deepEqual(requestTools({ ...conv, incognito: false }, {}, { caps: {}, available: new Set(["memory"]), families: [] }).hosted, []);
+  assert.deepEqual(requestTools({ ...conv, incognito: false }, {}, { available: new Set(["memory"]), families: [] }).hosted, ["memory"]);
 });
 
 test("tours d'outils : appel fait, tour clos, tour laissé en plan rejouable", () => {

@@ -153,15 +153,14 @@ _PAGE_STATE = re.compile(r"family\.[^.]+\.state")
 
 
 # Ceux que la page remplit elle-même : le résumé (pour estimer le
-# contexte), le protocole de Gemini Nano, l'état du moment des familles, ce
-# que run_shell ajoute à une commande qui échoue.
-_FOR_PAGE = re.compile(r"compact\.preamble$|gemini_nano\.|family\.[^.]+\.state|run_shell\.failed$")
+# contexte), l'état du moment des familles, ce que run_shell ajoute à une
+# commande qui échoue.
+_FOR_PAGE = re.compile(r"compact\.preamble$|family\.[^.]+\.state|run_shell\.failed$")
 
 
 def for_page() -> dict[str, str]:
     """Les gabarits, variables NON remplies, que la page du chat remplit
-    (lib/prompts.js) : le résumé d'une conversation compactée, le protocole
-    de Gemini Nano, l'état du moment des familles (`family.<clé>.state…`),
+    (lib/prompts.js) : le résumé d'une conversation compactée, l'état du moment des familles (`family.<clé>.state…`),
     le rappel d'une commande qui échoue (`run_shell.failed`).
     Les messages envoyés au modèle, le proxy les fait (ui/chat_history.py)."""
     return {k: template(k) for k in CATALOG if _FOR_PAGE.match(k)}
@@ -209,7 +208,6 @@ CATEGORIES = (
     ("État du moment", True, lambda k, d: (d == "chat" and k.startswith("messages."))
                                           or bool(_PAGE_STATE.match(k))),
     ("Consignes des familles d'outils", True, lambda k, d: k.endswith(".guidance")),
-    ("Gemini Nano", True, lambda k, d: d == "chat" and k.startswith("gemini_nano.")),
     ("Tâches longues", True, lambda k, d: d == "chat" and k.startswith("tasks.")),
     ("Agrandir une image", True, lambda k, d: k == "image_generation.upscale"),
     ("Outils du proxy", False, lambda k, d: d == "tools"),

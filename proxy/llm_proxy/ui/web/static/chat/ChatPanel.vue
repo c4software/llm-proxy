@@ -67,7 +67,6 @@ import { readAttachment } from "./attachments.js";
 import { imagePrompt, oneImage } from "./images.js";
 import * as runs from "./runs.js";
 import { callArguments, partialString } from "../lib/partialjson.js";
-import { modelCaps } from "./browser.js";
 import * as workspace from "./workspace.js";
 import * as notify from "./notify.js";
 import * as tools from "./tools/index.js";
@@ -325,7 +324,7 @@ const ChatPanel = {
     // ── modèles (useChatModels.js) ──────────────────────────────────────
     const {
       models, modelsError, modelsLoading, modelsTitle, modelEntry,
-      caps, modelGroups, isImage, imageMode, voiceOf, voiceMode, isAsr, asrMode,
+      modelGroups, isImage, imageMode, voiceOf, voiceMode, isAsr, asrMode,
       genMode, imageSizes, stepsOf, imageSteps, lorasOf, imageLoras, defaultModel,
       blind, unsent, loadModels, reloadModels,
     } = useChatModels({ chat, current, pending, onUnauthorized: () => emit("unauthorized") });
@@ -348,14 +347,12 @@ const ChatPanel = {
       devicePrefs.value = c.device;
     }
     // Le menu « Outils » : ceux du proxy (hébergés) et ceux du navigateur,
-    // ce que le modèle sait utiliser (`caps`), cochés par conversation.
-    const hostedShown = computed(() => (caps.value.hostedTools ? toolGroups.value : []));
-    const devicesShown = computed(() => (caps.value.pageTools ? [] : deviceFamilies.value));
+    // cochés par conversation.
     const hostedOn = (g) => !!current.value && current.value.tools.includes(g.type)
       && !(current.value.incognito && g.type === "memory");
     const activeTools = computed(() => [
-      ...hostedShown.value.filter(hostedOn).map((g) => g.label),
-      ...devicesShown.value.filter((f) => deviceOn.value.includes(f.key)).map((f) => f.label)]);
+      ...toolGroups.value.filter(hostedOn).map((g) => g.label),
+      ...deviceFamilies.value.filter((f) => deviceOn.value.includes(f.key)).map((f) => f.label)]);
     function toggleTool(type) {
       const c = current.value;
       if (!c) return;
@@ -488,7 +485,7 @@ const ChatPanel = {
     // Les outils d'une requête : chat/api.js (sans Vue, testé). Ici, ce
     // que le composant sait du modèle et du catalogue.
     const requestTools = (conv, ctx) => api.requestTools(conv, ctx, {
-      caps: modelCaps(modelEntry(conv.model)), available: available.value,
+      available: available.value,
       families: conv.device || defaultDevice(), groups: toolGroups.value });
 
     // Ce qui part au modèle sans être dans le fil, pour le PROCHAIN
@@ -517,10 +514,9 @@ const ChatPanel = {
       if (unsent.value || !pending.value.some((a) => a.kind === "file")
         || api.takesFiles(((requested.value && requested.value.specs) || [])
           .filter((d) => d.from === "navigateur").map((d) => d.spec))) return "";
-      return caps.value.pageTools ? "ce modèle n'a pas d'outil pour ouvrir ce fichier"
-        : "aucun outil coché n'ouvre ce fichier : cocher Linux dans Outils";
+      return "aucun outil coché n'ouvre ce fichier : cocher Linux dans Outils";
     });
-    // Le prompt système, composé par le proxy (/ui/chat/messages) : de
+    // Le prompt système, composé par le proxy (/ui/chat/system) : de
     // celui de la conversation, du dernier résumé réussi et des consignes —
     // eux seuls lui sont envoyés. Relu quand l'un d'eux change ; une
     // demande dépassée est abandonnée.
@@ -539,10 +535,9 @@ const ChatPanel = {
       const [system, summary, guidance] = JSON.parse(key);
       const conv = { system, messages: summary ? [{ role: "summary", content: summary }] : [] };
       try {
-        const { messages } = await call("POST", "/ui/chat/messages",
-          { history: api.history(conv, conv.messages.length, guidance), system_only: true },
-          { signal: ctrl.signal });
-        if (!ctrl.signal.aborted) shownSystem.value = messages.length ? messages[0].content : "";
+        const got = await call("POST", "/ui/chat/system",
+          { history: api.history(conv, conv.messages.length, guidance) }, { signal: ctrl.signal });
+        if (!ctrl.signal.aborted) shownSystem.value = got.system;
       } catch (e) {
         if (e.name === "AbortError" || ctrl.signal.aborted) return;
         if (e.status === 401) emit("unauthorized");
@@ -684,23 +679,6 @@ const ChatPanel = {
       const upto = conv.messages.indexOf(live);
       conv.updated = Date.now();
       const ctrl = startRun();
-      // Un modèle qui répond lui-même, sur l'appareil (browser.js) : sans
-      // le proxy ; la question à choix y est la même carte, la même pause.
-      const entry = modelEntry(conv.model);
-      if (entry && entry.answer) {
-        let paused = false;
-        try {
-          paused = await deviceTurns(conv, live, upto, ctrl, entry.answer);
-        } catch (e) {
-          if (e.name !== "AbortError") live.error = "Modèle du navigateur : " + e.message;
-          else if (!live.content) live.error = "Arrêté.";
-        } finally {
-          status.value = "";
-          done(conv, live, ctrl, paused);
-        }
-        return;
-      }
-      // Un modèle du navigateur a répondu plus haut : celui-ci est servi par le proxy.
       /** @type {Record<string, any>} */
       const body = { model: conv.model, stream: true, stream_options: { include_usage: true } };
       const ctx = toolCtx(conv, live, ctrl.signal);
@@ -843,57 +821,6 @@ const ChatPanel = {
         closeStep(live, e.name === "AbortError" ? "Arrêté par l'utilisateur." : "Non exécuté : connexion interrompue.");
       } finally {
         done(conv, live, ctrl, paused);
-      }
-    }
-
-    // Les tours d'un modèle de l'appareil (`answer`) : sa réponse, et s'il
-    // pose des questions, la carte d'ask_user (un appel d'outil comme un
-    // autre dans live.step / live.steps : un autre modèle relit l'échange
-    // tel quel). Rend true quand une carte attend.
-    async function deviceTurns(conv, live, upto, ctrl, answer) {
-      for (;;) {
-        if (!(live.step && live.step.queue.length)) {
-          if ((live.steps || []).length >= maxRounds()) {
-            live.error = `Arrêté après ${maxRounds()} questions.`;
-            return false;
-          }
-          const start = live.content.length;
-          let msgs;
-          try {
-            ({ messages: msgs } = await call("POST", "/ui/chat/messages",
-              { history: api.history(conv, upto) }, { signal: ctrl.signal }));
-          } catch (e) {
-            if (e.status !== 401) throw e;
-            emit("unauthorized");
-            throw new Error("session expirée");
-          }
-          const args = await answer(msgs, live, ctrl.signal, (s) => { status.value = s; });
-          if (!args) {
-            if (live.steps) live.final = live.content.slice(start);
-            return false;
-          }
-          live.step = { content: live.content.slice(start), calls: [],
-                        queue: [{ id: "call_" + uid(), name: tools.TOOL.ASK_USER, arguments: JSON.stringify(args) }] };
-        }
-        const c = live.step.queue[0];
-        const chip = chipFor(live, c);
-        let result;
-        if (live.waiting && live.waiting.id === c.id) {
-          if (live.waiting.result === undefined) return true;
-          result = live.waiting.result;
-          live.waiting = null;
-        } else {
-          const card = await tools.prepare(c.name, c.arguments, toolCtx(conv, live));
-          if (card.error) result = card.error;
-          else {
-            live.waiting = { id: c.id, ...card };
-            chip.status = "waiting";
-            notify.notify(tools.notice(live.waiting), conv.title);
-            return true;
-          }
-        }
-        recordCall(live, chip, c, result);
-        endStep(live);
       }
     }
 
@@ -1508,12 +1435,12 @@ const ChatPanel = {
     });
 
     return { shareOpen, shareable, saveNow: S.saveNow, continueReply, resumeInterrupted, chat, toolGroups, available, current, currentId, pendingConv, loadError, retryLoad,
-             ownImage, filePreview, openOut, previewCopied, copyPreview, models, modelGroups, modelsError, modelsLoading, modelsTitle, reloadModels, caps, blind, unsent, unopened, imageMode, imageSizes, imageSteps, imageLoras, upscaleOpt, upscaleFactor, upscaleStrength, strengthText, upscale,
+             ownImage, filePreview, openOut, previewCopied, copyPreview, models, modelGroups, modelsError, modelsLoading, modelsTitle, reloadModels, blind, unsent, unopened, imageMode, imageSizes, imageSteps, imageLoras, upscaleOpt, upscaleFactor, upscaleStrength, strengthText, upscale,
              voiceMode, asrMode, rec, toggleRecord, genMode, voiceChoices, newVoice, studioOpen, voiceSaved, voiceLang, justSpoken, onlyOne, toggleIncognito, zoom, retouch, exportMd: S.exportMd, draft, pending, streaming, status,
              settingsOpen,
              storageWarning, conflict, resolveConflict, dragging, narrow, memoryOpen, memoryStamp, toggleMemory, threadComp, composer, canSend,
              toggleTool, pickFiles, pickFolderFiles, closeFolder, folderReady, folderCount, attachOpen,
-             toolsOpen, hostedShown, devicesShown, hostedOn, activeTools, deviceOn, toggleDevice,
+             toolsOpen, deviceFamilies, hostedOn, activeTools, deviceOn, toggleDevice,
              promptOpen, hiddenPrompt, hostedCost, familyCost, toolsCost, showPrompt,
              canPick, pickFolder, generateMore, moreCount, assets, assetsOpen, assetKey, toggleAssets, locateAsset, zoomIndex, zoomGo, artifactsOpen, artifactId, openArtifact, toggleArtifacts, panelArtifacts, openLive,
              linuxOpen, linuxOffered, toggleLinux,
@@ -1642,7 +1569,7 @@ export default ChatPanel;
         <a class="btn ghost" :href="task.workspace.value.url" download>Télécharger
           ({{ size(task.workspace.value.size) }})</a>
       </div>
-      <chat-composer ref="composer" :current="current" :chat="chat" :caps="caps"
+      <chat-composer ref="composer" :current="current" :chat="chat"
                      v-model:draft="draft" :queue="queue" :pending="pending"
                      :streaming="streaming" :dragging="dragging" :narrow="narrow"
                      :editing="editing" :command-hints="commandHints" :can-send="canSend"
@@ -1652,8 +1579,8 @@ export default ChatPanel;
                      :voice-choices="voiceChoices" :rec="rec"
                      :folder-ready="folderReady" :folder-count="folderCount" :can-pick="canPick"
                      v-model:attach-open="attachOpen" v-model:tools-open="toolsOpen"
-                     :hosted-shown="hostedShown" :mcp-pending="(session.mcp && session.mcp.pending) || []"
-                     :devices-shown="devicesShown" :hosted-on="hostedOn"
+                     :tool-groups="toolGroups" :mcp-pending="(session.mcp && session.mcp.pending) || []"
+                     :device-families="deviceFamilies" :hosted-on="hostedOn"
                      :active-tools="activeTools" :device-on="deviceOn"
                      :hosted-cost="hostedCost" :family-cost="familyCost" :tools-cost="toolsCost"
                      :context="context" :context-title="contextTitle" :ctx-parts="ctxParts"

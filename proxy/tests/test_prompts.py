@@ -222,7 +222,6 @@ def test_chaque_texte_a_une_categorie_et_seule_la_prose_du_chat_est_essentielle(
                           ("family.sql.guidance", "Consignes des familles d'outils"),
                           ("solution.guidance", "Consignes des familles d'outils"),
                           ("run_shell.failed", "Outils du navigateur"),
-                          ("gemini_nano.protocol", "Gemini Nano"),
                           ("image_generation.upscale", "Agrandir une image"),
                           ("web_fetch.description", "Outils du proxy"),
                           ("run_sql.description", "Outils du navigateur"),

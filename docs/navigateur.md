@@ -29,8 +29,6 @@ nouvelle conversation reprend le dernier choix effectué dans ce navigateur.
   consomme des tokens à chaque requête.
 - Activées par défaut : Date et heure, Notifications, Réveil du modèle,
   Presse-papiers, Agenda et Liens.
-- Les modèles exécutés dans le navigateur (Gemini Nano) ne reçoivent pas
-  ces outils.
 
 **Désactiver des outils pour tous les comptes** : `[ui].page_tools_disabled`
 dans `config.toml` accepte des familles (`camera`, `screen`, `sql`…) et des

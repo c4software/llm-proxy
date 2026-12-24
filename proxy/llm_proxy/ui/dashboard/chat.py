@@ -254,10 +254,10 @@ async def ui_chat(request: Request):
     return await chat(request, page=True, raw=raw)
 
 
-async def _history(request: Request, extra: dict) -> tuple[list | None, dict, object]:
+async def _history(request: Request, read, extra: dict) -> tuple[object, dict, object]:
     """Le corps d'une route de l'historique : {"history": …} et les champs
-    `extra` (nom → défaut, du type attendu) → (messages, corps, None), ou
-    (None, {}, la réponse d'erreur)."""
+    `extra` (nom → défaut, du type attendu) → (ce que `read` en fait, corps,
+    None), ou (None, {}, la réponse d'erreur)."""
     if (off := _chat_closed()) is not None:
         return None, {}, off
     if (bad := json_only(request)) is not None:
@@ -269,22 +269,19 @@ async def _history(request: Request, extra: dict) -> tuple[list | None, dict, ob
     try:
         if wrong:
             raise chat_history.Unreadable(f"champ(s) mal typé(s) : {', '.join(wrong)}")
-        msgs = await asyncio.to_thread(chat_history.from_page, ui_client(request),
-                                       body.get("history"), "system_only" in extra and body["system_only"])
+        got = await asyncio.to_thread(read, ui_client(request), body.get("history"))
     except chat_history.Unreadable as exc:
         return None, {}, error_response("openai", 400, "invalid_request_error", str(exc))
-    return msgs, body, None
+    return got, body, None
 
 
-@router.post("/ui/chat/messages")
-async def ui_messages(request: Request):
-    """L'échange tel qu'il part au modèle (chat_history.from_page), pour ce
-    que la page mène elle-même : un modèle de l'appareil, l'aperçu du
-    prompt système (`system_only`). {"history": …, "system_only": false}
-    → {"messages": [...]}, les images en data URL. Rien n'est appelé ni
-    gardé ici."""
-    msgs, _, bad = await _history(request, {"system_only": False})
-    return bad or {"messages": msgs}
+@router.post("/ui/chat/system")
+async def ui_system(request: Request):
+    """Le prompt système d'une conversation tel qu'il part au modèle
+    (chat_history.system_from_page), que la page montre : {"history": …}
+    → {"system": "…"}. Rien n'est appelé ni gardé ici."""
+    system, _, bad = await _history(request, chat_history.system_from_page, {})
+    return bad or {"system": system}
 
 
 @router.post("/ui/chat/compact")
@@ -293,7 +290,7 @@ async def ui_compact(request: Request):
     page envoie ensuite au modèle : {"history": …, "focus": "", "light":
     false} → {"messages": [...]}. `light` : l'échange allégé, quand le
     contexte déborde déjà. Rien n'est appelé ni gardé ici."""
-    msgs, body, bad = await _history(request, {"focus": "", "light": False})
+    msgs, body, bad = await _history(request, chat_history.from_page, {"focus": "", "light": False})
     if bad:
         return bad
     if body["light"]:

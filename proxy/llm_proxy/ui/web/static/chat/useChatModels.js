@@ -1,10 +1,9 @@
 // @ts-check
-// Composable des modèles du chat : catalogue du proxy + navigateur, groupes
-// du sélecteur, capacités, modes (image, voix, ASR), options d'images et
+// Composable des modèles du chat : catalogue du proxy, groupes
+// du sélecteur, modes (image, voix, ASR), options d'images et
 // modèle par défaut.
-import { ref, computed, watch } from "vue";
+import { computed, watch } from "vue";
 import { useLocalStorage } from "@vueuse/core";
-import { availableBrowserModels, browserModel, modelCaps } from "./browser.js";
 import { catalog, catalogState, refreshCatalog } from "../lib/catalog.js";
 import * as speech from "./voice/speech.js";
 import { role as voiceRole } from "./voice/proxy.js";
@@ -24,13 +23,12 @@ function listOf(table, model) {
 
 export function useChatModels({ chat, current, pending, onUnauthorized }) {
   const lastModel = useLocalStorage(LAST_MODEL, "");
-  const browserModels = ref([]);
 
   const models = computed(() => catalogState.data
     .filter((m) => m.chat || m.image || m.type === "text-to-speech" || m.type === "automatic-speech-recognition")
     .map((m) => (m.type === "text-to-speech" ? { ...m, voice: voiceRole(m.id) }
       : m.type === "automatic-speech-recognition" ? { ...m, asr: true } : m))
-    .sort((a, b) => a.id.localeCompare(b.id)).concat(browserModels.value));
+    .sort((a, b) => a.id.localeCompare(b.id)));
 
   const modelIds = computed(() => models.value.filter((m) => !m.image && !m.voice && !m.asr).map((m) => m.id));
   const modelsError = computed(() => catalogState.error && !catalogState.data.length
@@ -41,19 +39,17 @@ export function useChatModels({ chat, current, pending, onUnauthorized }) {
     : "Relire le catalogue" + (catalogState.at ? " (lu à " + new Date(catalogState.at)
       .toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) + ")" : ""));
 
-  const modelEntry = (id) => models.value.find((m) => m.id === id) || browserModel(id);
-  const caps = computed(() => modelCaps(current.value && modelEntry(current.value.model)));
+  const modelEntry = (id) => models.value.find((m) => m.id === id) || null;
 
   const modelGroups = computed(() => {
     const groups = new Map();
     for (const m of models.value) {
       const cut = m.id.indexOf("/");
-      const from = m.group || (cut > 0 ? m.id.slice(0, cut) : "Autres");
+      const from = cut > 0 ? m.id.slice(0, cut) : "Autres";
       const label = m.image ? "Images · " + from : m.voice ? "Voix · " + from : m.asr ? "Transcription · " + from : from;
-      if (!groups.has(label)) groups.set(label, { label, rank: m.asr ? 4 : m.voice ? 3 : m.image ? 2 : m.browser ? 1 : 0, models: [] });
-      const name = m.name || (cut > 0 ? m.id.slice(cut + 1) : m.id);
-      const notes = [m.vision && !m.image && "vision", m.voice && speech.ROLE_LABELS[m.voice],
-                     m.availability && m.availability !== "available" && "à télécharger"];
+      if (!groups.has(label)) groups.set(label, { label, rank: m.asr ? 3 : m.voice ? 2 : m.image ? 1 : 0, models: [] });
+      const name = cut > 0 ? m.id.slice(cut + 1) : m.id;
+      const notes = [m.vision && !m.image && "vision", m.voice && speech.ROLE_LABELS[m.voice]];
       groups.get(label).models.push({ id: m.id, text: [name, ...notes.filter(Boolean)].join(" · ") });
     }
     return [...groups.values()].sort((a, b) => a.rank - b.rank);
@@ -78,7 +74,7 @@ export function useChatModels({ chat, current, pending, onUnauthorized }) {
     if (preset && modelIds.value.includes(preset)) return preset;
     const last = lastModel.value;
     if (last && modelIds.value.includes(last)) return last;
-    const first = models.value.find((m) => !m.image && !m.voice && !m.asr && m.byDefault !== false);
+    const first = models.value.find((m) => !m.image && !m.voice && !m.asr);
     return (first && first.id) || last || "";
   }
 
@@ -95,7 +91,6 @@ export function useChatModels({ chat, current, pending, onUnauthorized }) {
     : pending.value.some((a) => a.kind === "audio")));
 
   async function loadModels() {
-    availableBrowserModels().then((got) => { browserModels.value = got; });
     try {
       await catalog();
       if (current.value && !current.value.model) current.value.model = defaultModel();
@@ -105,7 +100,6 @@ export function useChatModels({ chat, current, pending, onUnauthorized }) {
   }
 
   async function reloadModels() {
-    availableBrowserModels().then((got) => { browserModels.value = got; });
     try { await refreshCatalog(); } catch (e) { if (e.status === 401) onUnauthorized(); }
   }
 
@@ -115,7 +109,7 @@ export function useChatModels({ chat, current, pending, onUnauthorized }) {
 
   return {
     models, modelIds, modelsError, modelsLoading, modelsTitle, modelEntry,
-    caps, modelGroups, isImage, imageMode, voiceOf, voiceMode, isAsr, asrMode,
+    modelGroups, isImage, imageMode, voiceOf, voiceMode, isAsr, asrMode,
     genMode, imageSizes, stepsOf, imageSteps, lorasOf, imageLoras, defaultModel,
     blind, unsent, loadModels, reloadModels,
   };

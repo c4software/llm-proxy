@@ -13,7 +13,6 @@ export default {
   props: {
     current: { type: Object, required: true },
     chat: { type: Object, required: true },
-    caps: { type: Object, required: true },
     draft: { type: String, default: "" },
     queue: { type: Array, required: true },
     pending: { type: Array, required: true },
@@ -41,10 +40,10 @@ export default {
     canPick: { type: Boolean, default: false },
     attachOpen: { type: Boolean, default: false },
     toolsOpen: { type: Boolean, default: false },
-    hostedShown: { type: Array, required: true },
+    toolGroups: { type: Array, required: true },
     // Les serveurs MCP partagés où le compte n'a pas branché son jeton.
     mcpPending: { type: Array, default: () => [] },
-    devicesShown: { type: Array, required: true },
+    deviceFamilies: { type: Array, required: true },
     hostedOn: { type: Function, required: true },
     activeTools: { type: Array, required: true },
     deviceOn: { type: Array, required: true },
@@ -148,9 +147,9 @@ export default {
         <div class="menu" role="menu" v-show="attachOpen" @click="$emit('update:attachOpen', false)">
           <button type="button" role="menuitem" @click="$emit('pick-files')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l3 3v15H6z"/></svg>
             <span>Fichiers…<small>{{ asrMode ? "audios : transcrits" : "images et textes lus par le modèle ; tableurs, PDF… ouverts par ses outils" }}</small></span></button>
-          <button type="button" role="menuitem" v-if="caps.folder && canPick" @click.stop="$emit('pick-folder')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
+          <button type="button" role="menuitem" v-if="canPick" @click.stop="$emit('pick-folder')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
             <span>Dossier…<small>le modèle le parcourt, lit ce qu'il lui faut, propose des écritures</small></span></button>
-          <button type="button" role="menuitem" v-else-if="caps.folder" @click="$emit('pick-folder-files')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
+          <button type="button" role="menuitem" v-else @click="$emit('pick-folder-files')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
             <span>Dossier…<small>le modèle le parcourt, lit ce qu'il lui faut ; écritures téléchargées</small></span></button>
         </div>
       </div>
@@ -159,16 +158,16 @@ export default {
               :title="rec.state.recording ? 'Arrêter : l’enregistrement est joint au message' : 'Enregistrer au micro (' + rec.MAX / 60 + ' min au plus)'">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
         <span class="lbl">{{ rec.state.recording ? "Arrêter · " + Math.floor(rec.state.seconds) + " s" : "Micro" }}</span></button>
-      <div class="attach-menu tools-menu" v-if="!genMode && (hostedShown.length || devicesShown.length)">
+      <div class="attach-menu tools-menu" v-if="!genMode && (toolGroups.length || deviceFamilies.length)">
         <button type="button" class="btn ghost attach ico-btn" aria-haspopup="menu"
                 :aria-expanded="String(toolsOpen)" @click="$emit('update:toolsOpen', !toolsOpen)"
                 :title="activeTools.length ? 'Outils actifs : ' + activeTools.join(', ') : 'Aucun outil actif'">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L3 17.8V21h3.2l6.3-6.3a4 4 0 0 0 5.2-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>
           <span class="lbl">Outils</span><span class="count">{{ activeTools.length }}</span></button>
         <div class="menu" role="menu" v-show="toolsOpen">
-          <template v-if="hostedShown.length">
+          <template v-if="toolGroups.length">
             <p class="menu-head">Proxy</p>
-            <label role="menuitemcheckbox" v-for="g in hostedShown" :key="g.type"
+            <label role="menuitemcheckbox" v-for="g in toolGroups" :key="g.type"
                    :aria-checked="String(hostedOn(g))"
                    :title="current.incognito && g.type === 'memory' ? 'Pas de mémoire en incognito'
                      : g.type.startsWith('mcp:') ? g.tools.join(', ') : ''">
@@ -181,11 +180,11 @@ export default {
                href="#config" @click="openMcp" title="Ce serveur attend votre jeton (Configuration → MCP)">
               <span>MCP {{ n }}<small>non connecté · Connecter →</small></span></a>
           </template>
-          <p class="menu-note" v-else-if="caps.hostedTools && !chat.hosted_tools"
+          <p class="menu-note" v-else-if="!chat.hosted_tools"
              title="[chat] hosted_tools = true dans config.toml">Outils du proxy inactifs</p>
-          <template v-if="devicesShown.length">
+          <template v-if="deviceFamilies.length">
             <p class="menu-head">Navigateur</p>
-            <label role="menuitemcheckbox" v-for="f in devicesShown" :key="f.key"
+            <label role="menuitemcheckbox" v-for="f in deviceFamilies" :key="f.key"
                    :aria-checked="String(deviceOn.includes(f.key))">
               <input type="checkbox" :checked="deviceOn.includes(f.key)" @change="$emit('toggle-device', f.key)">
               <span>{{ f.label }}<small>{{ f.hint }} · ≈ {{ kTokens(familyCost(f)) }} tokens</small></span></label>
@@ -249,7 +248,7 @@ export default {
           <option value="+">＋ nouvelle voix…</option>
         </select>
       </label>
-      <label class="effort" v-if="!genMode && caps.reasoning" title="Niveau de réflexion du modèle : auto (celui du modèle), non, faible, moyenne, élevée">
+      <label class="effort" v-if="!genMode" title="Niveau de réflexion du modèle : auto (celui du modèle), non, faible, moyenne, élevée">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>
         <select :value="current.reasoning" :disabled="streaming" aria-label="Réflexion"
                 @change="$emit('set-conv', 'reasoning', /** @type {HTMLSelectElement} */ ($event.target).value)">

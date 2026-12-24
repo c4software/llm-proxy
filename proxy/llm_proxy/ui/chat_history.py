@@ -1,7 +1,7 @@
 """
 L'HISTORIQUE d'une conversation de la page, tel que le modèle le reçoit,
 construit par le PROXY seul : pour la page (le corps `x_history` de
-/ui/chat/completions, /ui/chat/messages, /ui/chat/compact) comme pour un
+/ui/chat/completions, /ui/chat/system, /ui/chat/compact) comme pour un
 tour qu'il mène lui-même dans une conversation existante (un rappel,
 ui/reminder_turn.py). Les cas de tests/chat_history_cases.json le
 décrivent.
@@ -232,15 +232,17 @@ def read(history) -> tuple[dict, int, str]:
     return doc, upto, guidance
 
 
-def from_page(owner: str, history, system_only: bool = False) -> list[dict]:
+def system_from_page(owner: str, history) -> str:
+    """Le prompt système de la conversation que la page envoie (read)."""
+    return system_prompt(*read(history))
+
+
+def from_page(owner: str, history) -> list[dict]:
     """L'échange que la page envoie (read) — sa conversation, même jamais
     gardée (incognito) — en messages : jusqu'à `upto` (exclu), puis les
     tours d'outils déjà faits de la réponse en cours (`upto`), rejoués en
-    appels. `system_only` : son prompt système seul."""
+    appels."""
     doc, upto, guidance = read(history)
-    if system_only:
-        text = system_prompt(doc, upto, guidance)
-        return [{"role": "system", "content": text}] if text else []
     out = messages(owner, doc, upto, True, guidance, calls=True)
     live = doc["messages"][upto] if upto < len(doc["messages"]) else {}
     if live.get("role") == "assistant":

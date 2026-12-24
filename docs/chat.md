@@ -186,15 +186,6 @@ conserve chaque catalogue pendant `[proxy].catalog_ttl`.
 Sur llama.cpp, `reasoning_effort` active la réflexion d'un Qwen3. Sur
 vLLM (Albert), il règle celle de gpt-oss.
 
-**Gemini Nano** (Chrome, API Prompt) apparaît sous *Dans le navigateur*
-lorsque Chrome le propose. Il génère les réponses **sur l'appareil**, sans
-passer par le proxy.
-
-- À la première utilisation, le navigateur télécharge le modèle (plusieurs
-  Go). La première réponse prend ensuite une vingtaine de secondes.
-- Le modèle peut répondre à `ask_user`, mais ne prend en charge ni outils,
-  ni niveau de réflexion, ni dossier ; ces contrôles sont masqués.
-
 **Modèles d'images** (*Images · backend* dans le sélecteur) :
 
 - Le modèle reçoit le dernier message **avec son contexte**, c'est-à-dire
@@ -488,8 +479,7 @@ l'envoie ensuite au modèle de la conversation.
 Le menu **Outils** de la zone de saisie affiche une case par outil, dont
 l'état est conservé par conversation. Les outils **du proxy** précèdent
 ceux **du navigateur**. Le bouton indique le nombre d'outils actifs. Les
-modèles qui ne prennent pas en charge les appels d'outils (Gemini Nano et
-les modèles d'images) n'affichent pas ces cases.
+modèles d'images n'affichent pas ces cases.
 
 ### Outils du proxy
 
@@ -715,7 +705,7 @@ le proxy ne sert pas.
 | `POST /ui/chat/completions` | `/v1/chat/completions` ; avec `X-Run` (16 à 64 caractères `[A-Za-z0-9_-]`, tiré par la page) et `X-Message`, la réponse est menée sans dépendre de la connexion et chaque événement porte `id: <n>` ; `409` si l'identifiant est déjà pris, `429` au-delà de 8 réponses en cours par compte (64 en tout). La page n'envoie pas `messages` mais `x_history` : `{"conversation": {"system", "temperature", "reasoning", "messages"}, "upto", "guidance"}`, sa conversation (même incognito) jusqu'à la réponse en cours ; le proxy en fait les `messages` (prompt système, résumé, consignes des outils de la page, état joint, images du compte, tours d'outils rejoués) et en tire `temperature` et le niveau de réflexion ; `400` s'il est mal formé |
 | `GET /ui/chat/runs/{id}?after=<n>` | les événements de la réponse après le numéro `n` (`-1` : depuis le début), puis la suite ; `alone=1` : `409` si un autre onglet la suit ; `410` si ces événements ne sont plus gardés (32 Mo par réponse) ; `404` inconnue |
 | `POST /ui/chat/runs/{id}/stop` | arrête la réponse |
-| `POST /ui/chat/messages` | l'échange tel qu'il part au modèle, pour ce que la page mène elle-même (modèle du navigateur, aperçu du prompt) : corps `{"history": [comme x_history], "system_only": false}` → `{"messages"}`, images en data URL ; `system_only` : le prompt système seul. Rien n'est appelé ni gardé |
+| `POST /ui/chat/system` | le prompt système tel qu'il part au modèle (aperçu de la page) : corps `{"history": [comme x_history]}` → `{"system"}`. Rien n'est appelé ni gardé |
 | `POST /ui/chat/compact` | la demande de résumé d'une conversation : corps `{"history": [comme x_history], "focus": "", "light": false}` → `{"messages"}`, l'échange suivi de la consigne `compact.instruction` ; `light` : l'échange [allégé](#contexte-et-résumé). Rien n'est appelé ni gardé |
 | `POST /ui/images/generations` | `/v1/images/generations` |
 | `POST /ui/images/edits` | corps JSON (`model`, `prompt`, `image` en data URL, `size`) converti en formulaire pour `/v1/images/edits` |

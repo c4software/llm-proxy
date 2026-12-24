@@ -1,9 +1,9 @@
 // @ts-check
 /*
   Lire un JSON qui s'écrit encore (les arguments d'un appel d'outil en
-  flux, la réponse JSON de Gemini Nano) : la valeur d'une chaîne
-  (partialString), l'objet entier (partialObject), même inachevés ; et les
-  arguments d'un appel (callArguments).
+  flux) : la valeur d'une chaîne (partialString), l'objet entier
+  (partialObject), même inachevés ; et les arguments d'un appel
+  (callArguments).
 */
 // La valeur de la chaîne `key` de `raw`, même inachevée ; « » si elle
 // n'a pas commencé.

@@ -201,7 +201,7 @@ def test_writing_routes_want_a_json_body(ui):
                                 "application/x-www-form-urlencoded"})
     assert r.status_code == 415
     login(ui)
-    for route in ("/ui/chat/completions", "/ui/chat/compact", "/ui/chat/messages"):
+    for route in ("/ui/chat/completions", "/ui/chat/compact", "/ui/chat/system"):
         r = ui.client.post(route, content="{}", headers={"content-type": "text/plain"})
         assert r.status_code == 415 and not ui.sent, route
 
@@ -212,7 +212,7 @@ def test_chat_is_closed_unless_enabled(ui, monkeypatch):
     # La borne des fichiers gardés vient du proxy, pas d'une constante de la page.
     monkeypatch.setattr(conversations, "MAX_ASSET_BYTES", 1234)
     assert chat(ui).status_code == 404
-    for route in ("/ui/chat/compact", "/ui/chat/messages"):
+    for route in ("/ui/chat/compact", "/ui/chat/system"):
         assert ui.client.post(route, json={"history": page_history([])}).status_code == 404, route
     assert ui.client.get("/ui/session").json()["chat"] == {
         "enabled": False, "model": None, "max_rounds": 50, "stream_detach_timeout": 600,
@@ -425,8 +425,8 @@ def page_history(messages, upto=None, **conv) -> dict:
 def test_chat_builds_the_exchange_from_the_page_history(ui, monkeypatch, tmp_path):
     """La page envoie sa conversation (`x_history`) : le proxy en fait les
     messages — les images du compte connecté lues dans sa base — et y met
-    ses réglages ; /ui/chat/messages rend les mêmes, ou le prompt système
-    seul. Un historique mal formé : 400, rien n'est envoyé."""
+    ses réglages ; /ui/chat/system en rend le prompt système. Un
+    historique mal formé : 400, rien n'est envoyé."""
     monkeypatch.setattr(conversations, "DB_PATH", str(tmp_path / "conversations.db"))
     login(ui)
     mine = conversations.add_asset(identity.owner(KEY), "c" * 16, "a.png",
@@ -445,14 +445,12 @@ def test_chat_builds_the_exchange_from_the_page_history(ui, monkeypatch, tmp_pat
     assert text == {"type": "text", "text": "vois"}
     assert image["image_url"]["url"].startswith("data:image/png;base64,")
     assert sent["temperature"] == 0.3 and sent["chat_template_kwargs"] == {"enable_thinking": False}
-    r = ui.client.post("/ui/chat/messages", json={"history": history})
-    assert r.status_code == 200 and r.json()["messages"] == sent["messages"]
-    r = ui.client.post("/ui/chat/messages", json={"history": history, "system_only": True})
-    assert r.json()["messages"] == [{"role": "system", "content": "S"}]
+    for asked, system in ((history, "S"), (page_history([]), "")):
+        r = ui.client.post("/ui/chat/system", json={"history": asked})
+        assert r.status_code == 200 and r.json() == {"system": system}
     count = len(ui.sent)
     for route, body in (("/ui/chat/completions", {"model": "essai/qwen", "x_history": {"upto": 0}}),
-                        ("/ui/chat/messages", {"history": page_history([], 1)}),
-                        ("/ui/chat/messages", {"history": history, "system_only": "oui"})):
+                        ("/ui/chat/system", {"history": page_history([], 1)})):
         assert ui.client.post(route, json=body).status_code == 400, (route, body)
     assert len(ui.sent) == count
 

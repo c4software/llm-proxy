@@ -5,7 +5,6 @@
 import { ref, computed, nextTick } from "vue";
 import { useLocalStorage } from "@vueuse/core";
 import { ask } from "./ask.js";
-import { modelCaps } from "./browser.js";
 import { num } from "../lib/format.js";
 import * as Compact from "./compact.js";
 import { history } from "./api.js";
@@ -90,15 +89,8 @@ export function useChatCompact({
           throw new Error("session expirée");
         }
       };
-      const entry = modelEntry(conv.model);
       const once = async (list) => {
-        if (entry && entry.answer) {
-          await entry.answer(list, s, ctrl.signal, (t) => { status.value = t; });
-          return;
-        }
-        /** @type {any} */
-        const body = { model: conv.model, messages: list };
-        if (modelCaps(entry).reasoning) body.chat_template_kwargs = { enable_thinking: false };
+        const body = { model: conv.model, messages: list, chat_template_kwargs: { enable_thinking: false } };
         try {
           await ask(body, s, { signal: ctrl.signal, incognito: conv.incognito });
         } catch (e) {

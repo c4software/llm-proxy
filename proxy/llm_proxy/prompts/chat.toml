@@ -1,8 +1,8 @@
 # Les prompts du CHAT de la page : les messages que le proxy envoie au
 # modèle (ui/chat_history.py : l'état joint, les réveils, les rappels…), la
-# demande de résumé (ui/compaction.py), le protocole de Gemini Nano. Une
-# table par sujet. Ceux que la page remplit elle-même (le résumé, pour
-# estimer le contexte ; Gemini Nano) lui arrivent avec /ui/session
+# demande de résumé (ui/compaction.py). Une table par sujet. Celui que la
+# page remplit elle-même (le résumé, pour estimer le contexte) lui arrive
+# avec /ui/session
 # (`chat.prompts`, prompts.for_page). Modifiables par l'admin dans
 # Configuration → Prompts (docs/prompts.md).
 
@@ -43,9 +43,3 @@ task = '''[Long task run by the proxy, round {round}, {left} left before the dea
 [tasks]
 continue = "Continue the task where you left off."
 verify = "Before ending the task, check it against the original request, part by part: run the tests or checks you can, re-read the result, look for what is missing or wrong. If a requested part is not done yet, do not call `finish_task`: do it, in this round and the next ones. Once everything is done and verified, call `finish_task` again."
-
-[gemini_nano]
-protocol = '''You always answer with a JSON object. action "answer": your complete answer, in Markdown, in text. action "ask": when a decision belongs to the user or an indispensable detail is missing, text introduces it in one sentence and questions contains 1 to {max_questions} multiple-choice questions — header of 1 to 3 words, {min_options} to {max_options} short options, each with a one-sentence description. Do not ask unnecessary questions; once the user's answers are received, answer (action "answer").'''
-answers = '''My answers to your questions:
-{answers}'''
-question = "Question: {question}"

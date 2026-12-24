@@ -5,10 +5,10 @@ descriptions des outils du proxy et du navigateur et de leurs paramètres,
 consignes des familles d'outils du navigateur et de certains outils du proxy
 (ajoutées au prompt système), textes des messages du chat (résumé d'une
 conversation compactée, état du moment des outils, marques des tours menés par
-le proxy, tâches longues, protocole de Gemini Nano), consigne de fin de budget
-d'outils, instructions du serveur MCP, consigne d'agrandissement d'une image.
-Ils sont définis dans un catalogue et modifiables par l'admin depuis
-*Configuration → Prompts*, sans reconstruire l'image.
+le proxy, tâches longues), consigne de fin de budget d'outils, instructions du
+serveur MCP, consigne d'agrandissement d'une image. Ils sont définis dans un
+catalogue et modifiables par l'admin depuis *Configuration → Prompts*, sans
+reconstruire l'image.
 
 Les messages d'erreur et les résultats des outils ne sont pas des prompts :
 ils restent dans le code.
@@ -22,7 +22,7 @@ fichier TOML par domaine :
 |---|---|
 | `tools.toml` | Outils du proxy (`web_fetch`, `ocr`, `code_execution`…), consigne d'un outil ajoutée au prompt système du chat quand il est coché (`solution.guidance`), consigne de fin de budget d'outils, agrandissement d'image |
 | `page.toml` | Outils du navigateur (`<outil>.description`, `<outil>.param.<chemin>`), consignes de leurs familles (`family.<clé>.guidance`) et état du moment d'une famille, joint au message de l'utilisateur (`family.<clé>.state…`) ; variables : les `settings` de l'outil, et pour l'état, ce que la page connaît (identifiants, noms, nombres) ; rappel joint à une commande de `run_shell` qui échoue (`run_shell.failed`) |
-| `chat.toml` | Textes des messages du chat, que le proxy compose (`ui/chat_history.py`) : demande de résumé et résumé d'une conversation compactée (`compact.*`), état du moment et marques des tours menés par le proxy (`messages.*`), relances d'une [tâche longue](taches.md) (`tasks.*`), protocole de Gemini Nano (`gemini_nano.*`) |
+| `chat.toml` | Textes des messages du chat, que le proxy compose (`ui/chat_history.py`) : demande de résumé et résumé d'une conversation compactée (`compact.*`), état du moment et marques des tours menés par le proxy (`messages.*`), relances d'une [tâche longue](taches.md) (`tasks.*`) |
 | `mcp.toml` | Instructions du serveur MCP exposé |
 
 Une table par sujet, une clé par texte : `[web_fetch]` puis
@@ -33,11 +33,10 @@ d'un paramètre s'écrit `"param.<nom>"`.
 
 Un texte peut contenir des **variables** `{nom}`, remplies à chaque usage par
 le proxy, ou par la page pour ceux qu'elle remplit elle-même
-(`compact.preamble`, `gemini_nano.*`, `family.<clé>.state…`,
-`run_shell.failed`) : une borne (`{max_pages}`), le nom d'un outil
-(`{web_search}`), ou un fragment qui n'est présent que si un autre outil est
-proposé au modèle en même temps (`{search_hint}`, vide sinon). `{{` et `}}`
-écrivent une accolade.
+(`compact.preamble`, `family.<clé>.state…`, `run_shell.failed`) : une borne
+(`{max_pages}`), le nom d'un outil (`{web_search}`), ou un fragment qui n'est
+présent que si un autre outil est proposé au modèle en même temps
+(`{search_hint}`, vide sinon). `{{` et `}}` écrivent une accolade.
 
 Un texte modifié n'utilise que les variables de son texte par défaut. Les
 variables permises sont affichées dans l'édition et rendues par
@@ -58,7 +57,6 @@ comportement du chat :
 | Compactage d'une conversation | `compact.*` |
 | État du moment | `messages.*`, `family.<clé>.state…` |
 | Consignes des familles d'outils | `family.<clé>.guidance`, `solution.guidance` |
-| Gemini Nano | `gemini_nano.*` |
 | Agrandir une image | `image_generation.upscale` |
 
 *Tous les textes* ajoute les catégories *Outils du proxy*, *Outils du
