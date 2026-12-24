@@ -211,9 +211,14 @@ def public(doc: dict, details: bool) -> tuple[dict, list[str]]:
 
 
 def _run(fn):
+    """fn(conn), pour un compte : les copies échues partent, supprimées aussi."""
     def q(c):
+        before = c.total_changes
         c.execute("DELETE FROM shares WHERE expires <= ?", (time.time(),))
-        return fn(c)
+        out = fn(c)
+        if c.total_changes > before:
+            conversations.reclaim(c)
+        return out
     return conversations.run(q)
 
 
@@ -266,9 +271,16 @@ def revoke(owner: str, cid: str) -> int:
                                     (owner, cid)).rowcount)
 
 
+def _opened(conn, token: str, columns: str):
+    """Le partage encore ouvert, par son jeton. Une LECTURE : un inconnu ne
+    fait rien écrire dans la base de l'historique."""
+    return conn.execute(f"SELECT owner, {columns} FROM shares "
+                        "WHERE token = ? AND (expires IS NULL OR expires > ?)",
+                        (token, time.time())).fetchone()
+
+
 def read(token: str) -> tuple[str, dict] | None:
-    row = _run(lambda c: c.execute(
-        "SELECT owner, title, created, doc FROM shares WHERE token = ?", (token,)).fetchone())
+    row = conversations.run(lambda c: _opened(c, token, "title, created, doc"))
     if row is None:
         return None
     owner, title, created, doc = row
@@ -276,9 +288,12 @@ def read(token: str) -> tuple[str, dict] | None:
 
 
 def asset(token: str, aid: str) -> tuple[str, tuple[str, str, bytes]] | None:
-    row = _run(lambda c: c.execute(
-        "SELECT owner, assets FROM shares WHERE token = ?", (token,)).fetchone())
-    if row is None or aid not in json.loads(row[1]):
-        return None
-    found = conversations.asset(row[0], aid)
-    return found and (row[0], found)
+    def q(c):
+        row = _opened(c, token, "conversation, assets")
+        if row is None or aid not in json.loads(row[2]):
+            return None
+        found = c.execute("SELECT type, name, data FROM assets "
+                          "WHERE owner = ? AND conversation = ? AND id = ?",
+                          (row[0], row[1], aid)).fetchone()
+        return found and (row[0], found)
+    return conversations.run(q)

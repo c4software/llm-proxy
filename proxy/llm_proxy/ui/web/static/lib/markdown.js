@@ -43,7 +43,7 @@ export const Markdown = (() => {
   function safeUrl(u) {
     u = u.trim();
     if (u.includes("\u0000")) return null;   // un jeton : jamais dans une URL
-    if (/^(https?:|mailto:)/i.test(u) || /^\/(?![/\\])/.test(u) || /^#/.test(u)) {
+    if (/^(https?:\/\/|mailto:)/i.test(u) || /^\/(?![/\\])/.test(u) || /^#/.test(u)) {
       return u;
     }
     return null;

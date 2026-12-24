@@ -4,7 +4,9 @@ ui/share_routes.py) : ce que la copie montre, à qui, et jusqu'à quand."""
 import base64
 import json
 import re
+import sqlite3
 import time
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
@@ -62,19 +64,21 @@ def test_le_lien_montre_les_echanges_a_un_inconnu_et_rien_de_prive(pages):
     a, visitor = pages(), pages(None)
     image = a.post("/ui/assets", json={"conversation": "c1", "name": "i.png", "data": PNG_URL}).json()["url"]
     secret = a.post("/ui/assets", json={"conversation": "c1", "name": "autre.png", "data": PNG_URL}).json()["url"]
+    elsewhere = a.post("/ui/assets", json={"conversation": "c2", "name": "c2.png", "data": PNG_URL}).json()["url"]
     a.put("/ui/conversations/c1", json=conv(
         system="SECRET-systeme", artifacts=[{"content": "SECRET-artifact"}],
         messages=[
             {"id": "m0", "role": "summary", "content": "SECRET-resume"},
             {"id": "m1", "role": "user", "content": "Bonjour", "attachments": [
                 {"kind": "image", "name": "i.png", "data": image},
+                {"kind": "image", "name": "c2.png", "data": elsewhere},
                 {"kind": "text", "name": "notes.txt", "data": "SECRET-texte"},
                 {"kind": "file", "name": "budget.xlsx", "size": 12, "data": secret}]},
             {"id": "m2", "role": "assistant", "content": "Salut", "model": "essai/m",
              "reasoning": "DETAIL-reflexion", "files": [{"name": "r.csv", "content": "SECRET-csv"}],
              "sources": [{"url": "https://exemple.fr/", "title": "Exemple", "text": "SECRET-source"},
                          {"url": "javascript:alert(1)", "title": "piège"}],
-             "tools": [{"id": "t", "name": "sql", "arguments": "{\"q\":\"DETAIL-arguments\"}", "status": "ok",
+             "tools": [{"id": "t", "name": "sql", "arguments": "{\"q\":\"DETAIL-arguments\"}", "status": "done",
                         "chars": 9, "preview": "DETAIL-resultat", "result": "SECRET-resultat"}],
              "steps": [{"content": "", "reasoningEnd": 16, "contentEnd": 0, "toolsEnd": 1,
                         "calls": [{"result": "SECRET-appel"}]}]}]))
@@ -89,12 +93,14 @@ def test_le_lien_montre_les_echanges_a_un_inconnu_et_rien_de_prive(pages):
     assert "SECRET" not in got.text and "DETAIL" not in got.text
     question, answer = got.json()["messages"]
     assert (question["content"], answer["content"], answer["model"]) == ("Bonjour", "Salut", "essai/m")
-    assert [x["name"] for x in question["attachments"]] == ["i.png", "notes.txt", "budget.xlsx"]
+    assert [x["name"] for x in question["attachments"]] == ["i.png", "c2.png", "notes.txt", "budget.xlsx"]
     assert [s["url"] for s in answer["sources"]] == ["https://exemple.fr/"]
-    # Ses images, et elles seules : ni un autre fichier de la conversation, ni la route du compte.
+    # Ses images, et elles seules : ni un autre fichier de la conversation, ni
+    # celle d'une autre conversation, ni la route du compte.
     aid = question["attachments"][0]["asset"]
     assert visitor.get(f"{url}/assets/{aid}").content == PNG
-    assert visitor.get(f"{url}/assets/{secret.rsplit('/', 1)[1]}").status_code == 404
+    for other in (secret, elsewhere):
+        assert visitor.get(f"{url}/assets/{other.rsplit('/', 1)[1]}").status_code == 404
     assert visitor.get(image).status_code == 401
 
     # Les détails demandés : la réflexion, les arguments, le début du résultat.
@@ -234,9 +240,14 @@ def test_un_lien_ferme_ne_repond_plus(pages, monkeypatch):
     closed(url, "conversation supprimée")
 
     url = fresh(days=1)
-    with monkeypatch.context() as m:
-        m.setattr(shares.time, "time", lambda: clock() + 86401)
+    with monkeypatch.context() as m, sqlite3.connect(conversations.DB_PATH) as base:
+        version = lambda: base.execute("PRAGMA data_version").fetchone()  # noqa: E731
+        # Pour les partages seulement : la session du compte, elle, tient.
+        m.setattr(shares, "time", SimpleNamespace(time=lambda: clock() + 86401))
+        before = version()
         closed(url, "échu")
+        assert version() == before, "un inconnu ne fait rien écrire dans la base"
+        assert a.get("/ui/shares").json()["shares"] == []
     url = fresh(days=0)
     with monkeypatch.context() as m:
         m.setattr(shares.time, "time", lambda: clock() + 10 * 365 * 86400)

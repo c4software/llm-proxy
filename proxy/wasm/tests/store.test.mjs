@@ -78,6 +78,7 @@ test("une révision dépassée suspend l'enregistrement ; reprendre l'autre vers
   conv.messages.push({ role: "user", content: "quatre" });
   await S.persist();
   assert.equal(puts.length, n, "rien ne part pendant le conflit");
+  await assert.rejects(S.saveNow(conv), { type: "conflict" }, "qui l'attend sait pourquoi");
   await S.resolveConflict("reload");
   assert.equal(S.state.conflict, null);
   const now = S.state.convs.find((c) => c.id === conv.id);

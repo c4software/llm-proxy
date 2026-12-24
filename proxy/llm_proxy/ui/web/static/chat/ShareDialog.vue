@@ -95,7 +95,7 @@ export default {
           <summary>Autres conversations partagées ({{ others.length }})</summary>
           <ul>
             <li v-for="s in others" :key="s.conversation">
-              <a :href="link(s)" target="_blank" rel="noopener">{{ s.title }}</a>
+              <a :href="link(s)" target="_blank" rel="noopener">{{ s.title || "Sans titre" }}</a>
               <span class="dim">{{ s.expires ? "jusqu'au " + day(s.expires) : "sans limite" }}</span>
               <button type="button" class="link" :disabled="busy" @click="revoke(s.conversation)">Arrêter</button>
             </li>

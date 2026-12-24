@@ -252,7 +252,8 @@ export const ChatStore = (() => {
       await persist();
     } finally { forced.delete(c.id); }
     if (saved.get(c.id) !== JSON.stringify(toRaw(c))) {
-      throw new Error(state.storageWarning || `« ${c.title} » n'est pas enregistrée.`);
+      const e = new Error(state.storageWarning || `« ${c.title} » n'est pas enregistrée.`);
+      throw state.conflict?.id === c.id ? Object.assign(e, { type: "conflict" }) : e;
     }
     return revs.get(c.id);
   }
