@@ -41,6 +41,13 @@ function cut(/** @type {string} */ s) {
   return s.slice(0, HEAD) + `\n… (${s.length - HEAD - TAIL} caractères coupés) …\n` + s.slice(-TAIL);
 }
 
+// Une commande qui échoue, l'outil `solution` coché et pas encore appelé
+// dans cette réponse : le rappel de chercher l'erreur avant de l'étudier. Une
+// consigne lue au début de l'échange ne suffit pas à ce moment-là.
+/** @param {import("../contract.js").Ctx} ctx */
+const unsearched = (ctx) => (ctx.hosted || []).includes("solution")
+  && !((ctx.live && ctx.live.tools) || []).some((/** @type {{name: string}} */ t) => t.name === "solution");
+
 class RunShell extends PageTool {
   constructor() {
     super({ name: TOOL.RUN_SHELL });
@@ -84,6 +91,9 @@ class RunShell extends PageTool {
       out.push(r.exitCode === 137 && !r.terminal ? `Tué : délai de ${timeout} s dépassé (code 137).` : `Code de sortie : ${r.exitCode}`);
     }
     out.push(text ? "Sortie :\n" + cut(text) : "(aucune sortie)");
+    // Pas d'erreur à chercher sans sortie (un grep qui ne trouve rien), ni
+    // pour une commande interrompue (130, Ctrl-C) ou tuée (137, le délai).
+    if (text.trim() && !r.running && ![0, 130, 137].includes(r.exitCode) && unsearched(ctx)) out.push(prompt("run_shell.failed"));
     const got = await deliver(ctx, r.outputs);
     out.push(...got.lines);
     const result = out.join("\n");

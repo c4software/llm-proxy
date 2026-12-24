@@ -118,6 +118,7 @@ arguments. Le reste a un défaut.
 | `render(args, sources) -> str` | Refait le texte depuis des sources. Seulement pour un outil lié au bloc Anthropic `web_search_tool_result`, dont le client rejoue les sources et non le texte |
 | `offered` | Où l'outil est **offert**, un ensemble de `Offer` : `api` (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/tools`, `/mcp`), `web` (le chat de la page, `/ui/tools`, et les réponses des webhooks entrants). Ailleurs, il n'est ni présenté, ni listé, ni exécutable. C'est une présentation, pas une autorisation : voir [Sécurité](securite.md#extensions). Défaut : les deux |
 | `runs` | Où l'outil **s'exécute** : `Runs.PROXY` (défaut, son `run`) ou `Runs.BROWSER` (`BrowserTool` : la page l'exécute ; il n'a ni `run`, ni liaison, ni `timeout`, ni `max_calls`, et n'est offert qu'au `web`) |
+| `guidance` | La consigne que le chat de la page ajoute au prompt système quand l'outil est coché, en anglais : pour un outil que sa description seule ne fait pas appeler au bon moment. Figée d'un tour à l'autre. Sans effet sur un outil du navigateur (sa famille a la sienne). Défaut : `""` |
 | `settings` | Des valeurs que le prompt cite et que l'exécution applique (une borne, un délai), écrites une fois. Pour un outil du navigateur, la page les reçoit avec la déclaration. Défaut : vide |
 | `extra` | Les membres publics qu'un outil **fourni** ajoute à l'interface (l'état d'un outil MCP : `server`, `schema`…). Vide pour un outil natif |
 

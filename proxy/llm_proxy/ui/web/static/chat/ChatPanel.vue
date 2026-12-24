@@ -558,7 +558,7 @@ const ChatPanel = {
     });
     // Ce que coûte un choix du menu Outils, coché ou non : ses fonctions,
     // et la consigne de la famille.
-    const hostedCost = (g) => Compact.estimate(JSON.stringify(g.specs || []));
+    const hostedCost = (g) => Compact.estimate(JSON.stringify(g.specs || []) + (g.guidance || ""));
     function familyCost(f) {
       const c = current.value;
       const ctx = c ? toolCtx(c, null) : null;

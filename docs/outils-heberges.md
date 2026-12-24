@@ -692,10 +692,14 @@ Seul l'utilisateur supprime, dans le tableau de bord.
 
 **À l'initiative du modèle** : à la différence de
 [`memory`](#mémoire-persistante-memory), la description de l'outil lui
-demande de chercher dès qu'une erreur ou un refus ne s'explique pas, avec son
-texte exact et avant de sonder, puis de garder une solution une fois le
-problème résolu et le résultat vérifié ; ni avancement, ni notes de travail,
-ni secret, ni une solution déjà gardée qui a suffi.
+demande de chercher en premier quand la demande cite une erreur ou un refus,
+avec son texte exact, sinon dès qu'un résultat en montre un ; puis de garder
+une solution une fois le problème résolu et le résultat vérifié ; ni
+avancement, ni notes de travail, ni secret, ni une solution déjà gardée qui a
+suffi. Dans le chat de la page, deux [textes](prompts.md) le redisent : une
+consigne au prompt système quand l'outil est coché (`solution.guidance`), et
+un rappel joint à la sortie d'une commande de la VM Linux qui échoue, tant
+que l'outil n'a pas servi dans la réponse (`run_shell.failed`).
 
 **Cloisonnées** comme la mémoire persistante : par compte, sinon par clé ;
 communes sur un proxy ouvert. Bornes : `max_per_user` solutions, `max_chars`

@@ -304,23 +304,25 @@ def test_chat_offers_one_switch_per_mcp_server(ui, monkeypatch):
     un seul interrupteur pour eux, un par type pour les autres."""
     from types import SimpleNamespace as T
 
-    def tool(name, kinds):
+    def tool(name, kinds, guidance=""):
         # Sa fonction dit avec qui elle est présentée : son groupe.
-        return T(name=name, kinds=kinds,
+        return T(name=name, kinds=kinds, guidance=guidance,
                  spec=lambda present: {"name": name, "with": sorted(present)})
     found = [tool("web_search", ("web_search",)),
              tool("web_fetch", ("web_search",)),
-             tool("issues", ("issues", "mcp:github", "mcp")),
-             tool("pulls", ("pulls", "mcp:github", "mcp"))]
+             tool("issues", ("issues", "mcp:github", "mcp"), "Issues first."),
+             tool("pulls", ("pulls", "mcp:github", "mcp"), "Then pulls.")]
     monkeypatch.setattr(tools, "Hosted", lambda **kw: T(tools=found))
     login(ui)
     web = ["web_fetch", "web_search"]
     github = ["issues", "pulls"]
     assert ui.client.get("/ui/session").json()["chat"]["tools"] == [
         {"type": "web_search", "tools": ["web_search", "web_fetch"],
-         "specs": [{"name": "web_search", "with": web}, {"name": "web_fetch", "with": web}]},
+         "specs": [{"name": "web_search", "with": web}, {"name": "web_fetch", "with": web}],
+         "guidance": ""},
         {"type": "mcp:github", "tools": ["issues", "pulls"],
-         "specs": [{"name": "issues", "with": github}, {"name": "pulls", "with": github}]}]
+         "specs": [{"name": "issues", "with": github}, {"name": "pulls", "with": github}],
+         "guidance": "Issues first.\n\nThen pulls."}]
 
 
 def test_models_for_chat_or_the_whole_catalogue(ui, monkeypatch):

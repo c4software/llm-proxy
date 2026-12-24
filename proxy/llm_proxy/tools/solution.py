@@ -124,6 +124,10 @@ class SolutionTool(Tool):
     def enabled(self) -> bool:
         return ENABLED
 
+    @property
+    def guidance(self) -> str:
+        return prompts.text("solution.guidance")
+
     def prompt(self, present) -> str:
         return prompts.text("solution.description", max_chars=solutions.MAX_CHARS)
 

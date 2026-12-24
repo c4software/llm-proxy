@@ -110,7 +110,9 @@ affiche le bloc ligne à ligne (invite `>`) et l'exécute d'un coup. Il s'agit
 d'un sous-shell : un `exit` ou un `cd` du script ne modifie pas le shell de
 l'utilisateur. La consigne indique au modèle que le terminal est ouvert ;
 les demandes « lance le script » ou « montre-moi les fichiers » suffisent.
-Le modèle reçoit la sortie et le code de sortie.
+Le modèle reçoit la sortie et le code de sortie ; si la commande échoue et
+que l'outil [`solution`](outils-heberges.md#solutions-gardées-solution) est
+coché, un rappel l'invite à y chercher l'erreur.
 
 - **Une commande qui dépasse le délai** (un serveur, une boucle, `top`)
   reste dans le terminal à la disposition de l'utilisateur, qui l'arrête

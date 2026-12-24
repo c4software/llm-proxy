@@ -39,7 +39,9 @@ def chat_tool_groups() -> list[dict]:
     web_grep), avec les outils actifs qu'il présente. Relu à chaque
     appel : un serveur MCP découvert depuis y entre. `specs` : les
     fonctions que le proxy présentera au modèle pour ce groupe, que la
-    page montre (le prompt qu'elle n'envoie pas) et compte en tokens."""
+    page montre (le prompt qu'elle n'envoie pas) et compte en tokens.
+    `guidance` : les consignes de ces outils (Tool.guidance), que la page
+    ajoute au prompt système quand le groupe est coché."""
     groups: dict[str, list] = {}
     for tool in tools.Hosted(offer=tools.Offer.WEB).tools:
         if tool.kinds:
@@ -52,7 +54,8 @@ def chat_tool_groups() -> list[dict]:
     for kind, found in groups.items():
         present = frozenset(t.name for t in found)
         out.append({"type": kind, "tools": [t.name for t in found],
-                    "specs": [t.spec(present) for t in found]})
+                    "specs": [t.spec(present) for t in found],
+                    "guidance": "\n\n".join(t.guidance for t in found if t.guidance)})
     return out
 
 

@@ -20,7 +20,7 @@ vi.mock("../../llm_proxy/ui/web/static/chat/tools/sandbox/vendor.js", async (rea
   vendorUrl: async (path) => (path === "xterm.js" ? XTERM : `${path}?v=1`),
   vendorFetch: async (path) => (path.endsWith("manifest.json") ? JSON.stringify({ sdk: "uk/web.mjs" }) : ""),
 }));
-const machine = { log: [], boot: Promise.resolve(), fails: false };
+const machine = { log: [], boot: Promise.resolve(), fails: false, exec: {} };
 class FakeWorker {
   terminate() { this.dead = true; }
   async postMessage(m) {
@@ -34,7 +34,7 @@ class FakeWorker {
       const refused = m.method === "folder" && machine.fails;
       if (m.method === "folder" && !refused) this.folder = [...m.args[0].keys()].join();
       if (m.method === "exec") machine.log.push(`${m.args[0]} : réseau ${this.net}, dossier « ${this.folder || ""} »`);
-      reply({ op: "reply", id: m.id, ok: !refused, error: "refusé", value: { log: new Uint8Array(), exitCode: 0, outputs: [] } });
+      reply({ op: "reply", id: m.id, ok: !refused, error: "refusé", value: { log: new Uint8Array(), exitCode: 0, outputs: [], ...machine.exec } });
     }
   }
 }
@@ -62,7 +62,7 @@ afterEach(async () => {
   linux.setFolders(() => null);
   linux.vm.relay = false;
   await linux.stop();
-  Object.assign(machine, { log: [], boot: Promise.resolve(), fails: false });
+  Object.assign(machine, { log: [], boot: Promise.resolve(), fails: false, exec: {} });
   vi.unstubAllGlobals();
 });
 
@@ -125,7 +125,8 @@ test("le dossier n'est pas montré à la VM tant que son réseau est ouvert, et 
   assert.equal(linux.folderOf({ id: "c1", linuxNetwork: true }), ws, "sans relais, la VM n'a pas de réseau");
 });
 
-test("la machine ne tient jamais à la fois le réseau et le dossier, ni le dossier d'une autre conversation", async () => {
+// Ce que la page demande au navigateur pour démarrer la machine.
+function browser() {
   vi.stubGlobal("Worker", FakeWorker);
   vi.stubGlobal("ResizeObserver", class { observe() {} });
   vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
@@ -133,6 +134,32 @@ test("la machine ne tient jamais à la fois le réseau et le dossier, ni le doss
     ? { "linux.erofs": "db5a66eba01e" } : { path: "/relais" }));
   Object.assign(document, { head: { append() {} }, body: { append() {}, appendChild() {} }, documentElement: {},
                             createElement: () => ({ style: {}, append() {} }) });
+}
+
+test("run_shell : une commande qui échoue rappelle de chercher l'erreur, si l'outil `solution` est là et n'a pas servi", async () => {
+  browser();
+  const shell = FAMILIES[0].tools.find((t) => t.name === "run_shell");
+  shell.settings = { timeout: 5, max_timeout: 10 };
+  const log = new TextEncoder().encode("refus 17");
+  const reminder = PAGE_PROMPTS["run_shell.failed"];
+  assert.ok(reminder);
+  for (const [exec, hosted, used, want, cas] of [
+    [{ log, exitCode: 1 }, ["solution"], [], true, "un échec"],
+    [{ log, exitCode: 0 }, ["solution"], [], false, "une commande qui réussit"],
+    [{ exitCode: 1 }, ["solution"], [], false, "un échec sans rien à chercher"],
+    [{ log, exitCode: 137 }, ["solution"], [], false, "une commande tuée à la fin de son délai"],
+    [{ log, exitCode: 1 }, ["memory"], [], false, "l'outil n'est pas coché"],
+    [{ log, exitCode: 1 }, ["solution"], [{ name: "solution" }], false, "déjà cherché dans cette réponse"],
+  ]) {
+    machine.exec = exec;
+    const got = await shell.run({ script: "python3 x.py", terminal: false },
+                                { conv: { id: "S" }, hosted, live: { tools: used } });
+    assert.equal(got.includes(reminder), want, cas);
+  }
+});
+
+test("la machine ne tient jamais à la fois le réseau et le dossier, ni le dossier d'une autre conversation", async () => {
+  browser();
   const ws = workspace.openFolder([Object.assign(new File(["un"], "a.txt"), { webkitRelativePath: "projet/a.txt" })]);
   linux.setFolders((conv) => (conv.id === "A" ? ws : null));
   linux.vm.relay = true;

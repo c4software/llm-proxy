@@ -321,6 +321,10 @@ class Tool:
     # borne, un délai) : écrites UNE fois, ici ; la page les reçoit avec la
     # déclaration d'un outil du navigateur (PageTool.settings).
     settings: Mapping = MappingProxyType({})
+    # Sa CONSIGNE : ce que le chat de la page ajoute au prompt système quand
+    # l'outil est coché, si sa description ne suffit pas à le faire appeler
+    # au bon moment. En anglais, figée d'un tour à l'autre ; «» = aucune.
+    guidance = ""
     # Les membres publics qu'un outil FOURNI ajoute à l'interface (l'état
     # d'un outil MCP : son serveur, son schéma…). Un outil natif n'en a pas.
     extra: frozenset[str] = frozenset()
