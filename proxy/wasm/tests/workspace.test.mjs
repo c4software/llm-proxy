@@ -129,7 +129,8 @@ test("la machine ne tient jamais à la fois le réseau et le dossier, ni le doss
   vi.stubGlobal("Worker", FakeWorker);
   vi.stubGlobal("ResizeObserver", class { observe() {} });
   vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
-  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ path: "/relais" }), { headers: { "content-type": "application/json" } }));
+  vi.stubGlobal("fetch", async (url) => Response.json(String(url).endsWith("versions.json")
+    ? { "linux.erofs": "db5a66eba01e" } : { path: "/relais" }));
   Object.assign(document, { head: { append() {} }, body: { append() {}, appendChild() {} }, documentElement: {},
                             createElement: () => ({ style: {}, append() {} }) });
   const ws = workspace.openFolder([Object.assign(new File(["un"], "a.txt"), { webkitRelativePath: "projet/a.txt" })]);
@@ -155,8 +156,9 @@ test("la machine ne tient jamais à la fois le réseau et le dossier, ni le doss
   await assert.rejects(run({ id: "B" }, "cinq"));
   await run({ id: "B" }, "six");
   // Son image se lit par plages, gardées une à une par le navigateur : le SDK
-  // ne les garde pas si l'adresse a une requête (« ?v= »).
-  assert.match(machine.distro, /\/linux\/linux\.erofs$/);
+  // ne les garde pas si l'adresse a une requête (« ?v= »), et une image
+  // changée est à une autre adresse.
+  assert.match(machine.distro, /\/vendor\/@db5a66eba01e\/linux\/linux\.erofs$/);
   assert.deepEqual(machine.log, ["un : réseau ouvert, dossier «  »", "deux : réseau coupé, dossier « a.txt »",
     "trois : réseau ouvert, dossier «  »", "quatre : réseau coupé, dossier « a.txt »", "six : réseau coupé, dossier «  »"]);
 });

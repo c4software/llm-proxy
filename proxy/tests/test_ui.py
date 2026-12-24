@@ -5,6 +5,7 @@ la fixture `proxy` de conftest.py. Aucun réseau."""
 
 import base64
 import json
+import os
 
 from fastapi.testclient import TestClient
 
@@ -95,6 +96,25 @@ def test_a_range_request_gets_its_range_even_when_revalidated(page_build):
         assert r.headers["content-range"] == "bytes 16-31/4096", headers
 
 
+def test_a_new_build_of_the_same_file_keeps_what_the_browser_has(page_build):
+    """L'image du proxy est reconstruite à chaque version, ses fichiers
+    redatés. Un contenu inchangé garde son ETag : le navigateur, qui revalide
+    ses plages (If-Range), reçoit la plage, pas le fichier entier — la VM
+    Linux ne démarrait pas après une mise à jour. Un contenu changé en change."""
+    image = page_build.parent / "vendor" / "linux" / "linux.erofs"
+    image.parent.mkdir()
+    image.write_bytes(b"a" * 4096)
+    c, url = TestClient(A.app), "/ui/static/vendor/@db5a66eba01e/linux/linux.erofs"
+    etag = c.get(url).headers["etag"]
+    assert c.get("/ui/static/vendor/linux/linux.erofs").headers["etag"] == etag
+    ranged = {"Range": "bytes=0-15", "If-Range": etag}
+    os.utime(image, (1, 1))
+    assert c.get(url, headers=ranged).status_code == 206
+    image.write_bytes(b"b" * 4096)
+    r = c.get(url, headers=ranged)
+    assert r.status_code == 200 and r.headers["etag"] != etag
+
+
 def test_the_page_is_the_build_and_its_assets_are_kept_a_year(page_build):
     """La page est le index.html du build, tel quel, jamais gardée : c'est
     elle qui porte les noms à empreinte de ses fichiers (Vite), gardés un an.
@@ -112,7 +132,7 @@ def test_the_page_is_the_build_and_its_assets_are_kept_a_year(page_build):
     icon = c.get("/ui/static/assets/%2e%2e/icon.svg")
     assert icon.status_code == 200 and icon.headers["cache-control"] == "no-cache"
     for path in ("/ui/static/..%2Fsecret.txt", "/ui/static/vendor/..%2Fsecret.txt",
-                 "/ui/static/assets/absent.js"):
+                 "/ui/static/vendor/@db5a66eba01e/..%2Fsecret.txt", "/ui/static/assets/absent.js"):
         assert c.get(path).status_code == 404, path
 
 

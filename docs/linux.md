@@ -392,10 +392,11 @@ n'est jamais mis en cache. Une modification change l'adresse du fichier ;
 une version inchangée conserve la même adresse et n'est pas retéléchargée
 (`chat/tools/sandbox/vendor.js`).
 
-L'image `linux.erofs` fait exception : elle est demandée **sans empreinte**.
-Le SDK la lit par blocs et ne les laisse au cache du navigateur que si
-l'adresse n'a pas de requête. Il compare l'`ETag` de chaque bloc : une image
-changée n'est pas mélangée à l'ancienne.
+L'image `linux.erofs` porte son empreinte dans le chemin
+(`vendor/@db5a66eba01e/linux/linux.erofs`) : le SDK la lit par blocs et ne
+les laisse au cache du navigateur que si l'adresse n'a pas de requête. Ils y
+restent après une mise à jour du proxy qui ne change pas l'image. L'`ETag`
+de tous ces fichiers est l'empreinte de leur contenu, pas leur date.
 
 ## Licences
 

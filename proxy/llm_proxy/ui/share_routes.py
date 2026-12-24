@@ -119,7 +119,7 @@ def _unknown() -> Response:
 
 @router.api_route(SHARE_PREFIX + "static/{path:path}", methods=["GET", "HEAD"])
 async def share_static(path: str, request: Request):
-    return static_files.served(path, request, static_files.SHARE)
+    return await static_files.served(path, request, static_files.SHARE)
 
 
 @router.api_route(SHARE_PREFIX + "{token}", methods=["GET", "HEAD"], response_class=HTMLResponse)
