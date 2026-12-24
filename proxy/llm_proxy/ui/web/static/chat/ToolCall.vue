@@ -23,9 +23,10 @@ export default {
     const args = computed(() => Object.entries(callArguments(props.c.arguments)).map(([name, v]) => ({
       name, text: typeof v === "string" ? v : JSON.stringify(v, null, 2) })));
     // Suivre la fin jusqu'au résultat, sauf si l'utilisateur est remonté lire.
-    watch(() => [open.value, props.c.arguments, props.c.status], async () => {
+    const live = (/** @type {string} */ status) => status === "writing" || status === "running";
+    watch(() => [open.value, props.c.arguments, props.c.status], async ([, , now], [, , before]) => {
       const el = detail.value;
-      if (!writing.value && props.c.status !== "running" || (el && el.scrollHeight - el.scrollTop - el.clientHeight > 40)) return;
+      if (!live(now) && !live(before) || (el && el.scrollHeight - el.scrollTop - el.clientHeight > 40)) return;
       await nextTick();
       if (detail.value) detail.value.scrollTop = detail.value.scrollHeight;
     });

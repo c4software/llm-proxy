@@ -914,7 +914,8 @@ const ChatPanel = {
         chip = live.tools[live.tools.length - 1];
         // L'appel précédent est écrit en entier : sa puce aussi.
         for (const s of calls) {
-          const other = s !== slot && live.tools.find((t) => t.id === s.id && t.status === "writing");
+          // `calls` suit les numéros du fournisseur, qui peut en sauter.
+          const other = s && s !== slot && live.tools.find((t) => t.id === s.id && t.status === "writing");
           if (other) note(other, s);
         }
       }

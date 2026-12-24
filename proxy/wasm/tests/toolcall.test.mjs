@@ -27,7 +27,7 @@ test("une puce se déplie à tout moment : pendant l'écriture, pendant l'exécu
   for (const part of ["<pre>ls</pre>", "a.csv", "à la fin de l'appel"]) {
     assert.ok(running.replaceAll("&#39;", "'").includes(part), `${part} dans ${running}`);
   }
-  const done = await html({ ...c, status: "ok", chars: 5000, preview: "total 12" });
+  const done = await html({ ...c, status: "done", chars: 5000, preview: "total 12" });
   assert.match(done, /<pre>ls<\/pre>/);
   assert.match(done, /<pre>total 12\n…<\/pre>/);
   assert.doesNotMatch(await html(c, false), /<pre>/, "repliée, rien n'est calculé");
