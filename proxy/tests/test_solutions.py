@@ -98,7 +98,10 @@ def test_une_correction_prend_la_place_de_la_solution_corrigee():
     for args in ({}, {"query": "nslookup"}):
         found = sol(command="search", **args).text
         assert new in found and old not in found, args
-    assert new in sol(command="read", id=old).text and old in sol(command="read", id=new).text
+    before, after = (sol(command="read", id=sid).text for sid in (old, new))
+    assert new in before and old in after
+    # Seule la dernière en date est à appliquer.
+    assert solution.APPLY in after and solution.APPLY not in before
     # La page montre les deux, et laquelle est remplacée.
     assert {s["id"]: s["replaced"] for s in solutions.search("a", "")[0]} == {old: True, new: False}
 
@@ -198,12 +201,13 @@ def test_les_etapes_forment_un_graphe_sans_cycle():
 
 
 def test_une_lecture_coupee_garde_le_resultat(monkeypatch):
-    """[tools].max_result_chars coupe la fin : des étapes, pas le résultat."""
+    """[tools].max_result_chars coupe la fin : des étapes, ni le résultat ni
+    le rappel de l'appliquer."""
     monkeypatch.setattr(tools, "MAX_RESULT_CHARS", 1000)
     sid = saved(steps=[{"kind": "check", "text": "x" * 100}] * 12)
     hosted = tools.Hosted([solution.TOOL])
     text = go(hosted.run("solution", json.dumps({"command": "read", "id": sid}), 0, client="a")).text
-    assert text.endswith("[truncated]") and DNS["result"] in text
+    assert text.endswith("[truncated]") and DNS["result"] in text and solution.APPLY in text
 
 
 def test_la_borne_est_par_compte(monkeypatch):
