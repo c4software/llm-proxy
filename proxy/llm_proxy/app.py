@@ -26,7 +26,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse
 
 from .core import config
-from .core.httputil import error_response
+from .core.httputil import error_response, path_of
 
 from .access import auth
 from .access.auth import UISession
@@ -76,7 +76,7 @@ app.add_middleware(UISession)
 # l'auth, qui n'a encore rien à vérifier.
 @app.middleware("http")
 async def setup_gate(request: Request, call_next):
-    path = request.url.path
+    path = path_of(request)
     if config.SETUP and not (path == "/" or path == "/healthz" or path == "/ui"
                              or path.startswith("/ui/")):
         return error_response("openai", 503, "setup_required",

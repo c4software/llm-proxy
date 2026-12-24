@@ -39,6 +39,21 @@ def test_page_opens_without_key_and_session_asks_for_one(ui):
     assert ui.client.get("/ui/usage?start_time=0").status_code == 401
 
 
+def test_the_host_header_never_decides_what_opens_without_a_key(ui):
+    """Starlette recompose `request.url` avec l'en-tête Host : « h/healthz? »
+    y passe pour le chemin. Les droits se lisent sur le chemin routé."""
+    doors = ("healthz", "ui", "ui/static/x", "local-ai/models.json", "v1/files/a/b", "hooks/abc", "share/abc")
+    for door in doors:
+        for end in ("?", "#"):
+            host = {"host": f"h/{door}{end}"}
+            for method, path, body in (("GET", "/v1/models", None), ("GET", "/ui/config", None),
+                                       ("GET", "/ui/conversations", None), ("POST", "/ui/config/reload", {}),
+                                       ("POST", "/v1/chat/completions", {"model": "essai/m", "messages": []})):
+                r = ui.client.request(method, path, json=body, headers=host)
+                assert r.status_code == 401, (door + end, method, path)
+    assert ui.sent == []
+
+
 def test_page_refuses_framing_and_sniffing_without_a_csp(ui):
     """Les en-têtes de sécurité de la page — et pas de CSP : les cadres
     srcdoc (artifacts, bacs) en hériteraient (dashboard/page.py)."""

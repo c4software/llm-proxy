@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from ..core import identity
-from ..core.httputil import dialect_of, error_response
+from ..core.httputil import dialect_of, error_response, path_of
 from ..core.settings import PROXY_API_KEYS, log
 from ..storage import files, stats
 from . import accounts, fairshare, oidc
@@ -52,7 +52,7 @@ OPEN_PATHS = {("GET", "/local-ai/models.json")}
 
 
 def ui_open(request: Request) -> bool:
-    path = request.url.path
+    path = path_of(request)
     return (request.method, path) in UI_OPEN or (
         request.method in ("GET", "HEAD")
         and path.startswith(UI_PREFIX + "/static/"))
@@ -218,7 +218,7 @@ async def ui_account(request: Request) -> JSONResponse | None:
                               "connexion requise (GET /ui/auth/login)")
     request.state.user = user
     if user["role"] not in accounts.ACTIVE \
-            and (request.method, request.url.path) not in UI_INACTIVE:
+            and (request.method, path_of(request)) not in UI_INACTIVE:
         return error_response(
             "openai", 403, "account_inactive",
             "compte en attente de validation par un admin"
@@ -230,34 +230,35 @@ async def ui_account(request: Request) -> JSONResponse | None:
 
 
 async def require_proxy_key(request: Request, call_next):
+    path = path_of(request)
     # La source de ses lignes de statistiques : la page (/ui) ou un client
     # d'API ; un tour mené par le proxy pose la sienne (webhook_turn._ask).
-    stats.SOURCE.set("page" if is_ui_path(request.url.path) else "api")
+    stats.SOURCE.set("page" if is_ui_path(path) else "api")
     # /v1/files/<jeton>/<nom> : ouvert par un NAVIGATEUR, qui n'envoie pas
     # la clé du proxy. Le jeton du chemin vaut droit d'accès (files.py).
     served = request.method in ("GET", "HEAD") \
-        and files.is_link(request.url.path)
+        and files.is_link(path)
     # POST /hooks/<jeton> : un webhook entrant (ui/webhook_routes.py), envoyé
     # par un service tiers sans la clé du proxy. Le jeton vaut droit d'accès.
-    hook = request.method == "POST" and request.url.path.startswith(HOOK_PREFIX) \
-        and "/" not in request.url.path[len(HOOK_PREFIX):]
-    if not auth_required() or request.url.path == "/healthz" or served \
+    hook = request.method == "POST" and path.startswith(HOOK_PREFIX) \
+        and "/" not in path[len(HOOK_PREFIX):]
+    if not auth_required() or path == "/healthz" or served \
             or hook or ui_open(request) \
-            or ((request.method, request.url.path) in OPEN_PATHS
+            or ((request.method, path) in OPEN_PATHS
                 and not client_token(request)):
         return await call_next(request)
-    if oidc.ENABLED and is_ui_path(request.url.path):
+    if oidc.ENABLED and is_ui_path(path):
         if (denied := await ui_account(request)) is not None:
             return denied
         return await call_next(request)
-    if is_ui_path(request.url.path) and (digest := ui_key(request)):
+    if is_ui_path(path) and (digest := ui_key(request)):
         identify(request, Who(digest, digest, None))
         return await call_next(request)
     who = await key_client(client_token(request))
     if who is None:
         log.warning(
             "clé proxy absente ou invalide : %s %s → 401",
-            request.method, request.url.path,
+            request.method, path,
         )
         return error_response(
             dialect_of(request), 401, "invalid_api_key",

@@ -35,11 +35,18 @@ def error_body(message: str, type_: str) -> dict:
     return {"type": "error", "error": {"type": type_, "message": message}}
 
 
+def path_of(request: Request) -> str:
+    """Le chemin demandé, celui que lit le routage. Jamais `request.url.path`
+    pour décider d'un droit : cette adresse se recompose avec l'en-tête Host,
+    qu'écrit le client — « Host: h/healthz? » y remplacerait le chemin."""
+    return request.scope["path"]
+
+
 def dialect_of(request: Request) -> str:
     """Forme des erreurs attendue par le client : «anthropic» si la
     requête vient d'un SDK Anthropic (il pose `anthropic-version` sur
     chaque appel) ou vise /v1/messages ; «openai» sinon."""
-    if request.url.path.startswith("/v1/messages") \
+    if path_of(request).startswith("/v1/messages") \
             or "anthropic-version" in request.headers:
         return "anthropic"
     return "openai"
