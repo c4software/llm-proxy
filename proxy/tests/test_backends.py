@@ -14,9 +14,9 @@ import pytest
 
 from fakes import admin_and_user, bearer, chat_doc, everywhere
 
-from llm_proxy.access import oidc
+from llm_proxy.access import accounts, oidc
 from llm_proxy.core import config
-from llm_proxy.storage import backends as user_backends, conversations
+from llm_proxy.storage import backends as user_backends, conversations, stats
 from llm_proxy.surfaces import omarchy
 from llm_proxy.tools import webhook as slack
 from llm_proxy.ui import dashboard, webhook_routes
@@ -907,6 +907,33 @@ def test_l_admin_borne_les_modeles_d_un_compte(env, stats_db, monkeypatch):
     assert ask(bob, "essai/autre").status_code == 200
     for bad in ("essai/*", ["a b"], [f"m{i}" for i in range(201)]):
         assert alice.patch(f"/ui/users/{bob_id}", json={"models": bad}).status_code == 400, bad
+
+
+def test_la_vitesse_d_un_backend_de_compte_ne_vient_que_de_ses_propres_requetes(env, monkeypatch):
+    """Les statistiques sont tenues par nom de backend, et deux comptes
+    peuvent porter le même, ou le reprendre l'un après l'autre : chacun ne
+    voit que ce que SES requêtes ont mesuré ; un backend du TOML, ce que
+    celles de tous ont mesuré."""
+    alice, bob, _ = admin_and_user(env)
+    for who in (alice, bob):
+        who.post("/ui/backends", json={**MINE, "name": "perso"})
+    shared = alice.post("/ui/backends", json={**MINE, "name": "commun", "shared": True})
+    assert shared.status_code == 200, shared.text
+    seen = {}
+
+    def measured(keys=None):
+        if keys is None:
+            return {"perso/autre": 80.0, "commun/autre": 70.0, "essai/autre": 50.0}
+        return seen.setdefault(tuple(keys), {"perso/autre": 10.0 * (len(seen) + 1)})
+    monkeypatch.setattr(stats, "decode_speeds", measured)
+    speeds = lambda who: {m["id"]: m["speed"] for m in who.get("/ui/models").json()["data"]  # noqa: E731
+                          if m["id"].endswith("/autre")}
+    for _ in range(2):                              # la seconde fois : de mémoire, chacun la sienne
+        assert speeds(alice) == {"essai/autre": 50.0, "perso/autre": 10.0, "commun/autre": None}
+        assert speeds(bob) == {"essai/autre": 50.0, "perso/autre": 20.0, "commun/autre": None}
+        # … ni les mesures ni les clés du compte ne se relisent.
+        monkeypatch.setattr(accounts, "digests", lambda uid: pytest.fail("clés relues"))
+    assert len(seen) == 2
 
 
 def test_le_catalogue_ne_montre_que_les_modeles_permis(env):

@@ -178,6 +178,8 @@ def test_decode_speed_is_the_median_of_the_last_replies_fit_to_measure(stats_db)
     stats.close()
     stats.init()
     assert stats.decode_speeds() == {"a/m": 50.0, "b/m": 10.0}
+    assert stats.decode_speeds(["other"]) == {}      # none of this client's requests
+    assert stats.decode_speeds([""])["b/m"] == 10.0
 
 
 # ── exécutions d'outils hébergés (table tool_calls) ─────────────────────

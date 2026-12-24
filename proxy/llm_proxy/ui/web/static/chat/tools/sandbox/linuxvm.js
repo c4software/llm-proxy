@@ -604,6 +604,20 @@ export function forget(convId) {
   });
 }
 
+// Les fichiers de /work pour l'utilisateur (LinuxFiles.vue), hors de la
+// file : une commande peut tourner. Par le dossier de la conversation, vers
+// lequel /work mène.
+const MAX_OPENED = 100_000_000;      // octets d'un fichier ouvert ou téléchargé
+/** @param {any} conv @returns {Promise<{files: {path: string, size: number, at: number}[], more: boolean}>} */
+export const list = (conv) => call("list", dirOf(conv));
+/** Les octets d'un fichier de /work (chemin relatif). @param {any} conv @param {string} path @returns {Promise<Uint8Array>} */
+export async function bytesOf(conv, path) {
+  const name = `${dirOf(conv)}/${path}`;
+  const [file] = (await call("read", name, { maxFiles: 1, maxSize: MAX_OPENED })).outputs;
+  if (!file || file.name !== name) throw new Error(`« ${path} » n'est plus un fichier`);
+  return file.bytes;
+}
+
 /** Les ports où un serveur de la VM écoute. @returns {Promise<number[]>} */
 export const ports = async () => (await call("ports")).ports;
 

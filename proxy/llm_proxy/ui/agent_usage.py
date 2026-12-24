@@ -30,9 +30,9 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from ..access import accounts, fairshare
+from ..access.auth import client_keys
 from ..storage import stats
 from ..upstream import activity, backends, relaying
-from .usage_api import client_keys
 
 router = APIRouter()
 

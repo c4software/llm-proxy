@@ -18,7 +18,7 @@ from llm_proxy.upstream import catalog, relaying
 from llm_proxy.ui import compaction, dashboard, page_tools, usage_api
 from llm_proxy.surfaces import chat_api as C
 from llm_proxy.upstream import backends
-from llm_proxy.storage import conversations
+from llm_proxy.storage import conversations, stats
 from llm_proxy.access import oidc
 from llm_proxy import app as A
 from llm_proxy import prompts, tools
@@ -354,6 +354,11 @@ def test_models_for_chat_or_the_whole_catalogue(ui, monkeypatch):
                         {"qwen-image*": ["none"], "qwen*": ["none", "low", "xhigh"]})
     assert [m["efforts"] for m in ui.client.get("/ui/models?all=1").json()["data"]] \
         == [["none", "low", "xhigh"], None, ["none"]]
+    # La vitesse de génération mesurée ; None : pas de mesure.
+    monkeypatch.setattr(stats, "decode_speeds", lambda keys=None: {"essai/qwen": 45.26})
+    catalog.forget()
+    assert [m["speed"] for m in ui.client.get("/ui/models?all=1").json()["data"]] \
+        == [45.3, None, None]
 
 
 def test_chat_generates_an_image_with_an_image_model(ui, monkeypatch):

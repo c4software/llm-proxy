@@ -12,6 +12,7 @@ from fakes import FakeUpstream, bearer, fake_backend
 from llm_proxy.access import auth
 from llm_proxy.storage import stats
 from llm_proxy.surfaces import omarchy
+from llm_proxy.upstream import catalog as models
 
 KEY = "0f6c2f9e-4b1a-4c7e-9d4e-2a1b3c4d5e6f"
 BACKEND_KEY = "sk-backend-secret-omarchy"
@@ -100,7 +101,7 @@ def test_la_liste_porte_la_vitesse_mesuree_relue_au_plus_une_fois_par_minute(sha
     par SPEEDS_TTL."""
     calls, current = [], {"essai/mistral_small-3.2": 50.0}
 
-    def fake_speeds():
+    def fake_speeds(keys=None):
         calls.append(1)
         return dict(current)
     monkeypatch.setattr(stats, "decode_speeds", fake_speeds)
@@ -115,8 +116,8 @@ def test_la_liste_porte_la_vitesse_mesuree_relue_au_plus_une_fois_par_minute(sha
     assert speed() == {"essai.mistral-small-3.2": 50.0, "essai.gemma-vision": None}
     current["essai/mistral_small-3.2"] = 200.0
     assert speed()["essai.mistral-small-3.2"] == 50.0 and len(calls) == 1
-    later = omarchy.time.monotonic() + omarchy.SPEEDS_TTL
-    monkeypatch.setattr(omarchy.time, "monotonic", lambda: later)
+    later = models.time.monotonic() + models.SPEEDS_TTL
+    monkeypatch.setattr(models.time, "monotonic", lambda: later)
     assert speed()["essai.mistral-small-3.2"] == 200.0 and len(calls) == 2
 
 

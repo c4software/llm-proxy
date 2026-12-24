@@ -129,13 +129,14 @@ SPEED_MIN_TOKENS = 32
 SPEED_MIN_SECONDS = 0.5
 
 
-def decode_speeds() -> dict[str, float]:
+def decode_speeds(keys: list[str] | None = None) -> dict[str, float]:
     """Tokens générés par seconde, par modèle préfixé (en minuscules) : la
     médiane de ses SPEED_SAMPLES dernières réponses en flux d'un seul tour
     upstream (colonne `generation`) des SPEED_WINDOW dernières secondes,
     réussies, à l'usage exact, d'au moins SPEED_MIN_TOKENS tokens et
     SPEED_MIN_SECONDS secondes de flux. Un modèle sans telle réponse n'y
-    est pas."""
+    est pas. `keys` : les seules requêtes de ces api_key_id."""
+    where, args = _key_filter(keys)
     with _reader() as conn:
         rows = conn.execute(
             "SELECT mk, speed FROM ("
@@ -143,10 +144,10 @@ def decode_speeds() -> dict[str, float]:
             "         ROW_NUMBER() OVER (PARTITION BY lower(model_key) ORDER BY ts DESC) AS rn"
             "  FROM requests"
             "  WHERE ts >= ? AND status BETWEEN 200 AND 299 AND streamed AND exact"
-            "  AND completion_tokens >= ? AND generation >= ?"
+            f"  AND completion_tokens >= ? AND generation >= ?{where}"
             ") WHERE rn <= ?",
             (time.time() - SPEED_WINDOW, SPEED_MIN_TOKENS, SPEED_MIN_SECONDS,
-             SPEED_SAMPLES),
+             *args, SPEED_SAMPLES),
         ).fetchall()
     samples: dict[str, list[float]] = {}
     for model, speed in rows:

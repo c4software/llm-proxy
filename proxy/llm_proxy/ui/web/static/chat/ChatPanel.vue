@@ -1593,7 +1593,7 @@ export default ChatPanel;
                     @select="artifactId = $event" @close="toggleArtifacts(false)"></artifact-panel>
     <asset-panel v-else-if="assetsOpen && assets.length" :images="assets" :selected="assetKey" :busy="streaming"
                  @select="assetKey = $event" @retouch="retouch" @locate="locateAsset" @close="toggleAssets(false)"></asset-panel>
-    <linux-panel v-else-if="linuxOpen && current" :conv="current" @close="toggleLinux(false)"></linux-panel>
+    <linux-panel v-else-if="linuxOpen && current" :conv="current" @open-file="openOut" @close="toggleLinux(false)"></linux-panel>
     <share-dialog v-if="shareOpen && current" :conv="current" :options="$props.session.share"
                   :save="saveNow" @close="shareOpen = false"></share-dialog>
     <chat-modals :current="current" :zoom="zoom" :zoom-index="zoomIndex" :assets-count="assets.length"

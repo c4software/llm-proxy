@@ -5,6 +5,7 @@
 import { computed, watch } from "vue";
 import { useLocalStorage } from "@vueuse/core";
 import { catalog, catalogState, refreshCatalog } from "../lib/catalog.js";
+import { speed } from "../lib/format.js";
 import * as speech from "./voice/speech.js";
 import { role as voiceRole } from "./voice/proxy.js";
 
@@ -49,7 +50,7 @@ export function useChatModels({ chat, current, pending, onUnauthorized }) {
       const label = m.image ? "Images · " + from : m.voice ? "Voix · " + from : m.asr ? "Transcription · " + from : from;
       if (!groups.has(label)) groups.set(label, { label, rank: m.asr ? 3 : m.voice ? 2 : m.image ? 1 : 0, models: [] });
       const name = cut > 0 ? m.id.slice(cut + 1) : m.id;
-      const notes = [m.vision && !m.image && "vision", m.voice && speech.ROLE_LABELS[m.voice]];
+      const notes = [m.vision && !m.image && "vision", m.voice && speech.ROLE_LABELS[m.voice], m.chat && speed(m.speed)];
       groups.get(label).models.push({ id: m.id, text: [name, ...notes.filter(Boolean)].join(" · ") });
     }
     return [...groups.values()].sort((a, b) => a.rank - b.rank);

@@ -12,6 +12,10 @@ export const num = (v) => String(Math.round(v) || 0).replace(/\B(?=(\d{3})+(?!\d
 export const size = (n) => n >= 1e6 ? (n / 1e6).toFixed(1).replace(".", ",") + " Mo"
   : Math.max(1, Math.round(n / 1e3)) + " Ko";
 
+// Une vitesse de génération, en tokens par seconde ; « » si elle est inconnue.
+/** @param {number | null | undefined} n */
+export const speed = (n) => (!n ? "" : (n >= 9.95 ? String(Math.round(n)) : n.toFixed(1).replace(".", ",")) + " tok/s");
+
 // Le titre d'une conversation tiré de son premier message : 60 caractères.
 /** @param {string} text */
 export function titleOf(text) {

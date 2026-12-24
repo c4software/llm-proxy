@@ -6,14 +6,11 @@ lecture vient de stats.py ; ici, la validation des paramètres, la
 pagination, et ce qu'une page connectée a le droit de voir (own_keys).
 """
 
-import asyncio
-
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from ..access import accounts, fairshare
-from ..access.auth import account_owner, auth_required, request_user
+from ..access.auth import client_keys, request_user
 from ..storage import stats
 
 
@@ -109,19 +106,6 @@ async def usage_page(request: Request, read=stats.usage_completions,
     if own and (keys := await own_keys(request)) is not None:
         params["keys"] = keys
     return await run_in_threadpool(read, **params)
-
-
-async def client_keys() -> list[str] | None:
-    """Les api_key_id du client de la requête (posé par auth.identify) ;
-    None = tous (proxy ouvert). Un compte : toutes ses clés, révoquées et
-    rattachées comprises, et le chat de sa page ; une clé du TOML seule :
-    elle-même."""
-    if not auth_required():
-        return None
-    uid = fairshare.ACCOUNT.get()
-    if uid is None:
-        return [stats.CLIENT.get()]
-    return [account_owner(uid)] + await asyncio.to_thread(accounts.digests, uid)
 
 
 async def own_keys(request: Request) -> list[str] | None:

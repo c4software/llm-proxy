@@ -53,6 +53,7 @@ bash exécuté en root dans `/work`, sur la même machine que celle du modèle.
 | Bouton | Effet |
 |---|---|
 | Aperçu | une appli web qui tourne dans la VM, à la place du terminal ([ci-dessous](#aperçu-dune-appli-web)) |
+| Fichiers | ceux de `/work`, à la place du terminal ([ci-dessous](#fichiers-de-work)) |
 | Télécharger | `/work` en `work.tar.gz` |
 | Réseau | ouvrir ou couper le réseau de la VM pour cette conversation (ci-dessous) ; la VM redémarre ; absent sans relais pour le compte |
 | Redémarrer | la VM redémarre ; la machine est gardée |
@@ -183,6 +184,16 @@ Celles déjà copiées sont notées à côté du dossier de la conversation, dan
 `/conversations/<id>.attachments`. Si ce relevé est illisible, rien n'est
 copié, pour ne pas écraser un fichier modifié : le panneau le signale, et
 *Repartir de zéro* les remet toutes.
+
+## Fichiers de `/work`
+
+Le bouton **Fichiers** du panneau montre l'arborescence de `/work`, avec la
+taille et la date de chaque fichier, même pendant qu'une commande tourne. Un
+clic ouvre un fichier texte jusqu'à 5 Mo (aperçu, copie, téléchargement) et
+télécharge les autres ; ↓ télécharge le fichier. La liste est relue à l'ouverture, à la fin
+d'un script du modèle et par ↻. Elle s'arrête à 1 000 fichiers et ne montre
+pas les fichiers cachés ; un fichier de plus de 100 Mo ne se lit pas ainsi
+(*Télécharger* donne tout `/work`).
 
 ## Aperçu d'une appli web
 

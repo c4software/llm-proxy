@@ -9,6 +9,8 @@ import { install } from "../../llm_proxy/ui/web/static/chat/tools/index.js";
 import { useChatCards } from "../../llm_proxy/ui/web/static/chat/useChatCards.js";
 import { ref } from "vue";
 import { FAMILIES } from "../../llm_proxy/ui/web/static/chat/tools/sandbox/linux.js";
+import LinuxFiles from "../../llm_proxy/ui/web/static/chat/LinuxFiles.vue";
+import { mount, settle } from "./mount.mjs";
 
 // La VM elle-même (le Worker) et xterm.js, hors de portée de Node : le
 // Worker note ce que la page lui demande, chaque démarrage attend `boot`.
@@ -38,7 +40,8 @@ class FakeWorker {
       if (m.method === machine.stuck) return;            // figée : pas de réponse
       if (m.method === "open") this.dir = path;
       const at = String(path).replace(/^\/work(?=\/)/, this.dir);
-      const refused = (m.method === "folder" && machine.fails) || (m.method === "readFiles" && !(at in disk))
+      const reads = m.method === "readFiles" || m.method === "read";
+      const refused = (m.method === "folder" && machine.fails) || (reads && !(at in disk))
         || (m.method === "writeFile" && at.endsWith("/out")) || m.method === machine.refused;
       if (m.method === "writeFile" && !refused) disk[at] = bytes;
       const drop = (test) => { for (const p of Object.keys(disk)) if (test(p)) delete disk[p]; };
@@ -46,9 +49,11 @@ class FakeWorker {
       if (m.method === "remove" && !refused) drop((p) => path.some((d) => p === d || p.startsWith(d + "/")));
       if (m.method === "folder" && !refused) this.folder = [...m.args[0].keys()].join();
       if (m.method === "exec") machine.log.push(`${m.args[0]} : réseau ${this.net}, dossier « ${this.folder || ""} »`);
-      const absent = m.method === "readFiles" && m.method !== machine.refused;
+      const absent = reads && m.method !== machine.refused;
       reply({ op: "reply", id: m.id, ok: !refused, error: absent ? `« ${path} » n’existe pas` : "refusé", value: { log: new Uint8Array(), exitCode: 0,
-        outputs: m.method === "readFiles" ? [{ name: path, bytes: disk[at] }] : [], ...machine.exec } });
+        outputs: reads ? [{ name: path, bytes: disk[at] }] : [], ...machine.exec,
+        ...(m.method === "list" ? { files: Object.keys(disk).filter((p) => p.startsWith(path + "/"))
+          .map((p) => ({ path: p.slice(path.length + 1), size: disk[p].length, at: 1 })), more: false } : {}) } });
     }
   }
 }
@@ -227,6 +232,41 @@ test("une conversation au réseau réglé autrement n'efface pas les fichiers qu
   assert.equal((await run(B)).exitCode, 0);
   await linux.forget("A");
   assert.equal((await run({ id: "C" })).exitCode, 0, "incognito quittée : plus rien à garder");
+});
+
+test("les fichiers de /work : ceux de la conversation, en arborescence, relus à la fin d'un script, ouverts un à un", async () => {
+  browser();
+  const A = { id: "A", messages: [] };
+  await linux.writeFile({ id: "B", messages: [] }, "autre.txt", "b");
+  await linux.writeFile(A, "src/a.py", "print(1)");
+  await linux.writeFile(A, "src/lib/b.py", "");
+  const opened = [];
+  const { panel, close } = mount(LinuxFiles, { conv: A, onOpen: (f) => opened.push([f.name, new TextDecoder().decode(f.content)]) });
+  const rows = () => panel.rows.value.map((r) => r.key + (r.dir ? "/" : ` ${r.file.size}`));
+  await settle();
+  assert.deepEqual(rows(), ["src/", "src/lib/", "src/lib/b.py 0", "src/a.py 8"], "rien d'une autre conversation");
+  panel.toggle("src/lib");
+  assert.deepEqual(rows(), ["src/", "src/lib/", "src/a.py 8"], "un dossier se replie");
+  machine.disk["/conversations/A/c.txt"] = new TextEncoder().encode("neuf");
+  await linux.exec(A, "ls", { terminal: false });
+  await settle();
+  assert.ok(rows().includes("c.txt 4"), rows().join());
+  const file = panel.rows.value.at(-1).file;
+  await panel.open(file);
+  assert.deepEqual(opened, [["c.txt", "neuf"]]);
+  delete machine.disk["/conversations/A/c.txt"];
+  await panel.open(file);
+  assert.match(panel.error.value, /n’existe pas/);
+  assert.equal(panel.reading.value, "", "un échec laisse ouvrir les autres");
+  machine.disk["/conversations/A/c.txt"] = new Uint8Array();
+  machine.exec = { outputs: [{ name: "/conversations/A/c.txt/dedans", bytes: new Uint8Array([1]) }] };
+  await panel.open(file);
+  assert.match(panel.error.value, /plus un fichier/, "devenu un dossier");
+  machine.exec = {};
+  const reading = panel.open(file);
+  close();
+  await reading;
+  assert.equal(opened.length, 1, "la vue fermée, le fichier ne s'ouvre pas par-dessus la suivante");
 });
 
 test("les pièces jointes sont dans /work sans être demandées, une fois chacune : ce qui y a changé reste", async () => {

@@ -90,6 +90,19 @@ def account_owner(uid: int) -> str:
     return identity.owner(f"\0account:{uid}")
 
 
+async def client_keys() -> list[str] | None:
+    """Les api_key_id du client de la requête (posé par identify) ;
+    None = tous (proxy ouvert). Un compte : toutes ses clés, révoquées et
+    rattachées comprises, et le chat de sa page ; une clé du TOML seule :
+    elle-même."""
+    if not auth_required():
+        return None
+    uid = fairshare.ACCOUNT.get()
+    if uid is None:
+        return [stats.CLIENT.get()]
+    return [account_owner(uid)] + await asyncio.to_thread(accounts.digests, uid)
+
+
 def request_owner(request: Request) -> str:
     """Le client de la requête, posé par le middleware : condensé de la clé
     du TOML, compte d'une clé gérée ou de la session de la page ; «» pour

@@ -15,7 +15,7 @@
 
 const DISK_SIZE = 4 * 2 ** 30;       // octets ; seuls les blocs écrits sont gardés
 // Les méthodes du pilote que la page appelle.
-const CALLS = new Set(["open", "sync", "exec", "typeExec", "readFiles", "writeFile", "archive", "restore", "empty", "remove", "folder",
+const CALLS = new Set(["open", "sync", "exec", "typeExec", "readFiles", "read", "list", "writeFile", "archive", "restore", "empty", "remove", "folder",
                        "ports", "http"]);
 
 let vm = null, ready = false, early = "";   // les frappes d'avant le démarrage

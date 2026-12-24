@@ -211,6 +211,12 @@
 /* Le terminal Linux : l'élément xterm.js de linuxvm.js, posé dans .linux-term. */
 .linux-term { flex: 1; min-height: 0; padding: 6px 2px 2px 8px; background: var(--panel); overflow: hidden; }
 .linux-xterm { overflow: hidden; }
+/* Les fichiers de /work : une ligne chacun, sa taille, sa date, ↓. */
+.linux-note .art-btn { margin-left: auto; }
+.linux-files { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 6px 0; list-style: none; }
+.linux-files li { display: flex; align-items: center; gap: 8px; padding-right: 10px; }
+.linux-files .art-node { flex: 1; min-width: 0; }
+.linux-files .dim { flex: none; font-size: 12px; }
 /* L'aperçu d'une appli de la VM : son adresse, au-dessus du cadre. */
 .linux-address { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
 .linux-address input { flex: 1; min-width: 0; }

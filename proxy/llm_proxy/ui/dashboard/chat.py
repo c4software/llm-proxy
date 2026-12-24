@@ -200,6 +200,7 @@ async def ui_models(request: Request):
                               "aucun backend joignable pour /v1/models")
     data = []
     seen = visible()
+    speeds = await catalog.speeds()
     for entry in entries:
         name, _, plain = str(entry.get("id", "")).partition("/")
         b = seen.get(name)
@@ -213,6 +214,8 @@ async def ui_models(request: Request):
                          # Les niveaux de réflexion qu'il propose
                          # ([backends.<nom>].model_efforts) ; None : non dits.
                          "efforts": b.efforts_of(plain) if b else None,
+                         # Tokens générés par seconde, mesurés ; None : pas encore.
+                         "speed": speeds.get(entry["id"].lower()),
                          "chat": kind in CHAT_TYPES,
                          "vision": kind == "image-text-to-text",
                          "image": kind == IMAGE_TYPE})

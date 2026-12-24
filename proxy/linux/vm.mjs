@@ -21,6 +21,10 @@
 //   vm.readFiles(chemin, {maxFiles, maxSize})
 //                                      un fichier, ou les fichiers d'un dossier
 //                                      (récursif, cachés exclus) → [{name, bytes}]
+//   vm.list(dossier, max)              ses fichiers (récursif, cachés exclus)
+//                                      → {files: [{path, size, at}], more}
+//   vm.read(chemin, {maxFiles, maxSize})
+//                                      comme readFiles, hors de la file
 //   vm.writeFile(chemin, octets)       un fichier, ses dossiers créés
 //   vm.archive(), vm.restore(octets)   /work en tar.gz, et son contraire
 //   vm.empty(dossier), vm.remove(chemins)
@@ -355,17 +359,33 @@ class VM {
    * de moins de `maxSize` octets — en une archive tar ; noms absolus.
    * Lève une Error si le chemin n'existe pas.
    */
-  readFiles(path, { maxFiles = 500, maxSize = 1_000_000 } = {}) {
+  readFiles(path, limits) {
     return this.serial(async () => {
-      const q = quote(path);
       await this.must(this.links());
-      const r = await this.sh(`[ -e ${q} ] || { printf '« %s » n’existe pas' ${q} >&2; exit 2; }; `
-        + `[ ! -f ${q} ] || [ "$(stat -Lc %s ${q})" -le ${maxSize} ] || { printf '« %s » : plus de ${maxSize} octets' ${q} >&2; exit 2; }; `
-        + `if [ -f ${q} ]; then tar -chf - ${q}; else find -H ${q} -mindepth 1 -name '.*' -prune -o -type f `
-        + `-size -${Math.ceil(maxSize / 1024)}k -print | sort | head -${maxFiles} | tar -cf - -T -; fi 2>/dev/null`, { ms: 120_000 });
-      if (r.exitCode === 2) throw new Error(text(r.stderr));
-      return untar(r.stdout).map((f) => ({ name: "/" + f.name.replace(/^\/+/, ""), bytes: f.bytes }));
+      return this.read(path, limits);
     });
+  }
+  async read(path, { maxFiles = 500, maxSize = 1_000_000 } = {}) {
+    const q = quote(path);
+    const r = await this.sh(`[ -e ${q} ] || { printf '« %s » n’existe pas' ${q} >&2; exit 2; }; `
+      + `[ ! -f ${q} ] || [ "$(stat -Lc %s ${q})" -le ${maxSize} ] || { printf '« %s » : plus de ${maxSize} octets' ${q} >&2; exit 2; }; `
+      + `if [ -f ${q} ]; then tar -chf - ${q}; else find -H ${q} -mindepth 1 -name '.*' -prune -o -type f `
+      + `-size -${Math.ceil(maxSize / 1024)}k -print | sort | head -${maxFiles} | tar -cf - -T -; fi 2>/dev/null`, { ms: 120_000 });
+    if (r.exitCode === 2) throw new Error(text(r.stderr));
+    return untar(r.stdout).map((f) => ({ name: "/" + f.name.replace(/^\/+/, ""), bytes: f.bytes }));
+  }
+
+  // Les fichiers d'un dossier (récursif, cachés exclus), sans leur contenu,
+  // `max` au plus. Hors de la file : un script peut tourner. Séparés par des
+  // octets nuls : un nom peut porter un retour à la ligne.
+  async list(dir, max = 1000) {
+    const found = await this.must(`cd ${quote(dir)} && find . -mindepth 1 -name '.*' -prune -o -type f `
+      + `-printf '%s %Ts %P\\0' | sort -z -k 3 | head -z -n ${max + 1}`);
+    const files = new TextDecoder().decode(found).split("\0").slice(0, -1).map((line) => {
+      const [, size, at, path] = /^(\d+) (\d+) (.*)$/s.exec(line);
+      return { path, size: +size, at: +at };
+    });
+    return { files: files.slice(0, max), more: files.length > max };
   }
 
   // Les octets d'un fichier (dossiers créés ; un fichier existant garde ses droits).

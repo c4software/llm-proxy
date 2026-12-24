@@ -10,15 +10,19 @@ modèle spécialisé.
 
 import asyncio
 import fnmatch
+import sqlite3
 import time
 
 import httpx2
 from fastapi import Request
 
+from ..access import fairshare
+from ..access.auth import client_keys
 from ..core import efforts
 from ..core.settings import CATALOG_TTL, log
+from ..storage import stats
 from . import anthropic, responses
-from .backends import Backend, permitted, visible
+from .backends import BACKENDS, Backend, permitted, visible
 from .relaying import clean_headers
 
 
@@ -235,10 +239,54 @@ _cache: dict[tuple, tuple[float, list | None]] = {}
 _reading: dict[tuple, asyncio.Task] = {}
 
 
+# Les vitesses de génération (stats.decode_speeds, une requête), par client,
+# «None» pour tous : relues au plus une fois par SPEEDS_TTL secondes, hors de
+# la boucle — le panneau d'Omarchy relit sa liste toutes les quelques secondes.
+SPEEDS_TTL = 60.0
+_speeds: dict[str | None, tuple[float, dict[str, float]]] = {}
+_speeds_lock = asyncio.Lock()
+
+
 def forget() -> None:
-    """Oublie les catalogues lus (tests, rechargement)."""
+    """Oublie les catalogues et les vitesses lus (tests, rechargement)."""
     _cache.clear()
     _reading.clear()
+    _speeds.clear()
+
+
+async def _measured(client: str | None) -> dict[str, float]:
+    """Les vitesses mesurées sur les requêtes du client en cours, `client` ;
+    None : sur celles de tous."""
+    def fresh() -> bool:
+        return client in _speeds and time.monotonic() - _speeds[client][0] < SPEEDS_TTL
+    if not fresh():
+        async with _speeds_lock:                 # une lecture à la fois
+            if not fresh():
+                known = _speeds.get(client, (0.0, {}))[1]
+                keys = None if client is None else await client_keys()
+                try:
+                    known = await asyncio.to_thread(stats.decode_speeds, keys)
+                except sqlite3.Error as exc:
+                    # Le catalogue sans vitesse plutôt que pas de catalogue.
+                    log.warning("vitesses de génération illisibles (%s)", exc)
+                if len(_speeds) > 256:           # des comptes partis
+                    _speeds.clear()
+                _speeds[client] = (time.monotonic(), known)
+    return _speeds[client][1]
+
+
+async def speeds() -> dict[str, float]:
+    """La vitesse de génération mesurée de chaque modèle, pour le client de
+    la requête, par nom préfixé en minuscules. Un backend du TOML : sur les
+    requêtes de tous. Celui d'un compte : sur les seules requêtes du client
+    — les statistiques sont tenues par nom, et ce nom désigne autre chose
+    chez un autre compte, dont l'activité ne le regarde pas."""
+    toml = {name.lower() for name in BACKENDS}
+    me = fairshare.CLIENT.get() or None          # None : un proxy ouvert, un seul client
+    common = await _measured(None) if toml else {}
+    own = await _measured(me) if len(visible()) > len(BACKENDS) else {}
+    return {model: round(speed, 1) for known, shared in ((common, True), (own, False))
+            for model, speed in known.items() if (model.partition("/")[0] in toml) is shared}
 
 
 async def fetch_models(b: Backend, request: Request | None = None) -> list | None:

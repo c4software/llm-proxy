@@ -10,6 +10,7 @@ import { ChatStore } from "./store.js";
 import { pushStep } from "./turn.js";
 
 const PREVIEW_MAX = 500_000;
+const TEXT_MAX = 5_000_000;          // octets : au-delà, un texte se télécharge sans aperçu
 
 export function useChatCards({
   current, folders, folderTick, modelEntry, streaming, status, onPin, respond,
@@ -105,7 +106,8 @@ export function useChatCards({
   async function openOut(f) {
     const content = await contentOut(f);
     if (content === null || content === undefined) return;
-    const binary = !!(f.url || f.held) || (typeof content !== "string" && content.subarray(0, 8192).includes(0));
+    const binary = !!(f.url || f.held) || (typeof content !== "string"
+      && (content.length > TEXT_MAX || content.subarray(0, 8192).includes(0)));
     if (binary) { download({ name: f.name, content }, f.type); return; }
     const text = typeof content === "string" ? content : new TextDecoder().decode(content);
     const shown = text.length > PREVIEW_MAX ? text.slice(0, PREVIEW_MAX) : text;
