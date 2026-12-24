@@ -39,6 +39,14 @@ test("une image du proxy est chargée, une image distante attend un clic", () =>
   assert.match(remote, /\(evil\.example\)/);
 });
 
+test("une image ne charge d'office qu'un fichier du proxy : ni autre site déguisé, ni autre route avec le cookie de la page", () => {
+  for (const url of ["//hote/p.png", "/\\hote/p.png", "/ui/auth/login", "/ui/admin/backup", "/v1/files/../../ui/auth/login",
+                     "/v1/files/%2e%2e/%2e%2e/ui/session", "/v1/files\\..\\..\\ui/session", "#ancre"]) {
+    assert.doesNotMatch(render(`![x](${url})`), /<img/, url);
+  }
+  assert.doesNotMatch(render("[x](/\\hote/p)"), /<a /, "un lien vers un autre site ne se fait pas passer pour un chemin");
+});
+
 test("le texte alternatif ne transporte pas de balise", () => {
   const html = render("![`a\"b` x](/v1/files/i.png)");
   assertInert(html);

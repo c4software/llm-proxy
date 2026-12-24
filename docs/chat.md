@@ -284,7 +284,7 @@ champ annule la modification.
 *Copier*, liens et images. Le rendu échappe l'ensemble du texte et
 n'interprète aucun HTML fourni par le modèle. Seuls `http(s)`, `mailto`
 et les chemins du proxy (`/v1/files/…`) sont des liens. Les images du
-proxy sont affichées. Les images hébergées sur un **autre site** sont
+proxy (`/v1/files/…`) sont affichées. Celles d'un **autre site** sont
 remplacées par un bouton *Afficher l'image (hôte)* : un chargement
 automatique transmettrait à ce site les données qu'une injection de
 prompt pourrait inclure dans l'adresse (`![](https://site/?q=…)`).

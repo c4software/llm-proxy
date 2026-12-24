@@ -198,8 +198,8 @@ obtenir de privilèges supplémentaires.
   ([Le dossier ouvert](linux.md#le-dossier-ouvert)).
 - **Markdown** : tout le texte est échappé avant l'analyse. Le caractère
   NUL, jeton interne du rendu, est retiré à l'entrée et refusé dans une
-  URL. Les images d'un autre site ne sont chargées qu'au clic
-  ([chat](chat.md)).
+  URL. Seuls les fichiers du proxy (`/v1/files/`) sont chargés d'office comme
+  images ; celles d'un autre site ne le sont qu'au clic ([chat](chat.md)).
 - **Artifacts** : la politique de contenu est appliquée avant le contenu.
   La capture rendue par un artifact n'est conservée que si elle est en
   base64, au format JPEG ou PNG et dans les limites définies.
