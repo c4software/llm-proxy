@@ -70,6 +70,27 @@ test("/task lance la tâche après l'enregistrement ; elle bloque jusqu'à son i
   } finally { f.restore(); }
 });
 
+test("deux relectures à la fois ne disent l'issue d'une tâche qu'une fois", async () => {
+  const held = [];
+  const f = stubFetch(() => new Promise((r) => held.push((status) => r(json(
+    { tasks: [{ ...T, status, summary: "tout est prêt" }], max_minutes: 240, max_running: 1 })))));
+  try {
+    const t = useChatTasks({ current: Vue.ref({ id: "c1", messages: [] }), enabled: true,
+                             save: async () => {}, onUnauthorized: () => {} });
+    const loaded = t.load();                         // la première : au montage
+    held.splice(0).forEach((answer) => answer("running"));
+    await loaded;
+    const both = [t.load(), t.load()];
+    held[0]("done");
+    await both[0];
+    assert.match(replies.said("c1"), /finie : tout est prêt/);
+    replies.say("c1", "plus récent");
+    held[1]("done");
+    await both[1];
+    assert.equal(replies.said("c1"), "plus récent");
+  } finally { f.restore(); replies.say("c1", ""); }
+});
+
 test("la durée de /task se lit en minutes ou en heures", () => {
   for (const [text, minutes] of [["90", 90], ["3h", 180], ["2h30", 150], ["2H05", 125], ["1h0", 60]]) {
     assert.equal(minutesOf(text), minutes, text);

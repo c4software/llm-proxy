@@ -47,7 +47,7 @@ from urllib.parse import unquote
 
 from ..core import config
 from . import conversations, files
-from .conversations import Conflict, HistoryError
+from .conversations import Conflict, HistoryError, dicts
 
 ENABLED = config.flag("ui.share", False)
 # L'adresse des liens, quand elle n'est pas celle de [files].public_url : un
@@ -89,10 +89,6 @@ _FROM = ("FROM shares s LEFT JOIN conversations c "
          "ON c.owner = s.owner AND c.id = s.conversation ")
 
 
-def _dicts(value) -> list[dict]:
-    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
-
-
 def _raw(value) -> str:
     return value if isinstance(value, str) else ""
 
@@ -129,14 +125,14 @@ def _turns(m: dict, out: dict) -> None:
     identifiants de leurs appels."""
     def placed(st):
         return all(type(st.get(k)) is int and st[k] >= 0 for k in _ENDS)
-    marks = {key: _dicts(m.get(key)) for key in ("steps", "cuts")}
+    marks = {key: dicts(m.get(key)) for key in ("steps", "cuts")}
     known = [st for sts in marks.values() for st in sts if placed(st)]
     out["reasoning"], reasoning = _cleaned(m.get("reasoning"), [st["reasoningEnd"] for st in known])
     out["content"], content = _cleaned(m.get("content"), [st["contentEnd"] for st in known])
-    out["tools"] = [_chip(t) for t in _dicts(m.get("tools"))]
+    out["tools"] = [_chip(t) for t in dicts(m.get("tools"))]
     for key, sts in marks.items():
         out[key] = [{"content": _text(st.get("content")),
-                     "calls": [{"id": _raw(c.get("id"))} for c in _dicts(st.get("calls"))],
+                     "calls": [{"id": _raw(c.get("id"))} for c in dicts(st.get("calls"))],
                      **({"reasoningEnd": reasoning[st["reasoningEnd"]], "contentEnd": content[st["contentEnd"]],
                          "toolsEnd": st["toolsEnd"]} if placed(st) and reasoning and content else {})}
                     for st in sts]
@@ -175,7 +171,7 @@ def _partial(m: dict) -> bool:
     """La réponse est-elle incomplète ? Marquée ainsi, ou quittée en chemin
     sans que la page l'ait rouverte depuis (prepareConv, `midway`)."""
     return any(m.get(k) for k in (*_PARTIAL, "serverTurn")) \
-        or any(t.get("status") not in _ENDED for t in _dicts(m.get("tools"))) \
+        or any(t.get("status") not in _ENDED for t in dicts(m.get("tools"))) \
         or bool(m.get("started") and not m.get("duration")
                 and not any(m.get(k) for k in ("image", "voice", "asr")))
 
@@ -184,7 +180,7 @@ def public(doc: dict, details: bool) -> tuple[dict, list[str]]:
     """La copie partagée d'un document de l'historique, et ses images."""
     assets: list[str] = []
     messages = []
-    for m in _dicts(doc.get("messages")):
+    for m in dicts(doc.get("messages")):
         role = m.get("role")
         if role not in ("user", "assistant"):
             continue
@@ -193,15 +189,15 @@ def public(doc: dict, details: bool) -> tuple[dict, list[str]]:
                                "la partager une fois la réponse finie", 409)
         out = {"id": str(m.get("id") or len(messages)), "role": role,
                "content": _text(m.get("content"))}
-        if joined := [_attachment(a, assets) for a in _dicts(m.get("attachments"))]:
+        if joined := [_attachment(a, assets) for a in dicts(m.get("attachments"))]:
             out["attachments"] = joined
         if role == "user":
             if origin := next((k for k in _ORIGINS if m.get(k)), None):
                 out["origin"] = origin
         else:
             out["model"] = _raw(m.get("model"))
-            out["sources"] = [s for s in map(_source, _dicts(m.get("sources"))) if s]
-            out["files"] = [{"name": _text(f.get("name"))} for f in _dicts(m.get("files"))]
+            out["sources"] = [s for s in map(_source, dicts(m.get("sources"))) if s]
+            out["files"] = [{"name": _text(f.get("name"))} for f in dicts(m.get("files"))]
             out["partial"] = _partial(m)
             if details:
                 _turns(m, out)

@@ -23,6 +23,8 @@ export const ChatStore = (() => {
     confirming: null,               // id de la conversation à supprimer
     renaming: null, renameText: "",
     storageWarning: "",
+    pins: {},                       // id → vrai : épinglée (tenu par le proxy, hors du document)
+    copying: false,                 // une copie est demandée
     conflicts: {},                  // id → vrai : modifiée ailleurs, enregistrement suspendu
     query: "",                      // la recherche du menu latéral
   });
@@ -36,7 +38,11 @@ export const ChatStore = (() => {
   // Le menu tient des RÉSUMÉS (`stub` : id, titre, dates, `count` messages),
   // lus par pages ; une conversation n'arrive entière qu'ouverte.
   const count = (c) => (c.stub ? c.count : c.messages.length);
-  const sorted = computed(() => [...state.convs].sort((a, b) => b.updated - a.updated));
+  const latest = (/** @type {any} */ a, /** @type {any} */ b) => b.updated - a.updated;
+  const sorted = computed(() => [...state.convs].sort((a, b) =>
+    Number(!!state.pins[b.id]) - Number(!!state.pins[a.id]) || latest(a, b)));
+  // Celle à afficher quand rien n'est choisi : la plus récente, épinglée ou non.
+  const newest = () => ([...state.convs].sort(latest)[0] || { id: null }).id;
   const current = computed(() => {
     const c = state.convs.find((x) => x.id === state.currentId);
     return c && !c.stub ? c : null;
@@ -50,15 +56,13 @@ export const ChatStore = (() => {
   // le texte d'un message ; celles que le menu n'a pas encore lues, le
   // proxy les cherche (state.found). La conversation affichée reste listée.
   const fold = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const filtered = computed(() => {
-    const words = fold(state.query).split(/\s+/).filter(Boolean);
-    if (!words.length) return sorted.value;
-    return sorted.value.filter((c) => {
-      if (c.id === state.currentId || state.found.includes(c.id)) return true;
-      const text = fold(c.title + (c.stub ? "" : "\n" + c.messages.map((m) => m.content).join("\n")));
-      return words.every((w) => text.includes(w));
-    });
-  });
+  const words = computed(() => fold(state.query).split(/\s+/).filter(Boolean));
+  function matches(c) {
+    if (!words.value.length || state.found.includes(c.id)) return true;
+    const text = fold(c.title + (c.stub ? "" : "\n" + c.messages.map((m) => m.content).join("\n")));
+    return words.value.every((w) => text.includes(w));
+  }
+  const filtered = computed(() => sorted.value.filter((c) => c.id === state.currentId || matches(c)));
 
   // L'historique du COMPTE connecté, gardé par le proxy (chat/history.js).
   // Rien n'est relu si c'est déjà le sien. `ready` : la première page du
@@ -73,7 +77,8 @@ export const ChatStore = (() => {
 
   // Des résumés ajoutés au menu ; une conversation déjà là ne change pas.
   function merge(list) {
-    for (const s of list) {
+    for (const { pinned, ...s } of list) {
+      state.pins[s.id] = !!pinned;
       const c = state.convs.find((x) => x.id === s.id);
       if (!c) state.convs.push({ ...s, stub: true });
       else if (c.stub) Object.assign(c, s);
@@ -117,7 +122,7 @@ export const ChatStore = (() => {
       // Supprimée ailleurs entre-temps.
       state.convs = state.convs.filter((c) => c.id !== id);
       if (state.currentId === id) {
-        state.currentId = sorted.value[0] ? sorted.value[0].id : null;
+        state.currentId = newest();
         if (!state.currentId) newConv();
       }
     } catch (e) {
@@ -138,6 +143,7 @@ export const ChatStore = (() => {
     revs.clear();
     state.conflicts = {};
     failures.clear();
+    state.pins = {};
     history.forgetCache();
     // La conversation de l'adresse est lue EN MÊME TEMPS que la première
     // page du menu : elle peut être bien plus loin dans la liste.
@@ -146,11 +152,11 @@ export const ChatStore = (() => {
     ready = Promise.all([history.page(0), first ? history.one(first).catch(() => null) : null])
       .then(([page, doc]) => {
         if (state.key !== key) return;
-        merge(page.list.filter((s) => !saved.has(s.id)));
+        merge(page.list);
         state.more = page.next;
         state.total = page.total;
         if (doc) state.currentId = adopt(doc).id;
-        else if (!state.currentId && state.convs.length) state.currentId = sorted.value[0].id;
+        else if (!state.currentId && state.convs.length) state.currentId = newest();
         state.storageWarning = "";
         return fetchCurrent();
       }).catch((e) => {
@@ -159,6 +165,9 @@ export const ChatStore = (() => {
     return ready;
   }
 
+  // Une ligne de moins avant la page suivante (supprimée, désépinglée) :
+  // elle commence une ligne plus tôt, plutôt que d'en sauter une.
+  const oneLess = () => { if (state.more) state.more--; };
   // La page suivante du menu (au bout de la liste).
   async function loadMore() {
     if (state.more === null || state.loadingMore || state.listing) return;
@@ -209,7 +218,8 @@ export const ChatStore = (() => {
   let again = false;                  // demandée pendant une tournée : un tour de plus
   /** Les envois en vol, par conversation. @type {Map<string, Promise<void>>} */
   const sending = new Map();
-  /** L'enregistrement refusé, par conversation : retenté à chaque tournée. @type {Map<string, string>} */
+  /** L'enregistrement refusé, par conversation : retenté à chaque tournée,
+   * oublié quand il n'y a plus rien à enregistrer d'elle. @type {Map<string, string>} */
   const failures = new Map();
   // `forced` : une conversation encore vide à enregistrer quand même (saveNow).
   const forced = new Set();
@@ -229,7 +239,10 @@ export const ChatStore = (() => {
     try {
       while (again) {
         again = false;
-        for (const c of toRaw(state.convs).filter(due)) {
+        const all = toRaw(state.convs).filter(due);
+        for (const id of failures.keys()) if (!all.some((c) => c.id === id)) failures.delete(id);
+        warn();
+        for (const c of all) {
           await sending.get(c.id);
           if (due(c)) await save(c);
         }
@@ -263,7 +276,10 @@ export const ChatStore = (() => {
     } catch (e) {
       if (!holds(c)) return;
       if (e.status !== 409) failures.set(c.id, `« ${c.title} » n'est pas enregistrée : ${e.message}`);
-      else if (e.type === "task_running") replies.say(c.id, await taken(c));
+      else if (e.type === "task_running") {
+        const lost = await taken(c);
+        if (state.convs.some((x) => x.id === c.id)) replies.say(c.id, lost);
+      }
       else state.conflicts[c.id] = true;
     }
   }
@@ -294,7 +310,7 @@ export const ChatStore = (() => {
       await persist();
     } finally { forced.delete(c.id); }
     if (saved.get(c.id) !== JSON.stringify(toRaw(c))) {
-      const e = new Error(failures.get(c.id) || replies.said(c.id) || `« ${c.title} » n'est pas enregistrée.`);
+      const e = new Error(failures.get(c.id) || `« ${c.title} » n'est pas enregistrée.`);
       throw state.conflicts[c.id] ? Object.assign(e, { type: "conflict" }) : e;
     }
     return revs.get(c.id);
@@ -362,14 +378,20 @@ export const ChatStore = (() => {
   // rien d'ici n'attend d'être enregistré. Jamais celle où une réponse
   // s'écrit ici.
   let syncing = false;
+  let pinned = 0;                    // les épingles changées d'ici : une liste lue avant est dépassée
   async function sync() {
     if (syncing || !state.key || state.listing || running || sending.size) return;
     syncing = true;
-    const key = state.key;
+    const key = state.key, before = pinned;
     try {
       const page = await history.page(0);
-      if (state.key !== key) return;
+      if (state.key !== key || pinned !== before) return;
       merge(page.list);
+      // Les épinglées ouvrent la liste : toutes sont là dès qu'une autre suit.
+      if (page.next === null || page.list.some((s) => !s.pinned)) {
+        const pins = new Set(page.list.filter((s) => s.pinned).map((s) => s.id));
+        for (const id in state.pins) state.pins[id] = pins.has(id);
+      }
       state.total = page.total;
       for (const s of page.list) {
         const c = state.convs.find((x) => x.id === s.id);
@@ -456,10 +478,11 @@ export const ChatStore = (() => {
     state.convs = state.convs.filter((c) => c.id !== id);
     forget(id);
     delete state.conflicts[id];
+    delete state.pins[id];
     revs.delete(id);
     if (failures.delete(id)) warn();
     if (gone && !gone.incognito && (gone.stub || saved.has(id) || sending.has(id))) {
-      if (gone.stub || saved.has(id)) state.total = Math.max(0, state.total - 1);
+      if (gone.stub || saved.has(id)) { state.total = Math.max(0, state.total - 1); oneLess(); }
       saved.delete(id);
       // Après un enregistrement en cours, qui la recréerait.
       Promise.resolve(sending.get(id)).then(() => history.drop(id)).catch((e) => {
@@ -468,9 +491,44 @@ export const ChatStore = (() => {
     }
     state.confirming = null;
     if (state.currentId === id) {
-      state.currentId = sorted.value[0] ? sorted.value[0].id : null;
+      state.currentId = newest();
       if (!state.currentId) newConv();
     }
+  }
+
+  // Épingler en tête du menu, ou l'en retirer : chez le proxy tout de suite.
+  async function pin(/** @type {any} */ c) {
+    const on = !state.pins[c.id], key = state.key;
+    try {
+      // Connue du proxy suffit : ce qui s'y écrit encore ne compte pas.
+      if (!c.stub && !saved.has(c.id)) await saveNow(c).catch((e) => { if (!saved.has(c.id)) throw e; });
+      pinned++;
+      await history.pin(c.id, on);
+      pinned++;
+      if (state.key !== key || !state.convs.some((x) => x.id === c.id)) return;
+      state.pins[c.id] = on;
+      if (!on) oneLess();
+    } catch (e) {
+      if (state.key === key) state.storageWarning = `« ${c.title} » n'est pas ${on ? "épinglée" : "désépinglée"} : ${e.message}`;
+    }
+  }
+
+  // Une nouvelle conversation, copie de `c` jusqu'au message `until`
+  // compris : affichée, sauf si une autre l'est entre-temps.
+  async function duplicate(/** @type {any} */ c, /** @type {string} */ until) {
+    if (state.copying) return;
+    state.copying = true;
+    const key = state.key;
+    try {
+      await saveNow(c);
+      const made = await history.copy(c.id, until);
+      if (state.key !== key) return;
+      merge([made]);
+      state.total++;
+      if (state.currentId === c.id) state.currentId = made.id;
+    } catch (e) {
+      if (state.key === key) state.storageWarning = `« ${c.title} » n'est pas copiée : ${e.message}`;
+    } finally { state.copying = false; }
   }
 
   function startRename(c) { state.renaming = c.id; state.renameText = c.title; }
@@ -516,7 +574,7 @@ export const ChatStore = (() => {
   }
 
 
-  return { state, sorted, filtered, current, pending, conflict, holds, count, open, loadMore, fetchCurrent, full,
-           newConv, persist, saveNow, reload, resolveConflict, sync, select, want, remove, startRename, endRename, exportMd, when, uid,
+  return { state, sorted, filtered, matches, current, pending, conflict, holds, count, open, loadMore, fetchCurrent, full,
+           newConv, persist, saveNow, reload, resolveConflict, sync, select, want, remove, pin, duplicate, startRename, endRename, exportMd, when, uid,
            setDefaults(fn) { defaults = fn; }, setPrepare(fn) { prepare = fn; } };
 })();

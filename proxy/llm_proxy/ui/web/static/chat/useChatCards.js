@@ -6,11 +6,14 @@ import * as tools from "./tools/index.js";
 import { download, useCopy } from "../lib/files.js";
 import { Markdown } from "../lib/markdown.js";
 import * as replies from "./replies.js";
+import * as workspace from "./workspace.js";
 import { ChatStore } from "./store.js";
 import { pushStep } from "./turn.js";
 
 const PREVIEW_MAX = 500_000;
 const TEXT_MAX = 5_000_000;          // octets : au-delà, un texte se télécharge sans aperçu
+
+const GONE = (/** @type {any} */ f) => `${f.name} : introuvable dans ce navigateur (supprimé, ou créé sur un autre).`;
 
 export function useChatCards({
   current, folders, folderTick, modelEntry, streaming, status, onPin, respond,
@@ -93,7 +96,7 @@ export function useChatCards({
   async function contentOut(f) {
     const content = await tools.fileContent(f);
     if (content === null || content === undefined) {
-      status.value = `${f.name} : introuvable dans ce navigateur (supprimé, ou créé sur un autre).`;
+      status.value = GONE(f);
     }
     return content;
   }
@@ -102,6 +105,31 @@ export function useChatCards({
     const content = await contentOut(f);
     if (content !== null && content !== undefined) download({ name: f.name, content }, f.type);
   }
+
+  // Dans le dossier ouvert, quand le navigateur permet d'y écrire
+  // (ToFolder.vue) : `read` rend les fichiers à y mettre, `known` les
+  // chemins que l'utilisateur accepte de remplacer.
+  // `writableFolder` : le numéro de ce dossier, 0 sans.
+  const writableFolder = computed(() => {
+    const ws = (folderTick.value, current.value && folders.get(current.value.id));
+    return ws && ws.root ? ws.id : 0;
+  });
+  async function intoFolder(read, known) {
+    const c = current.value, ws = folders.get(c.id), rev = ws.rev;
+    try {
+      return await workspace.put(ws, read, known, () => folders.get(c.id) === ws);
+    } catch (e) {
+      replies.say(c.id, "Dossier : " + e.message);
+      return null;
+    } finally {
+      if (ws.rev !== rev) folderTick.value++;
+    }
+  }
+  const outIntoFolder = (f, known) => intoFolder(async () => {
+    const content = await tools.fileContent(f);
+    if (content === null || content === undefined) throw new Error(GONE(f));
+    return [{ path: f.name, content }];
+  }, known);
 
   async function openOut(f) {
     const content = await contentOut(f);
@@ -135,6 +163,6 @@ export function useChatCards({
   return {
     toolCtx, cardAct, cardView, keptView, keptNotes, keptAct, cardComponent,
     cardPlacement, cardPending, folderCtx, sheet, sheetOpen, extOf, filePreview,
-    previewCopied, copyPreview, downloadOut, openOut, abandonWaiting,
+    previewCopied, copyPreview, downloadOut, openOut, writableFolder, intoFolder, outIntoFolder, abandonWaiting,
   };
 }

@@ -18,8 +18,7 @@ afterEach(() => {
 const { createApp } = Vue.createRenderer({ insert() {}, remove() {}, createComment: () => ({}),
                                            parentNode: () => null, nextSibling: () => null });
 
-/** Ce que rend le setup() du composant, ses props (réactives), ses événements ;
- * `close()` le démonte. */
+/** Ce que rend le setup() du composant, ses props (réactives), ses événements. */
 export function mount(component, props = {}) {
   globalThis.fetch = (url, { method, headers, body }) => new Promise((resolve) => pending.push({ method, url, headers, body, resolve }));
   const given = Vue.reactive({ ...props });
@@ -30,7 +29,7 @@ export function mount(component, props = {}) {
   const app = createApp({ render: () => Vue.h(spied, { ...given, onUnauthorized: () => events.push("unauthorized") }) });
   app.mount({});
   apps.push(app);
-  return { panel, props: given, events, close: () => { apps.splice(apps.indexOf(app), 1); app.unmount(); } };
+  return { panel, props: given, events };
 }
 
 export const settle = () => new Promise((r) => setImmediate(r));

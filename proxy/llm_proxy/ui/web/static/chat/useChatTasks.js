@@ -82,9 +82,10 @@ export function useChatTasks({ current, enabled, save, onUnauthorized }) {
 
   async function load() {
     if (!enabled) return;
-    const before = list.value.filter((t) => t.status === "running");
+    let before;
     try {
       const r = await call("GET", "/ui/tasks");
+      before = list.value.filter((t) => t.status === "running");
       list.value = r.tasks;
       workspaces.value = r.workspaces || {};
       maxMinutes.value = r.max_minutes;

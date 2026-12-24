@@ -3,15 +3,17 @@
 // Fil de messages du chat : état vide, résumés (/compact), messages
 // utilisateur, réponses assistant en chronologie multi-tours, cartes d'outils,
 // fichiers produits, sources et actions meta.
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { ownImage } from "./history.js";
 import { num, size } from "../lib/format.js";
 import * as Compact from "./compact.js";
 import { timeline } from "./turn.js";
+import { REASONING } from "./useChatModels.js";
 import ToolCall from "./ToolCall.vue";
+import ToFolder from "./ToFolder.vue";
 
 export default {
-  components: { ToolCall },
+  components: { ToolCall, ToFolder },
   props: {
     current: { type: Object, required: true },
     sentFrom: { type: Number, default: 0 },
@@ -27,6 +29,10 @@ export default {
     upscaleFactor: { type: Number, default: 2 },
     upscaleStrength: { type: Number, default: null },
     moreCount: { type: Number, default: 1 },
+    modelGroups: { type: Array, default: () => [] },
+    copying: { type: Boolean, default: false },
+    folder: { type: Number, default: 0 },              // le dossier ouvert où écrire ; 0 : aucun
+    intoFolder: { type: Function, required: true },
     keptNotes: { type: Object, required: true },
     html: { type: Function, required: true },
     md: { type: Function, required: true },
@@ -53,14 +59,24 @@ export default {
     "scroll", "thread-click", "only-one", "zoom", "image-load", "open-sheet",
     "card-act", "kept-act", "open-out", "uncompact", "edit", "resume-interrupted",
     "continue-reply", "retry-compacted", "copy-text", "listen", "retouch",
-    "upscale", "generate-more", "regenerate",
+    "upscale", "generate-more", "regenerate", "duplicate",
     "update:upscaleFactor", "update:upscaleStrength", "update:moreCount",
   ],
-  setup(_, { expose }) {
+  setup(props, { emit, expose }) {
     const el = ref(null);
     expose({ el });
+    // « Réessayer avec » : le choix (« model:… », « reasoning:… ») ne part
+    // qu'au bouton. Au clavier, ↓ change une liste fermée, et la réponse
+    // serait remplacée sans avoir été demandée.
+    const retry = ref("");
+    watch(() => props.current && props.current.id, () => { retry.value = ""; });
+    function retryWith() {
+      const [field, ...value] = retry.value.split(":");
+      retry.value = "";
+      emit("regenerate", { [field]: value.join(":") });
+    }
     return {
-      el, ownImage, num, size, timeline, reading: Compact.reading,
+      el, REASONING, retry, retryWith, ownImage, num, size, timeline, reading: Compact.reading,
       kTokens: Compact.kTokens, estimate: Compact.estimate,
     };
   },
@@ -228,9 +244,11 @@ export default {
           </template>
         </div>
         <div class="out-files" v-if="m.files && m.files.length">
-          <button type="button" class="chip file" v-for="f in m.files" :key="f.name" :data-ext="extOf(f.name)"
-                  @click="$emit('open-out', f)" title="Ouvrir (aperçu, copier, télécharger)">{{ f.name }}
-            <span class="dim">{{ size(f.size) }}</span></button>
+          <span class="out-file" v-for="f in m.files" :key="f.name">
+            <button type="button" class="chip file" :data-ext="extOf(f.name)"
+                    @click="$emit('open-out', f)" title="Ouvrir (aperçu, copier, télécharger)">{{ f.name }}
+              <span class="dim">{{ size(f.size) }}</span></button>
+            <to-folder class="icon" v-if="folder" :key="folder" :name="f.name" :put="(known) => intoFolder(f, known)"></to-folder></span>
         </div>
         <div class="typing" v-if="m.serverTurn && !m.error">
           <i></i><i></i><i></i><span class="dim">réponse en cours, menée par le proxy ({{ m.reminder ? "rappel « " + m.reminder.name + " »" : m.task ? "tâche longue" : "webhook « " + (m.webhook ? m.webhook.name : "") + " »" }})<template
@@ -299,6 +317,21 @@ export default {
               <option v-for="n in 4" :key="n" :value="n">{{ n }}</option></select></span>
           <button type="button" class="link" v-if="i === current.messages.length - 1 && !m.upscale"
                   @click="$emit('regenerate')">Régénérer</button>
+          <span class="gen-more" v-if="i === current.messages.length - 1 && !m.upscale">
+            <button type="button" class="link" :disabled="!retry" @click="retryWith"
+                    title="Remplacer cette réponse par celle d'un autre modèle, ou d'un autre niveau de réflexion : la conversation continue avec">Réessayer avec</button>
+            <select v-model="retry" aria-label="Modèle ou niveau de réflexion avec lequel réessayer">
+              <option value="" disabled hidden>choisir…</option>
+              <optgroup label="Réflexion">
+                <option v-for="[id, name] in REASONING" :key="id" :value="'reasoning:' + id"
+                        :disabled="id === current.reasoning">{{ name }}</option>
+              </optgroup>
+              <optgroup v-for="g in modelGroups" :key="g.label" :label="g.label">
+                <option v-for="o in g.models" :key="o.id" :value="'model:' + o.id" :disabled="o.id === current.model">{{ o.text }}</option>
+              </optgroup></select></span>
+          <button type="button" class="link" v-if="!current.incognito && !m.waiting" :disabled="copying || streaming"
+                  @click="$emit('duplicate', m)"
+                  title="Une nouvelle conversation, copie de celle-ci jusqu'à cette réponse">Dupliquer</button>
         </div>
       </template>
     </article>

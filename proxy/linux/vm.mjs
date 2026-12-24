@@ -382,7 +382,7 @@ class VM {
     const found = await this.must(`cd ${quote(dir)} && find . -mindepth 1 -name '.*' -prune -o -type f `
       + `-printf '%s %Ts %P\\0' | sort -z -k 3 | head -z -n ${max + 1}`);
     const files = new TextDecoder().decode(found).split("\0").slice(0, -1).map((line) => {
-      const [, size, at, path] = /^(\d+) (\d+) (.*)$/s.exec(line);
+      const [, size, at, path] = /^(\d+) (-?\d+) (.*)$/s.exec(line);
       return { path, size: +size, at: +at };
     });
     return { files: files.slice(0, max), more: files.length > max };

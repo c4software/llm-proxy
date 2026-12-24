@@ -89,9 +89,10 @@ de l'invite ; un commentaire SSE d'avant le premier token ne compte pas.
 La vitesse d'un modèle est la médiane, en tokens par seconde, de ses 20
 dernières réponses des 7 derniers jours, réussies, à l'usage exact (le
 bloc `usage` du backend), d'au moins 32 tokens et 0,5 s de flux, tous
-clients confondus pour un backend du TOML. Le [sélecteur de modèles](chat.md#modèles) du chat
-l'affiche et la liste d'[Omarchy](omarchy.md) la publie (`decode_tok_s`) ;
-elle est relue au plus une fois par minute.
+clients confondus pour un backend du TOML. Le
+[sélecteur de modèles](chat.md#modèles) du chat l'affiche et la liste
+d'[Omarchy](omarchy.md) la publie (`decode_tok_s`) ; elle est relue au plus
+une fois par minute.
 
 - Une réponse passée par la boucle des outils hébergés (un outil déclaré,
   ou `[chat].always`) n'est pas mesurée : ses tours se mêlent à

@@ -8,6 +8,7 @@ import { ref } from "vue";
 import * as VueUse from "@vueuse/core";
 import { num, size } from "../lib/format.js";
 import * as Compact from "./compact.js";
+import { REASONING } from "./useChatModels.js";
 
 export default {
   props: {
@@ -77,7 +78,7 @@ export default {
       if (!g.type.startsWith("mcp:")) return g.tools.join(", ");
       return g.tools.length === 1 ? g.tools[0] : `${g.tools.length} outils`;
     }
-    return { textarea, num, size, kTokens: Compact.kTokens, autoAt: Compact.autoAt, charsPerToken: Compact.charsPerToken, openMcp,
+    return { textarea, REASONING, num, size, kTokens: Compact.kTokens, autoAt: Compact.autoAt, charsPerToken: Compact.charsPerToken, openMcp,
              toolsHint };
   },
 };
@@ -252,11 +253,7 @@ export default {
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>
         <select :value="current.reasoning" :disabled="streaming" aria-label="Réflexion"
                 @change="$emit('set-conv', 'reasoning', /** @type {HTMLSelectElement} */ ($event.target).value)">
-          <option value="auto">auto</option>
-          <option value="none">non</option>
-          <option value="low">faible</option>
-          <option value="medium">moyenne</option>
-          <option value="high">élevée</option>
+          <option v-for="[id, name] in REASONING" :key="id" :value="id">{{ name }}</option>
         </select>
       </label>
       <div class="attach-menu ctx-menu" v-if="context && context.tokens">

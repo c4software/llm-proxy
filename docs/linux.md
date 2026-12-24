@@ -190,10 +190,10 @@ copié, pour ne pas écraser un fichier modifié : le panneau le signale, et
 Le bouton **Fichiers** du panneau montre l'arborescence de `/work`, avec la
 taille et la date de chaque fichier, même pendant qu'une commande tourne. Un
 clic ouvre un fichier texte jusqu'à 5 Mo (aperçu, copie, téléchargement) et
-télécharge les autres ; ↓ télécharge le fichier. La liste est relue à l'ouverture, à la fin
-d'un script du modèle et par ↻. Elle s'arrête à 1 000 fichiers et ne montre
-pas les fichiers cachés ; un fichier de plus de 100 Mo ne se lit pas ainsi
-(*Télécharger* donne tout `/work`).
+télécharge les autres ; ↓ télécharge le fichier. La liste est relue à
+l'ouverture, à la fin d'un script du modèle et par ↻. Elle s'arrête à 1 000
+fichiers et ne montre pas les fichiers cachés ; un fichier de plus de 100 Mo
+ne se lit pas ainsi (*Télécharger* donne tout `/work`).
 
 ## Aperçu d'une appli web
 

@@ -10,6 +10,8 @@ import * as speech from "./voice/speech.js";
 import { role as voiceRole } from "./voice/proxy.js";
 
 const LAST_MODEL = "llm-proxy-chat-model";
+/** Les niveaux de réflexion : la valeur envoyée, le nom affiché. */
+export const REASONING = [["auto", "auto"], ["none", "non"], ["low", "faible"], ["medium", "moyenne"], ["high", "élevée"]];
 
 // La liste du premier motif d'une table de [tools.image_generation] (`steps`,
 // `loras`) qui couvre le nom du modèle ("*" = n'importe quoi) ; aucun motif :

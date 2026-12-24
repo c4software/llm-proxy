@@ -2,10 +2,10 @@
 Ce que partagent les magasins PAR COMPTE rangés dans conversations.db, à
 côté de l'historique et sauvegardés avec lui : les webhooks (webhooks.py),
 les sources de dépôts (repos.py), les backends (backends.py), les
-jetons des serveurs MCP (mcp_tokens.py) et la bibliothèque de l'onglet
-Musique (music.py). Chacun a
-ses tables ; les règles communes sont ici, pour qu'un nom, une adresse ou
-une borne se jugent de la même façon partout.
+jetons des serveurs MCP (mcp_tokens.py), les profils du chat (profiles.py)
+et la bibliothèque de l'onglet Musique (music.py). Chacun a ses tables ;
+les règles communes sont ici, pour qu'un nom, une adresse ou une borne se
+jugent de la même façon partout.
 
   OwnedError            une opération refusée (le message est pour la page,
                         `status` le code HTTP), une HistoryError

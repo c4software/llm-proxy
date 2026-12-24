@@ -124,7 +124,7 @@ async def listing(request: Request):
             "expected_load_seconds": None,
             "expected_stop_seconds": None,
             "observed": None,
-            # Mesurée sur les réponses relayées par le proxy, tous clients.
+            # Mesurée sur les réponses relayées par le proxy (catalog.speeds).
             "decode_tok_s": measured.get(str(e["id"]).lower()),
             "prefill_tok_s": None,
         })

@@ -23,18 +23,21 @@
   le projet en .zip.
 */
 import * as Vue from "vue";
-import { artifactDoc, artifactFile, debugOn, entryOf, fileDoc, fileTree, loadHighlighter, projectDoc } from "./artifacts.js";
+import { artifactDoc, artifactFile, artifactFiles, debugOn, entryOf, fileDoc, fileTree, loadHighlighter, projectDoc } from "./artifacts.js";
 import SidePanel from "./SidePanel.vue";
+import ToFolder from "./ToFolder.vue";
 import { useCopy, download } from "../lib/files.js";
 import * as bridge from "./artifact-bridge.js";
 
 const { ref, shallowRef, computed, watch, onUnmounted } = Vue;
 
 const ArtifactPanel = {
-  components: { SidePanel },
+  components: { SidePanel, ToFolder },
   props: {
     artifacts: { type: Array, default: () => [] },
     selected: { type: String, default: "" },
+    folder: { type: Number, default: 0 },              // le dossier ouvert où écrire ; 0 : aucun
+    intoFolder: { type: Function, required: true },
   },
   emits: ["close", "select"],
   setup(props, { emit }) {
@@ -122,7 +125,12 @@ const ArtifactPanel = {
     const copyable = computed(() => (current.value ? { name: current.value.path, content: current.value.content }
       : version.value ? artifactFile(art.value, version.value) : null));
     const save = () => download(artifactFile(art.value, version.value), isProject.value ? "application/zip" : undefined);
-    return { art, version, versionIndex, doc, frame, debugOn, onFrameLoad, inspecting, showSource, fileName, copyable, save,
+    // Ce qui est affiché au clic, même si une autre version arrive ensuite.
+    function put(/** @type {string[]} */ known) {
+      const files = artifactFiles(art.value, version.value);
+      return props.intoFolder(async () => files, known);
+    }
+    return { put, art, version, versionIndex, doc, frame, debugOn, onFrameLoad, inspecting, shownVersion, showSource, fileName, copyable, save,
              copied, copy, isProject, path, current, isHtml, tree, collapsed, toggleDir,
              pick: (id) => emit("select", id), close: () => emit("close") };
   },
@@ -158,6 +166,8 @@ export default ArtifactPanel;
       <button type="button" class="btn ghost art-btn" @click="save"
               :title="'Télécharger ' + fileName" aria-label="Télécharger">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>
+      <to-folder class="btn ghost art-btn" v-if="folder && !art.live" :key="folder + '/' + art.id + '/' + shownVersion"
+                 :name="isProject ? art.id + '/' : fileName" :put="put"></to-folder>
     </template>
     <template #actions-end>
       <button type="button" class="btn ghost art-btn net dbg" v-if="!art.live" :aria-pressed="String(debugOn(art))" @click="art.debug = !debugOn(art)"

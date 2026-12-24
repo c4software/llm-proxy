@@ -17,7 +17,7 @@ import httpx2
 from fastapi import Request
 
 from ..access import fairshare
-from ..access.auth import client_keys
+from ..access.auth import auth_required, client_keys
 from ..core import efforts
 from ..core.settings import CATALOG_TTL, log
 from ..storage import stats
@@ -263,8 +263,8 @@ async def _measured(client: str | None) -> dict[str, float]:
         async with _speeds_lock:                 # une lecture à la fois
             if not fresh():
                 known = _speeds.get(client, (0.0, {}))[1]
-                keys = None if client is None else await client_keys()
                 try:
+                    keys = None if client is None else await client_keys()
                     known = await asyncio.to_thread(stats.decode_speeds, keys)
                 except sqlite3.Error as exc:
                     # Le catalogue sans vitesse plutôt que pas de catalogue.
@@ -282,7 +282,7 @@ async def speeds() -> dict[str, float]:
     — les statistiques sont tenues par nom, et ce nom désigne autre chose
     chez un autre compte, dont l'activité ne le regarde pas."""
     toml = {name.lower() for name in BACKENDS}
-    me = fairshare.CLIENT.get() or None          # None : un proxy ouvert, un seul client
+    me = fairshare.CLIENT.get() if auth_required() else None     # None : un seul client
     common = await _measured(None) if toml else {}
     own = await _measured(me) if len(visible()) > len(BACKENDS) else {}
     return {model: round(speed, 1) for known, shared in ((common, True), (own, False))

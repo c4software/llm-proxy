@@ -51,6 +51,7 @@ export default {
         </details>
       </div>
     </div>
+    <slot></slot>
     <div class="field">
       <span>Température</span>
       <div class="temp">

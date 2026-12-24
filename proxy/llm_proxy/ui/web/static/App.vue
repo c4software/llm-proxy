@@ -93,6 +93,31 @@ export default {
       writeHash();
     });
     const chatList = chats.filtered;
+    // Ctrl+K (⌘K) : la recherche des conversations, de toute vue — sauf dans
+    // le terminal, où ce raccourci est celui du shell.
+    const searchRef = ref(null);
+    function toSearch(/** @type {KeyboardEvent} */ e) {
+      if (e.key.toLowerCase() !== "k" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || !searchRef.value
+          || (e.target instanceof Element && e.target.closest(".linux-term"))) return;
+      e.preventDefault();
+      navCompact.value = false;
+      navOpen.value = true;
+      Vue.nextTick(() => searchRef.value.select());
+    }
+    // Du champ à la liste : ↓ et ↑ la parcourent, Entrée ouvre la première.
+    function browse(/** @type {KeyboardEvent} */ e) {
+      const from = /** @type {HTMLElement} */ (e.target);
+      if (e.key === "Enter" && from === searchRef.value) {
+        const first = chatList.value.find(chats.matches);
+        if (first) { e.preventDefault(); searchRef.value.blur(); openChat(first.id); }
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const stops = [searchRef.value, .../** @type {HTMLElement} */ (e.currentTarget).querySelectorAll("button.conv")];
+      const next = stops[stops.indexOf(from) + (e.key === "ArrowDown" ? 1 : -1)];
+      if (!stops.includes(from) || !next) return;
+      e.preventDefault();
+      next.focus();
+    }
     // La fin du menu en vue : sa page suivante.
     const moreRef = ref(null);
     VueUse.useIntersectionObserver(moreRef, ([entry]) => {
@@ -223,6 +248,7 @@ export default {
     const { theme, themeLabel, cycleTheme } = useTheme();
 
     function onKey(e) {
+      toSearch(e);
       if (e.key === "Escape" && navOpen.value) navOpen.value = false;
     }
 
@@ -254,7 +280,7 @@ export default {
       window.removeEventListener("keydown", onKey);
     });
 
-    return { NEWS, convNews, views, view, visited, setView, ACTIVITY, HOME, navOpen, navCompact, chats, chatState, chatList, moreRef, openChat, tryTool,
+    return { NEWS, convNews, views, view, visited, setView, ACTIVITY, HOME, navOpen, navCompact, chats, chatState, chatList, moreRef, searchRef, browse, openChat, tryTool,
              newChat, session, hasKnowledge, needLogin, loginKey, loginError,
              loginBusy, login, logout, onUnauthorized, authMode, authLabel,
              inactive, setup, loadSession, health, theme, themeLabel, cycleTheme, versionLink };
@@ -277,13 +303,13 @@ export default {
             @click="setView('chat')" title="Chat">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>
       <span>Chat</span></button>
-    <div class="nav-chats" v-if="session.chat && session.chat.enabled">
+    <div class="nav-chats" v-if="session.chat && session.chat.enabled" @keydown="browse">
       <button type="button" class="nav-new" @click="newChat" title="Nouvelle conversation">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         <span>Nouvelle conversation</span></button>
-      <input type="search" class="nav-search" v-model="chatState.query"
+      <input type="search" class="nav-search" ref="searchRef" v-model="chatState.query"
              v-if="chats.sorted.value.length > 1 || chatState.total > 1"
-             placeholder="Rechercher…" aria-label="Rechercher dans les conversations">
+             placeholder="Rechercher… (Ctrl+K)" aria-label="Rechercher dans les conversations">
       <p class="nav-none dim" v-if="chatState.searching" role="status">Recherche…</p>
       <p class="nav-none dim" v-else-if="chatState.query && !chatList.some((c) => c.id !== chatState.currentId)">
         Aucune autre conversation ne contient « {{ chatState.query }} ».</p>
@@ -300,11 +326,15 @@ export default {
           <button v-else type="button" class="conv"
                   :aria-current="view === 'chat' && c.id === chatState.currentId ? 'page' : null"
                   @click="openChat(c.id)" @dblclick="chats.startRename(c)" :title="c.title">
-            <span class="title"><span class="tag-incognito" v-if="c.incognito">incognito</span>{{ c.title }}</span>
+            <span class="title"><span class="tag-incognito" v-if="c.incognito">incognito</span><svg
+              class="ico pin" v-if="chatState.pins[c.id]" viewBox="0 0 24 24" role="img" aria-label="Épinglée"><path d="M9 3h6l-1 7 4 4H6l4-4zM12 14v7"/></svg>{{ c.title }}</span>
             <span class="dim conv-news" :class="convNews(c)" v-if="convNews(c)">{{ NEWS[convNews(c)] }}</span>
             <span class="dim" v-else>{{ chats.when(c.updated) }} · {{ chats.count(c) }} msg</span>
           </button>
           <span class="conv-actions" v-if="chatState.renaming !== c.id">
+            <button type="button" class="icon" v-if="!c.incognito" :disabled="!chats.count(c)" @click="chats.pin(c)"
+                    :aria-pressed="String(!!chatState.pins[c.id])" :title="chatState.pins[c.id] ? 'Désépingler' : 'Épingler en tête du menu'">
+              <svg class="ico pin" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l-1 7 4 4H6l4-4zM12 14v7"/></svg></button>
             <button type="button" class="icon" title="Exporter en Markdown" :disabled="!chats.count(c)"
                     @click="chats.exportMd(c)">⤓</button>
             <button type="button" class="icon" title="Renommer" @click="chats.startRename(c)">✎</button>

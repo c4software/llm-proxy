@@ -202,7 +202,7 @@
 /* Carrée, l'image entière dedans : ses proportions gardées, rien de coupé. */
 /* Hors du flux : seul le carré de la case fait la hauteur de la rangée. */
 .asset-grid img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-/* « Générer encore » sous une réponse du mode images, et son nombre. */
+/* « Générer encore » et « Réessayer avec… », sous une réponse. */
 .gen-more { display: inline-flex; align-items: center; gap: 4px; }
 .gen-more select {
   font: inherit; font-size: 12px; color: var(--ink); background: var(--bg);
@@ -246,12 +246,10 @@
   }
   .chat.with-memory .artifact-side.page { width: auto; box-shadow: none; }
 }
-/* Écran étroit : les boutons du panneau passent sous le titre plutôt que
-   de sortir de l'écran (Pleine page et Fermer compris). */
-@media (max-width: 760px) {
-  .artifact-side .artifact-head { flex-wrap: wrap; height: auto; min-height: var(--head-h); padding: 8px 12px; row-gap: 8px; }
-  .artifact-side .artifact-actions { flex-wrap: wrap; justify-content: flex-end; }
-}
+/* Panneau étroit : ses boutons passent sous le titre plutôt que d'en sortir
+   (Pleine page et Fermer compris). */
+.artifact-side .artifact-head { flex-wrap: wrap; height: auto; min-height: var(--head-h); padding: 8px 12px; row-gap: 8px; }
+.artifact-side .artifact-actions { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
 
 /* ── Chat : cartes qui attendent l'utilisateur ── */
 .tool-card {
@@ -382,6 +380,7 @@
 .diff .dgap { color: var(--muted); text-align: center; }
 .tool.waiting .state { background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
 .out-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
+.out-file { display: inline-flex; align-items: center; gap: 2px; }
 .out-files .chip { cursor: pointer; font: inherit; font-size: 13px; }
 .attach-menu .menu button[role="menuitem"] {
   display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: 8px;

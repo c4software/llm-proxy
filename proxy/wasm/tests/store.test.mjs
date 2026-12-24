@@ -11,9 +11,14 @@ const server = new Map();
 const puts = [];
 const stopped = [];                  // les courses arrêtées
 let page = [];                       // la première page du menu
+let next = null;                     // où commence la suivante
+const offsets = [];                  // les pages demandées
+let patching = null;                 // une promesse qui retient le PATCH
+let listing = null;                  // une promesse qui retient une page déjà lue du menu
 let gate = null;                     // une promesse qui retient le PUT
 const busy = new Set();              // les conversations où une tâche longue court
 let reading = () => {};              // ce qui arrive ici pendant une lecture
+let copied = async () => null;       // la réponse à une demande de copie : son résumé, ou null (refusée)
 const refused = new Set();           // celles que le proxy refuse de garder
 globalThis.fetch = async (url, opts = {}) => {
   const json = (status, body, headers = {}) => ({ ok: status < 400, status, headers, json: async () => body });
@@ -32,9 +37,17 @@ globalThis.fetch = async (url, opts = {}) => {
     return json(200, { id: m[1], saved: true, rev: rev + 1 });
   }
   if (opts.method === "DELETE" && m) { server.delete(m[1]); return json(200, {}); }
-  if (opts.method === "PATCH" && m) {          // le titre seul, même pendant une tâche
+  const copy = String(url).match(/^\/ui\/conversations\/([^/]+)\/copy$/);
+  if (copy) {
+    const made = await copied(copy[1], JSON.parse(opts.body).until);
+    return made ? json(200, made) : json(507, { error: { message: "plus de place" } });
+  }
+  if (opts.method === "PATCH" && m) {          // le titre seul, même pendant une tâche ; ou l'épingle
+    if (patching) await patching;
     const cur = server.get(m[1]);
     if (!cur) return json(404, { error: { message: "inconnue" } });
+    const { pinned } = JSON.parse(opts.body);
+    if (pinned !== undefined) { cur.pinned = pinned; return json(200, { id: m[1], rev: cur.rev }); }
     server.set(m[1], { doc: { ...cur.doc, title: JSON.parse(opts.body).title }, rev: cur.rev + 1 });
     return json(200, { id: m[1], rev: cur.rev + 1 });
   }
@@ -46,7 +59,10 @@ globalThis.fetch = async (url, opts = {}) => {
   const run = String(url).match(/^\/ui\/chat\/runs\/([^/]+)\/stop$/);
   if (run) { stopped.push(run[1]); return json(200, {}); }
   if (String(url).startsWith("/ui/conversations?")) {
-    return json(200, { data: page, next: null, usage: { conversations: 0 } });
+    offsets.push(Number(new URLSearchParams(String(url).split("?")[1]).get("offset")));
+    const read = { data: page, next, usage: { conversations: 0 } };
+    if (listing) await listing;
+    return json(200, read);
   }
   return json(404, {});
 };
@@ -189,8 +205,14 @@ test("saveNow enregistre une conversation encore vide, et dit son échec", async
   busy.add(fresh.id);
   try {
     fresh.messages.push({ role: "user", content: "pendant la tâche" });
-    await assert.rejects(S.saveNow(fresh), /tâche longue/);
+    await assert.rejects(S.saveNow(fresh), /n'est pas enregistrée/);
   } finally { busy.delete(fresh.id); }
+  replies.say(fresh.id, "File en pause.");
+  server.get(fresh.id).rev = 50;
+  const back = S.state.convs.find((x) => x.id === fresh.id);      // la version du proxy, relue
+  back.messages.push({ role: "user", content: "encore" });
+  await assert.rejects(S.saveNow(back), { type: "conflict", message: /n'est pas enregistrée/ }, "pas la ligne d'état du moment");
+  await S.resolveConflict("reload");
   replies.say(fresh.id, "");
 });
 
@@ -343,7 +365,7 @@ test("une conversation supprimée ou relue pendant son envoi : la réponse de l'
   await S.persist();
   reading = () => {};
   busy.delete(c.id);
-  assert.deepEqual([S.state.convs.some((x) => x.id === c.id), S.state.storageWarning], [false, ""]);
+  assert.deepEqual([S.state.convs.some((x) => x.id === c.id), S.state.storageWarning, replies.said(c.id)], [false, "", ""]);
 
   // Relue : l'envoi réussi n'est pas ce que montre l'onglet ; refusé, le conflit est déjà tranché.
   for (const elsewhere of [false, true]) {
@@ -481,6 +503,17 @@ test("un enregistrement réussi n'efface pas l'échec d'un autre", async () => {
   refused.clear();
   await S.persist();
   assert.equal(S.state.storageWarning, "");
+
+  // Refusée, puis plus rien à enregistrer d'elle : l'avertissement s'en va.
+  S.newConv();
+  const empty = S.current.value;
+  refused.add(empty.id);
+  await assert.rejects(S.saveNow(empty), /plus de place/);
+  assert.match(S.state.storageWarning, /plus de place/);
+  refused.clear();
+  made[0].messages.push({ role: "user", content: "suite" });
+  await S.persist();
+  assert.equal(S.state.storageWarning, "");
 });
 
 test("une tâche longue prend la conversation pendant sa réponse : la réponse d'ici s'arrête", async () => {
@@ -496,4 +529,154 @@ test("une tâche longue prend la conversation pendant sa réponse : la réponse 
     await S.persist();
     assert.deepEqual([reply.signal.aborted, S.holds(c)], [true, false], "la version du proxy la remplace");
   } finally { busy.delete(c.id); replies.end(c.id); }
+});
+
+test("une conversation épinglée reste en tête du menu, sans devenir celle qui s'ouvre d'elle-même", async () => {
+  await S.persist();
+  page = [{ id: "vieille", title: "vieille", created: 1, updated: 1, count: 2, rev: 1, pinned: true }];
+  await S.sync();
+  assert.equal(S.sorted.value[0].id, "vieille", "épinglée ailleurs");
+  const a = fresh("neuve");
+  a.updated = Date.now() + 1000;
+  await S.pin(a);
+  assert.equal(server.get(a.id).pinned, true, "enregistrée d'abord : le proxy la connaît");
+  assert.deepEqual(S.sorted.value.slice(0, 2).map((c) => c.id), [a.id, "vieille"], "la plus récente des épinglées d'abord");
+  const puts0 = puts.length;
+  await S.pin(a);
+  assert.deepEqual([server.get(a.id).pinned, S.state.pins[a.id], puts.length], [false, false, puts0], "sans nouvelle version");
+  server.delete(a.id);
+  await S.pin(a);
+  assert.deepEqual([S.state.pins[a.id], /« neuve » n'est pas épinglée/.test(S.state.storageWarning)], [false, true]);
+  S.remove(a.id);
+  S.remove(a.id);
+  assert.notEqual(S.state.currentId, "vieille", "supprimée : la plus récente s'affiche");
+  S.state.storageWarning = "";
+  page = [];
+});
+
+test("une conversation dupliquée s'affiche, sauf si une autre l'est entre-temps ; un refus se dit", async () => {
+  await S.persist();
+  const c = fresh("mère");
+  c.messages.push({ id: "r1", role: "assistant", content: "oui" });
+  const asked = [];
+  const made = (id) => {
+    server.set(id, { doc: { id, title: id, created: 1, updated: 2, tools: [], messages: [{ role: "user", content: "?" }] }, rev: 1 });
+    return { id, title: id, created: 1, updated: 2, count: 1, rev: 1, pinned: false };
+  };
+  copied = async (id, until) => {
+    asked.push([id, until, server.get(id).doc.messages.length]);
+    return made("fille");
+  };
+  const total = S.state.total;
+  await S.duplicate(c, "r1");
+  assert.deepEqual(asked, [[c.id, "r1", 2]], "enregistrée avant d'être copiée");
+  assert.deepEqual([S.state.currentId, S.state.total], ["fille", total + 1]);
+
+  S.select(c.id);
+  let open;
+  copied = () => new Promise((r) => { open = () => r(made("autre fille")); });
+  const copying = S.duplicate(c, "r1");
+  await vi.waitFor(() => assert.ok(open));
+  await S.duplicate(c, "r1");                      // un second clic : une seule copie
+  S.select("fille");
+  open();
+  await copying;
+  assert.equal(S.state.currentId, "fille", "l'utilisateur est passé ailleurs");
+  assert.ok(S.sorted.value.some((x) => x.id === "autre fille"), "au menu");
+
+  copied = async () => null;
+  await S.duplicate(c, "r1");
+  assert.match(S.state.storageWarning, /« mère » n'est pas copiée : plus de place/);
+  assert.equal(S.state.copying, false);
+  S.state.storageWarning = "";
+});
+
+test("une épingle : une réponse en cours ne l'empêche pas, un autre onglet la retire", async () => {
+  await S.persist();
+  const a = fresh("a");
+  await S.persist();
+  await S.pin(a);
+
+  // Jamais enregistrée, et sa réponse s'écrit pendant l'envoi.
+  const b = fresh("b");
+  let open;
+  gate = new Promise((r) => { open = r; });
+  const pinning = S.pin(b);
+  await vi.waitFor(() => assert.equal(puts.at(-1).id, b.id));
+  b.messages.push({ role: "assistant", content: "un mot de plus" });
+  open();
+  gate = null;
+  await pinning;
+  assert.deepEqual([S.state.pins[b.id], S.state.storageWarning], [true, ""]);
+
+  const line = (id, pinned) => ({ id, title: id, created: 1, updated: 1, count: 1, rev: 1, pinned });
+  await S.persist();
+  page = [line("p", true)];
+  next = 1;
+  await S.sync();
+  assert.deepEqual([S.state.pins[a.id], S.state.pins.p], [true, true], "la page n'a que des épinglées : la suite en a peut-être");
+  page = [line("p", true), line("q", false)];
+  await S.sync();
+  assert.deepEqual([S.state.pins[a.id], S.state.pins.p], [false, true]);
+  // Une liste lue avant l'épingle, arrivée après : elle ne la retire pas.
+  listing = new Promise((r) => { open = r; });
+  const syncing = S.sync();
+  await S.pin(a);
+  open();
+  listing = null;
+  await syncing;
+  assert.equal(S.state.pins[a.id], true);
+  page = [];
+  next = null;
+});
+
+test("une conversation désépinglée ou supprimée ne fait sauter aucune ligne du menu", async () => {
+  const a = fresh("a"), b = fresh("b");
+  await S.persist();
+  await S.pin(a);
+  S.state.more = 40;
+  await S.pin(a);
+  await S.loadMore();
+  assert.equal(offsets.at(-1), 39);
+  S.state.more = 40;
+  S.remove(b.id);
+  S.remove(b.id);
+  await S.loadMore();
+  assert.equal(offsets.at(-1), 39);
+});
+
+test("la recherche distingue ce qu'elle trouve de la conversation affichée, gardée au menu", async () => {
+  const a = fresh("tarte aux pommes"), b = fresh("autre sujet");
+  await S.persist();
+  S.state.query = "tarte";
+  assert.deepEqual(S.filtered.value.filter((c) => c === a || c === b).length, 2);
+  assert.deepEqual([S.matches(a), S.matches(b)], [true, false]);
+  S.state.query = "";
+  assert.equal(S.matches(b), true);
+});
+
+test("un autre compte entre-temps : ni la copie ni l'épingle du précédent n'y entrent", async () => {
+  const c = fresh("d'un autre");
+  await S.persist();
+  let open;
+  copied = () => new Promise((r) => { open = () => r({ id: "chez l'autre", title: "x", created: 1, updated: 1, count: 1, rev: 1, pinned: false }); });
+  const copying = S.duplicate(c, "r1");
+  await vi.waitFor(() => assert.ok(open));
+  let pinned;
+  patching = new Promise((r) => { pinned = r; });
+  const pinning = S.pin(c);
+  await S.open("autre compte");
+  const total = S.state.total;
+  open();
+  pinned();
+  patching = null;
+  await Promise.all([copying, pinning]);
+  assert.deepEqual([S.state.total, S.state.pins[c.id], S.state.copying, S.state.storageWarning], [total, undefined, false, ""]);
+  assert.ok(!S.state.convs.some((x) => x.id === "chez l'autre"));
+
+  copied = async () => null;
+  const refusedCopy = S.duplicate(fresh("e"), "r1");
+  await S.open("k");
+  await refusedCopy;
+  assert.equal(S.state.storageWarning, "", "un refus non plus");
 });

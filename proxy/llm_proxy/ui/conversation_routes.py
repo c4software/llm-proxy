@@ -13,8 +13,13 @@ ne peut pas les déclencher.
   PUT    /ui/conversations/{id}     crée ou remplace (le document entier) →
                                     {id, saved, rev} ; If-Match: <rev> : 409
                                     si elle a changé depuis (autre onglet)
-  PATCH  /ui/conversations/{id}     {title} : le titre seul → {id, rev} ;
-                                    permis pendant une tâche longue
+  PATCH  /ui/conversations/{id}     {title} : le titre seul, ou {pinned} :
+                                    épinglée ou non → {id, rev} ; permis
+                                    pendant une tâche longue
+  POST   /ui/conversations/{id}/copy
+                                    {until} : une nouvelle conversation, copie
+                                    jusqu'à ce message compris, images et
+                                    fichiers copiés → son résumé
   DELETE /ui/conversations/{id}     supprime, images et courses rangées
                                     comprises
   POST   /ui/assets                 garde une image ou un audio : {conversation, name,
@@ -141,22 +146,43 @@ async def ui_conversation_save(request: Request, cid: str):
 
 
 @router.patch("/ui/conversations/{cid}")
-async def ui_conversation_retitle(request: Request, cid: str):
-    """{"title"} : le titre seul, permis pendant une tâche longue."""
+async def ui_conversation_change(request: Request, cid: str):
+    """{"title"} ou {"pinned"} : l'un seul, permis pendant une tâche longue."""
     if (off := closed()) is not None:
         return off
     if (bad := json_only(request)) is not None:
         return bad
     body = parse_json(await request.body())
-    title = body.get("title") if isinstance(body, dict) else None
-    if not isinstance(title, str):
-        return error_response("openai", 400, "invalid_request_error", "`title` attendu")
-    rev, bad = await run(conversations.retitle, ui_client(request), cid, title)
+    match body if isinstance(body, dict) and len(body) == 1 else None:
+        case {"title": str(title)}:
+            change = conversations.retitle, ui_client(request), cid, title
+        case {"pinned": bool(pinned)}:
+            change = conversations.pin, ui_client(request), cid, pinned
+        case _:
+            return error_response("openai", 400, "invalid_request_error",
+                                  "`title` (texte) ou `pinned` (booléen) attendu")
+    rev, bad = await run(*change)
     if bad is not None:
         return bad
     if rev is None:
         return error_response("openai", 404, "not_found", "conversation inconnue")
     return {"id": cid, "rev": rev}
+
+
+@router.post("/ui/conversations/{cid}/copy")
+async def ui_conversation_copy(request: Request, cid: str):
+    if (off := closed()) is not None:
+        return off
+    if (bad := json_only(request)) is not None:
+        return bad
+    body = parse_json(await request.body())
+    until = body.get("until") if isinstance(body, dict) else None
+    if not isinstance(until, str):
+        return error_response("openai", 400, "invalid_request_error", "`until` (un message) attendu")
+    made, bad = await run(conversations.copy, ui_client(request), cid, until)
+    if bad is None and made is None:
+        bad = error_response("openai", 404, "not_found", "conversation inconnue")
+    return bad if bad is not None else made
 
 
 @router.delete("/ui/conversations/{cid}")

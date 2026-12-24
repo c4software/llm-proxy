@@ -20,8 +20,18 @@ sauf si celle-ci a été créée par un webhook ; dans ce cas, elle utilise les
 réglages par défaut.
 
 - Le menu latéral permet de renommer, supprimer et **rechercher** des conversations. La recherche porte sur chaque mot, sans distinction de casse ni d'accents, dans le titre et les messages ; elle inclut les conversations que le menu n'a pas encore chargées.
+  **Ctrl+K** (⌘K) y place le curseur depuis toute vue, sauf dans le terminal de
+  la VM Linux ; Entrée ouvre le premier résultat, ↓ et ↑ parcourent la liste.
+- **Épingler** (dans le menu) garde une conversation en tête de la liste, sur
+  tout appareil.
+- **Dupliquer**, sous une réponse, crée une conversation à partir du début de
+  celle-ci, jusqu'à cette réponse comprise. Les images et les fichiers sont
+  copiés, les artifacts reviennent à leur version d'alors : supprimer l'une ne
+  retire rien à l'autre. La copie ne reprend ni la file d'attente, ni le
+  dossier ouvert, ni l'accès au réseau de la VM Linux ou d'un artifact, ni
+  les fichiers de `/work` (hors pièces jointes). Impossible en incognito.
 - **Chargement à la demande** : le menu charge uniquement des résumés (titre, date, nombre de messages), par lots de 40. Il charge le lot suivant à l'arrivée en bas de la liste. Une conversation complète est chargée à son ouverture. L'adresse indique la conversation affichée (`/ui#chat/<id>`) ; un rechargement la rouvre et charge en parallèle la première page du menu.
-- Dans le fil, il est possible de modifier une question (la génération reprend à partir de celle-ci), de régénérer la dernière réponse ou d'arrêter un flux. *Arrêter* interrompt également l'outil de la page en cours (un bac JavaScript, PHP ou SQL est supprimé immédiatement) ; les appels restants reçoivent un résultat d'erreur.
+- Dans le fil, il est possible de modifier une question (la génération reprend à partir de celle-ci), de régénérer la dernière réponse ou d'arrêter un flux. *Réessayer avec*, sous la dernière réponse, la remplace par celle d'un autre modèle ou d'un autre niveau de réflexion, que la conversation garde ensuite. *Arrêter* interrompt également l'outil de la page en cours (un bac JavaScript, PHP ou SQL est supprimé immédiatement) ; les appels restants reçoivent un résultat d'erreur.
 - **Réponse coupée** : si la limite de tokens du modèle interrompt une réponse (`finish_reason: length`) ou si le flux se ferme sans `[DONE]`, un message l'indique sous la réponse et propose *Continuer* (un message demandant la suite). Une coupure du réseau ou un rechargement de la page ne coupe pas la réponse : voir [Réponse qui survit à une coupure](#réponse-qui-survit-à-une-coupure). Si la page est rechargée pendant qu'un outil de la page s'exécute, ou si le proxy ne garde plus la réponse, celle-ci est marquée « interrompue » et ses outils en cours sont mis en erreur ; *Reprendre* relance le modèle sur le même message.
 - **Enregistrement** : au plus une fois par seconde, puis toutes les 5 s
   pendant un flux, dès le début et la fin d'une réponse, et immédiatement
@@ -200,6 +210,14 @@ conserve chaque catalogue pendant `[proxy].catalog_ttl`.
 Sur llama.cpp, `reasoning_effort` active la réflexion d'un Qwen3. Sur
 vLLM (Albert), il règle celle de gpt-oss.
 
+**Profils** : *Réglages → Profils* enregistre sous un nom le modèle, le prompt
+système, le niveau de réflexion, la température et les outils de la
+conversation affichée ; un nom déjà pris remplace le profil. Les profils sont
+en tête du sélecteur de modèles : en choisir un applique tous ses réglages à la
+conversation. Un outil qui n'est plus offert est laissé de côté, comme un
+modèle absent du catalogue, que la page signale. Ils sont liés au compte, 50 au
+plus.
+
 **Modèles d'images** (*Images · backend* dans le sélecteur) :
 
 - Le modèle reçoit le dernier message **avec son contexte**, c'est-à-dire
@@ -327,10 +345,11 @@ coller) :
 **Le clavier** :
 
 - **Le focus** revient au champ de saisie lorsque l'onglet du navigateur
-  reprend le focus ou lorsque la vue Chat est réaffichée. Il ne lui est
-  pas attribué si le focus est sur un autre champ, un menu, la feuille de
-  questions, un artifact ou une sélection de texte. Il ne revient pas non
-  plus sur un écran étroit, afin de ne pas ouvrir le clavier.
+  reprend le focus, lorsque la vue Chat est réaffichée ou à l'ouverture
+  d'une conversation. Il ne lui est pas attribué si le focus est sur un
+  autre champ, un menu, la feuille de questions, un artifact ou une
+  sélection de texte. Il ne revient pas non plus sur un écran étroit, afin
+  de ne pas ouvrir le clavier.
 - **Échap arrête la génération en cours.** La touche conserve ses autres
   fonctions prioritaires : fermer l'image agrandie, annuler la modification
   d'un message ou replier la feuille de questions.
@@ -601,6 +620,10 @@ ouvre.
 - Sous Chrome et Edge, le fichier est écrit sur le disque ; l'autorisation
   est demandée lors de la première écriture. Dans les autres navigateurs,
   il est téléchargé. Le modèle relit ensuite la nouvelle version.
+- **Enregistrer dans le dossier** (Chrome, Edge) : l'icône de dossier, à côté
+  d'un fichier produit et dans le panneau des [artifacts](#artifacts), l'écrit
+  à la racine du dossier ouvert ; un projet, dans un dossier à part. Si un
+  fichier existe déjà, rien n'est écrit et le bouton demande *Remplacer ?*.
 
 ![Une écriture proposée : folder_list, folder_read puis folder_edit sur README.md, le diff (une ligne retirée, une ajoutée), un commentaire facultatif, Appliquer ou Refuser](chat-ecriture.png)
 
@@ -726,11 +749,13 @@ le proxy ne sert pas.
 | `POST /ui/audio/speech`, `GET /ui/audio/voices` | `/v1/audio/*` (voir [Voix](voix.md)) |
 | `POST /ui/audio/transcriptions` | JSON (`model`, `file` en data URL, `language`, `prompt`) relayé en formulaire à `/v1/audio/transcriptions` |
 | `POST /ui/tools/{nom}` | `/v1/tools/{nom}`, pour un programme du [Code Mode](navigateur.md#code-mode--run_tools_program) : corps `{"arguments": {…}, "hosts": [sites connus]}`, réponse avec `hosts` (ces sites, et ceux que le résultat fait connaître) ; `404` sans `[ui].chat`, sans `[chat].hosted_tools`, ou si `run_tools_program` est dans `[ui].page_tools_disabled` ; `memory` refusé en incognito |
-| `GET /ui/conversations` | conversations ; `?summary=1&limit=&offset=` : leurs résumés par pages (`next` : la page suivante) ; `?q=` : les résumés de celles qui contiennent chaque mot |
+| `GET /ui/conversations` | conversations ; `?summary=1&limit=&offset=` : leurs résumés par pages, les épinglées d'abord (`next` : la page suivante) ; `?q=` : les résumés de celles qui contiennent chaque mot |
 | `GET` / `PUT` / `DELETE /ui/conversations/{id}` | une conversation |
-| `PATCH /ui/conversations/{id}` | `{title}` : le titre seul, permis pendant une [tâche longue](taches.md#dans-le-chat) |
+| `PATCH /ui/conversations/{id}` | `{title}` : le titre seul, ou `{pinned}` : épinglée (`true`) ou non ; permis pendant une [tâche longue](taches.md#dans-le-chat) |
+| `POST /ui/conversations/{id}/copy` | `{until}` : une nouvelle conversation, copie jusqu'au message `until` compris, images et fichiers copiés → son résumé ; `409` si une réponse menée par le proxy s'y trouve |
 | `GET /ui/shares` | `{"shares": […]}` : les [partages](#partage) du compte |
 | `POST` / `DELETE /ui/conversations/{id}/share` | `POST {"days": 1, 7, 30 ou 0 (sans limite), "details": false}` partage la conversation, ou refait la copie au même lien → `{"share": {conversation, title, url, days, created, expires, details, changed}}` ; `If-Match: <rev>` : `409` si elle a changé depuis ; `409` aussi pendant une réponse menée par le proxy |
 | `GET /share/{jeton}`, `/share/{jeton}/data`, `/share/{jeton}/assets/{id}`, `/share/static/…` | **sans compte** : la page d'une conversation partagée, sa copie, ses images et son audio (`404` si le lien est inconnu ou fermé) ; les fichiers de cette page |
 | `POST /ui/assets`, `GET /ui/assets/{id}` | images, audio et fichiers produits des conversations |
+| `GET /ui/profiles`, `PUT` / `DELETE /ui/profiles/{id}` | [profils](#modèles) du compte (`PUT` : `{name, model, system, reasoning, temperature, tools, device}` ; `tools` : ceux du proxy, `device` : ceux du navigateur) |
 | `GET /ui/voices`, `PUT` / `PATCH` / `DELETE /ui/voices/{id}`, `GET /ui/voices/{id}/audio` | voix clonées du compte (`PUT` : `{name, text, duration, source, data}`, le WAV en data URL) |

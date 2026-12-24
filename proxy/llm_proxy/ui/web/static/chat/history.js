@@ -12,6 +12,8 @@
                      { text : le JSON envoyé, rev : sa révision } ;
                      o.rev : celle sur laquelle il s'appuie (409 sinon)
     retitle(id, t)   le titre seul (permis pendant une tâche longue) → rev
+    pin(id, on)      l'épingle en tête du menu, ou l'en retire
+    copy(id, until)  une copie jusqu'à ce message, images comprises → son résumé
     drop(id)         supprime (images comprises)
 
   Les IMAGES (jointes, générées), l'AUDIO (réponse d'un modèle de
@@ -107,6 +109,12 @@ export async function retitle(id, title) {
   const r = await call("PATCH", "/ui/conversations/" + encodeURIComponent(id), { title });
   return r && Number.isInteger(r.rev) ? r.rev : null;
 }
+
+/** @param {string} id @param {boolean} pinned */
+export const pin = (id, pinned) => call("PATCH", "/ui/conversations/" + encodeURIComponent(id), { pinned });
+
+/** @param {string} id @param {string} until */
+export const copy = (id, until) => call("POST", `/ui/conversations/${encodeURIComponent(id)}/copy`, { until });
 
 export async function drop(id) {
   await call("DELETE", "/ui/conversations/" + encodeURIComponent(id));

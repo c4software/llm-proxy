@@ -1,6 +1,6 @@
 <script>
 // @ts-check
-// En-tête du chat : titre, sélecteur de modèle, rechargement du catalogue et
+// En-tête du chat : titre, sélecteur de modèle (les profils en tête), rechargement du catalogue et
 // boutons d'ouverture des panneaux (Incognito, Artifacts, Images, Terminal,
 // Mémoire, Partager, Réglages).
 export default {
@@ -8,6 +8,7 @@ export default {
     current: { type: Object, required: true },
     models: { type: Array, required: true },
     modelGroups: { type: Array, required: true },
+    profiles: { type: Array, default: () => [] },
     modelsLoading: { type: Boolean, default: false },
     modelsTitle: { type: String, default: "" },
     streaming: { type: Boolean, default: false },
@@ -20,26 +21,39 @@ export default {
     memoryOpen: { type: Boolean, default: false },
     settingsOpen: { type: Boolean, default: false },
     shareable: { type: Boolean, default: false },
-    shareWait: { type: Boolean, default: false },
+    shareWait: { type: Boolean, default: false },       // une réponse s'écrit, ici ou chez le proxy
   },
   emits: [
-    "update:model", "reload-models", "toggle-incognito", "toggle-artifacts",
+    "update:model", "use-profile", "reload-models", "toggle-incognito", "toggle-artifacts",
     "toggle-assets", "toggle-linux", "toggle-memory", "toggle-settings",
     "share",
   ],
+  setup(props, { emit }) {
+    // Un profil choisi (« profile:<id> ») : la liste montre toujours le modèle.
+    function pick(/** @type {Event} */ e) {
+      const list = /** @type {HTMLSelectElement} */ (e.target), id = list.value;
+      if (!id.startsWith("profile:")) { emit("update:model", id); return; }
+      list.value = props.current.model;
+      emit("use-profile", id.slice("profile:".length));
+    }
+    return { pick };
+  },
 };
 </script>
 
 <template>
   <header class="chat-head">
     <h2 :title="current.title">{{ current.title }}</h2>
-    <label class="model-pick" title="Modèle">
-      <select :value="current.model" :disabled="streaming" :title="current.model"
-              @change="$emit('update:model', /** @type {HTMLSelectElement} */ ($event.target).value)">
+    <label class="model-pick" title="Modèle, ou profil">
+      <select :value="current.model" :disabled="shareWait" :title="current.model"
+              @change="pick">
         <option v-if="!models.length && current.model" :value="current.model">{{ modelsLoading ? "Chargement des modèles…" : current.model }}</option>
         <option v-if="!models.length && !current.model" value="" disabled>{{ modelsLoading ? "Chargement des modèles…" : "Aucun modèle" }}</option>
         <option v-if="current.model && models.length && !models.some((m) => m.id === current.model)"
                 :value="current.model">{{ current.model }} ({{ modelsLoading ? "chargement…" : "absent du catalogue" }})</option>
+        <optgroup v-if="profiles.length" label="Profils">
+          <option v-for="p in profiles" :key="p.id" :value="'profile:' + p.id">{{ p.name }}</option>
+        </optgroup>
         <optgroup v-for="g in modelGroups" :key="g.label" :label="g.label">
           <option v-for="m in g.models" :key="m.id" :value="m.id">{{ m.text }}</option>
         </optgroup>

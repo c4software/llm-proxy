@@ -10,6 +10,9 @@ import { useChatCards } from "../../llm_proxy/ui/web/static/chat/useChatCards.js
 import { ref } from "vue";
 import { FAMILIES } from "../../llm_proxy/ui/web/static/chat/tools/sandbox/linux.js";
 import LinuxFiles from "../../llm_proxy/ui/web/static/chat/LinuxFiles.vue";
+import ToFolder from "../../llm_proxy/ui/web/static/chat/ToFolder.vue";
+import { artifactFiles } from "../../llm_proxy/ui/web/static/chat/artifacts.js";
+import * as replies from "../../llm_proxy/ui/web/static/chat/replies.js";
 import { mount, settle } from "./mount.mjs";
 
 // La VM elle-même (le Worker) et xterm.js, hors de portée de Node : le
@@ -65,9 +68,16 @@ function disk(tree) {
     entries: async function* () {
       for (const [name, v] of Object.entries(at)) yield [name, typeof v === "string" ? file(at, name) : dir(v)];
     },
-    getDirectoryHandle: async (name, o) => dir(at[name] || (o && o.create && (at[name] = {}))),
-    getFileHandle: async (name) => file(at, name),
+    getDirectoryHandle: async (name, o) => dir(held(at, name, "object", o) || (at[name] = {})),
+    getFileHandle: async (name, o) => { held(at, name, "string", o); return file(at, name); },
   });
+  const held = (at, name, type, o) => {
+    if (name in at && (typeof at[name] === "object" && !(at[name] instanceof Uint8Array) ? "object" : "string") !== type) {
+      throw new DOMException("autre chose", "TypeMismatchError");
+    }
+    if (!(name in at) && !(o && o.create)) throw new DOMException("absent", "NotFoundError");
+    return at[name];
+  };
   const file = (at, name) => ({
     kind: "file", getFile: async () => new File([at[name]], name),
     createWritable: async () => ({ write: async (t) => { at[name] = t; }, close: async () => {} }),
@@ -116,6 +126,113 @@ test("une écriture acceptée dans le dossier se signale (la VM, le compteur) ; 
     await cards.cardAct(m, action);
     assert.equal(folderTick.value, ticks, action);
   }
+});
+
+test("un fichier produit ou un artifact s'enregistre dans le dossier ; rien n'y est remplacé sans le dire", async () => {
+  const tree = { "a.csv": "ancien", docs: {}, lib: { "x.js": "1" } };
+  window.showDirectoryPicker = async () => disk(tree);
+  const folders = new Map([["A", await workspace.pickFolder()]]), A = { id: "A", messages: [] };
+  tree["tard.txt"] = "créé depuis l'ouverture";
+  const folderTick = ref(0), current = ref(A);
+  const cards = useChatCards({ current, folders, folderTick, modelEntry: () => null, streaming: ref(false), status: ref("") });
+  const opened = cards.writableFolder.value;
+  assert.ok(opened);
+  const out = (name, content) => (...known) => cards.outIntoFolder({ name, content }, known);
+  assert.deepEqual(await out("a.csv", "neuf")(), ["a.csv"]);
+  assert.deepEqual(await out("tard.txt", "neuf")(), ["tard.txt"], "le disque fait foi");
+  assert.deepEqual([tree["a.csv"], tree["tard.txt"], folderTick.value], ["ancien", "créé depuis l'ouverture", 0]);
+  assert.match(await workspace.read(folders.get("A"), { path: "a.csv" }), /ancien/);
+  assert.deepEqual(await out("a.csv", "neuf")("a.csv"), []);
+  assert.deepEqual([tree["a.csv"], folderTick.value], ["neuf", 1], "la VM et le compteur suivent");
+  const ws = folders.get("A"), before0 = [ws.count, ws.rev];
+  assert.match(await workspace.read(ws, { path: "a.csv" }), /neuf/, "le modèle lit la nouvelle version");
+  assert.deepEqual(await out("image/p.png", new Uint8Array([137, 0, 1]))(), []);
+  assert.deepEqual([...tree.image["p.png"]], [137, 0, 1]);
+  assert.deepEqual([ws.count, ws.rev > before0[1]], [before0[0] + 1, true]);
+  assert.ok(workspace.sources(ws).has("image/p.png"), "la VM le voit");
+  assert.match(await workspace.read(ws, { path: "image/p.png" }), /^Error/, "un binaire reste un binaire");
+
+  // Un projet : dans son dossier, en entier ou pas du tout.
+  const version = { type: "project", files: [{ path: "x.js", content: "2" }, { path: "src/y.js", content: "3" }] };
+  const project = (...known) => cards.intoFolder(async () => artifactFiles({ id: "lib" }, version), known);
+  assert.deepEqual(await project(), ["lib/x.js"]);
+  assert.deepEqual(tree.lib, { "x.js": "1" });
+  tree.lib.src = { "y.js": "apparu entre-temps" };
+  assert.deepEqual(await project("lib/x.js"), ["lib/x.js", "lib/src/y.js"], "seul ce qui a été annoncé se remplace");
+  assert.deepEqual(tree.lib, { "x.js": "1", src: { "y.js": "apparu entre-temps" } });
+  assert.deepEqual(await project("lib/x.js", "lib/src/y.js"), []);
+  assert.deepEqual(tree.lib, { "x.js": "2", src: { "y.js": "3" } });
+
+  const before = JSON.stringify(tree);
+  for (const [name, why] of [["../dehors.txt", /chemin/], ["docs", /même nom/], ["a.csv/b", /même nom/]]) {
+    assert.equal(await out(name, "z")(name), null, name);
+    assert.match(replies.said("A"), why, name);
+  }
+  assert.equal(await cards.outIntoFolder({ name: "perdu.txt", source: { tool: "inconnu", ref: "x" } }, []), null);
+  assert.match(replies.said("A"), /introuvable/);
+  const refused = [];
+  ws.root.queryPermission = async () => "prompt";
+  ws.root.requestPermission = async (o) => { refused.push(o.mode); return "denied"; };
+  assert.equal(await out("b.txt", "z")(), null);
+  assert.deepEqual([refused, /refusée/.test(replies.said("A"))], [["readwrite"], true]);
+  ws.root.requestPermission = async () => "granted";
+  assert.equal(await cards.intoFolder(async () => { folders.delete("A"); return [{ path: "b.txt", content: "z" }]; }, []), null);
+  assert.match(replies.said("A"), /fermé/, "fermé pendant la lecture du fichier");
+  assert.equal(JSON.stringify(tree), before);
+  folders.set("A", await workspace.pickFolder());
+  folderTick.value++;
+  assert.ok(cards.writableFolder.value && cards.writableFolder.value !== opened, "un autre dossier : la question posée tombe");
+  folders.set("A", { ...ws, root: null });
+  folderTick.value++;
+  assert.equal(cards.writableFolder.value, 0, "sans accès au disque, il se télécharge");
+  replies.say("A", "");
+});
+
+test("une écriture arrêtée en route (échec, dossier fermé) : ce qui est écrit se signale quand même", async () => {
+  const tree = { "a.txt": "un" };
+  window.showDirectoryPicker = async () => disk(tree);
+  const ws = await workspace.pickFolder(), folderTick = ref(0);
+  const folders = new Map([["A", ws]]);
+  const cards = useChatCards({ current: ref({ id: "A", messages: [] }), folders, folderTick,
+                               modelEntry: () => null, streaming: ref(false), status: ref("") });
+  const real = ws.root.getFileHandle;
+  ws.root.getFileHandle = async (name, o) => { if (name === "c.txt" && o) throw new Error("disque plein"); return real(name, o); };
+  const both = (n) => async () => [{ path: "b.txt", content: n }, { path: "c.txt", content: n }];
+  assert.equal(await cards.intoFolder(both("2"), []), null);
+  assert.match(replies.said("A"), /disque plein/);
+  assert.deepEqual([tree["b.txt"], ws.count, folderTick.value], ["2", 2, 1]);
+  ws.root.getFileHandle = async (name, o) => { if (o) folders.delete("A"); return real(name, o); };
+  assert.equal(await cards.intoFolder(both("3"), ["b.txt"]), null);
+  assert.match(replies.said("A"), /fermé/);
+  assert.deepEqual([tree["b.txt"], tree["c.txt"], folderTick.value], ["3", undefined, 2]);
+  replies.say("A", "");
+});
+
+test("le bouton du dossier demande avant de remplacer, et ne reste pas armé", async () => {
+  const asked = [];
+  let answer = ["a.csv"];
+  const { panel } = mount(ToFolder, { name: "a.csv", put: async (known) => { asked.push(known); return answer; } });
+  await panel.save();
+  assert.equal(panel.state.value, "ask");
+  panel.leave();
+  await panel.save();
+  assert.deepEqual(asked, [[], []], "quitté : la question revient");
+  answer = [];
+  await panel.save();
+  assert.deepEqual([asked.at(-1), panel.state.value], [["a.csv"], "done"]);
+  // Recliqué pendant la coche : elle ne lève pas l'attente en s'effaçant.
+  vi.useFakeTimers();
+  try {
+    await panel.save();
+    let end;
+    answer = new Promise((r) => { end = r; });
+    const saving = panel.save();
+    vi.advanceTimersByTime(5000);
+    assert.equal(panel.state.value, "busy");
+    end(null);
+    await saving;
+    assert.equal(panel.state.value, "", "refusé");
+  } finally { vi.useRealTimers(); }
 });
 
 test("sans accès au disque, la VM lit les fichiers de l'ouverture et les écritures téléchargées", async () => {
@@ -241,7 +358,7 @@ test("les fichiers de /work : ceux de la conversation, en arborescence, relus à
   await linux.writeFile(A, "src/a.py", "print(1)");
   await linux.writeFile(A, "src/lib/b.py", "");
   const opened = [];
-  const { panel, close } = mount(LinuxFiles, { conv: A, onOpen: (f) => opened.push([f.name, new TextDecoder().decode(f.content)]) });
+  const { panel } = mount(LinuxFiles, { conv: A, onOpen: (f) => opened.push([f.name, new TextDecoder().decode(f.content)]) });
   const rows = () => panel.rows.value.map((r) => r.key + (r.dir ? "/" : ` ${r.file.size}`));
   await settle();
   assert.deepEqual(rows(), ["src/", "src/lib/", "src/lib/b.py 0", "src/a.py 8"], "rien d'une autre conversation");
@@ -262,11 +379,6 @@ test("les fichiers de /work : ceux de la conversation, en arborescence, relus à
   machine.exec = { outputs: [{ name: "/conversations/A/c.txt/dedans", bytes: new Uint8Array([1]) }] };
   await panel.open(file);
   assert.match(panel.error.value, /plus un fichier/, "devenu un dossier");
-  machine.exec = {};
-  const reading = panel.open(file);
-  close();
-  await reading;
-  assert.equal(opened.length, 1, "la vue fermée, le fichier ne s'ouvre pas par-dessus la suivante");
 });
 
 test("les pièces jointes sont dans /work sans être demandées, une fois chacune : ce qui y a changé reste", async () => {

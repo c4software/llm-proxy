@@ -370,11 +370,20 @@ export function zip(files, at = Date.now()) {
 }
 
 // Le fichier d'un artifact téléchargé ; un projet : son .zip.
+const baseOf = (art) => art.id || "artifact";
 export function artifactFile(art, version) {
-  const base = art.id || "artifact";
+  const base = baseOf(art);
   if (version.type === "project") return { name: `${base}.zip`, content: zip(version.files, version.at) };
   const extOf = { html: "html", markdown: "md", svg: "svg", mermaid: "mmd", code: "txt" };
   return { name: `${base}.${extOf[version.type] || "txt"}`, content: version.content };
+}
+
+/** Les fichiers d'un artifact à enregistrer dans un dossier : ceux d'un
+ * projet, dans un dossier au nom de son id. @returns {{path: string, content: string}[]} */
+export function artifactFiles(art, version) {
+  if (version.type === "project") return version.files.map((f) => ({ path: `${baseOf(art)}/${f.path}`, content: f.content }));
+  const { name, content } = artifactFile(art, version);
+  return [{ path: name, content }];
 }
 
 // La CAPTURE rendue par le pont d'un artifact : elle vient du cadre, donc

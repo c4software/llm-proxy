@@ -53,13 +53,17 @@ body:has(> #app:not([v-cloak])) > .boot { display: none; }
 .nav-chats li { position: relative; }
 .nav-chats .conv {
   display: flex; flex-direction: column; gap: 1px; width: 100%; text-align: left;
-  padding: 7px 78px 7px 12px; border: 0; border-radius: 9px; background: none;
+  padding: 7px 12px; border: 0; border-radius: 9px; background: none;
   color: var(--ink); font: inherit; font-size: 13.5px; cursor: pointer;
 }
+.nav-chats li:is(:hover, .current, :focus-within) .conv { padding-right: 104px; }   /* la place des actions */
 .nav-chats .conv:hover { background: var(--track); }
 .nav-chats .conv[aria-current="page"] { background: var(--accent-soft); }
 .nav-chats .conv .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-chats .conv .dim { font-size: 11px; }
+.nav-chats .pin { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.nav-chats .title .pin { margin-right: 5px; vertical-align: -1px; color: var(--accent); }
+.nav-chats [aria-pressed="true"] .pin { fill: currentColor; }
 .nav-chats .conv-news { color: var(--accent); }
 .nav-chats .conv-news.error { color: var(--err); }
 .nav-chats .conv-news.busy { animation: pulse 1.6s ease-in-out infinite; }
@@ -105,6 +109,8 @@ body:has(> #app:not([v-cloak])) > .boot { display: none; }
   border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--track) 45%, transparent);
 }
 .chat-settings .wide { grid-column: 1 / -1; }
+.profile-list { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.profile-new { display: grid; grid-template-columns: minmax(0, 300px) auto; justify-content: start; gap: 8px; }
 .chat-settings textarea { resize: vertical; font-size: 13.5px; }
 .temp { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 34px; }
 .temp input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }
@@ -356,6 +362,7 @@ a.chip { color: inherit; text-decoration: none; }
   .chat { grid-template-columns: minmax(0, 1fr); overflow: hidden; }
   .wrap.is-chat { padding-top: 14px; padding-bottom: 12px; }
   .nav-chats .conv-actions { opacity: 1; }
+  .nav-chats .conv { padding-right: 104px; }
   .chat-head { padding: 0 12px; gap: 6px; }
   .chat-head h2 { display: none; }
   .model-pick { flex: 1; min-width: 0; }

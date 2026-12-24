@@ -9,7 +9,8 @@
   Écrire : quand le navigateur le permet (Chrome, Edge : dossier ouvert
   par showDirectoryPicker, accès en écriture demandé à la première
   écriture), sinon le fichier modifié est téléchargé. Dans les deux cas,
-  le dossier en mémoire prend la nouvelle version.
+  le dossier en mémoire prend la nouvelle version. L'utilisateur y enregistre
+  aussi lui-même un fichier produit ou un artifact (put), sans carte.
 
   La VM Linux lit aussi ce dossier, sous /folder (sources ; tools/sandbox/
   linuxvm.js). `rev` change à chaque écriture appliquée.
@@ -35,7 +36,7 @@ const MAX_SEARCH_FILE = 2e6;   // un fichier plus gros n'est pas fouillé
 // ou {error} : rien à demander à l'utilisateur.
 export async function prepareWrite(ws, create, args) {
   const path = clean(args.path);
-  if (!path || path.split("/").some((p) => p === ".." || p === "")) {
+  if (!inside(path)) {
     return { error: "Error: `path` invalide (relatif à la racine, sans « .. »)." };
   }
   if ([...ws.files.keys()].some((p) => p.startsWith(path + "/"))) {
@@ -65,34 +66,81 @@ export async function prepareWrite(ws, create, args) {
 // L'écriture acceptée : sur le disque si le dossier le permet, sinon
 // téléchargée. Le dossier en mémoire prend la nouvelle version.
 export async function apply(ws, path, after, download) {
-  const name = path.split("/").pop();
-  let where = "téléchargé (ce navigateur ne permet pas d'écrire dans le dossier)";
   if (ws.root) {
-    if ((await ws.root.queryPermission({ mode: "readwrite" })) !== "granted"
-        && (await ws.root.requestPermission({ mode: "readwrite" })) !== "granted") {
-      throw new Error("écriture refusée par le navigateur");
-    }
-    let dir = ws.root;
-    for (const part of path.split("/").slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
-    const handle = await dir.getFileHandle(name, { create: true });
-    const out = await handle.createWritable();
-    await out.write(after);
-    await out.close();
-    ws.handles.set(path, handle);
-    where = "écrit dans le dossier";
-  } else {
-    download({ name, content: after });
+    await allowed(ws);
+    await write(ws, path, after);
+    return "écrit dans le dossier";
   }
-  ws.files.set(path, new File([after], name, { type: "text/plain" }));
-  ws.cache.set(path, after);
+  download({ name: path.split("/").pop(), content: after });
+  changed(ws, path, after);
+  return "téléchargé (ce navigateur ne permet pas d'écrire dans le dossier)";
+}
+
+/** Des fichiers que l'utilisateur enregistre lui-même sur le disque → []
+ * une fois écrits. S'il s'en trouve un déjà là, hors de `known` (ceux qu'il
+ * accepte de remplacer) : rien n'est écrit, et tous ceux déjà là sont rendus.
+ * `open` : le dossier est-il encore ouvert.
+ * @param {any} ws @param {() => Promise<{path: string, content: string | Uint8Array}[]>} read
+ * @param {string[]} known @param {() => boolean} open @returns {Promise<string[]>} */
+export async function put(ws, read, known, open) {
+  await allowed(ws);                   // avant de lire : le navigateur ne le demande qu'au clic
+  const files = (await read()).map((f) => ({ ...f, path: clean(f.path) }));
+  const bad = files.find((f) => !inside(f.path));
+  if (bad) throw new Error(`« ${bad.path} » n'est pas un chemin du dossier`);
+  const taken = [];
+  for (const f of files) if (await onDisk(ws, f.path)) taken.push(f.path);
+  if (taken.some((path) => !known.includes(path))) return taken;
+  for (const f of files) {
+    if (!open()) throw new Error("fermé entre-temps, l'enregistrement s'arrête");
+    await write(ws, f.path, f.content);
+  }
+  return [];
+}
+
+async function allowed(ws) {
+  if ((await ws.root.queryPermission({ mode: "readwrite" })) !== "granted"
+      && (await ws.root.requestPermission({ mode: "readwrite" })) !== "granted") {
+    throw new Error("écriture refusée par le navigateur");
+  }
+}
+
+const dirOf = async (ws, path, create) => {
+  let dir = ws.root;
+  for (const part of path.split("/").slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create });
+  return dir;
+};
+
+// Le disque, pas la mémoire : il a pu changer depuis l'ouverture.
+async function onDisk(ws, path) {
+  try {
+    await (await dirOf(ws, path, false)).getFileHandle(path.split("/").pop());
+    return true;
+  } catch (e) {
+    if (e.name === "NotFoundError") return false;
+    throw e.name === "TypeMismatchError" ? new Error(`« ${path} » : un dossier et un fichier y ont le même nom`) : e;
+  }
+}
+
+async function write(ws, path, content) {
+  const handle = await (await dirOf(ws, path, true)).getFileHandle(path.split("/").pop(), { create: true });
+  const out = await handle.createWritable();
+  await out.write(content);
+  await out.close();
+  ws.handles.set(path, handle);
+  changed(ws, path, content);
+}
+
+function changed(ws, path, content) {
+  ws.files.set(path, new File([content], path.split("/").pop()));
+  ws.cache.delete(path);
   ws.count = ws.files.size;
   ws.rev++;
-  return where;
 }
 
 // Ouvrir un dossier AVEC l'accès en écriture possible (Chrome, Edge) :
 // le sélecteur du système, puis le parcours de ses fichiers.
 export const canPick = () => typeof window.showDirectoryPicker === "function";
+let opened = 0;                      // un numéro par ouverture
 export async function pickFolder() {
   const root = await window.showDirectoryPicker({ mode: "read" });
   const files = new Map(), handles = new Map();
@@ -106,7 +154,7 @@ export async function pickFolder() {
     }
   }
   await walk(root, "");
-  return { name: root.name, files, count: files.size, ignored, cache: new Map(), rev: 0, root, handles };
+  return { id: ++opened, name: root.name, files, count: files.size, ignored, cache: new Map(), rev: 0, root, handles };
 }
 
 // Les fichiers du dossier pour la VM : chemin → l'accès au fichier, qui en
@@ -130,6 +178,7 @@ export function openFolder(fileList) {
 }
 
 const clean = (p) => String(p || "").replace(/^\.?\/+/, "").replace(/\/+$/, "");
+const inside = (path) => !!path && path.split("/").every((p) => p !== ".." && p !== "." && p !== "");
 const under = (path, dir) => !dir || path === dir || path.startsWith(dir + "/");
 const kb = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + " Mo" : Math.max(1, Math.round(n / 1e3)) + " Ko";
 

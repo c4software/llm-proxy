@@ -8,7 +8,8 @@ appareil à l'autre. Une conversation incognito n'est jamais envoyée.
   conversations  une ligne par conversation : son document JSON tel que la
                  page le tient (messages, réglages, artifacts, fichiers
                  produits — tout ce qui est du texte), son titre et ses
-                 dates pour la liste
+                 dates pour la liste ; `pinned`, hors du document : épinglée
+                 en tête du menu, sans nouvelle révision
   assets         les IMAGES (jointes, générées, retouchées), l'audio et les
                  FICHIERS produits par un outil de la page (une archive, un
                  PDF…), à part : le document n'en garde que l'adresse,
@@ -108,6 +109,8 @@ def _setup(conn: sqlite3.Connection) -> None:
     cols = {row[1] for row in conn.execute("PRAGMA table_info(conversations)")}
     if "rev" not in cols:
         conn.execute("ALTER TABLE conversations ADD COLUMN rev INTEGER NOT NULL DEFAULT 0")
+    if "pinned" not in cols:
+        conn.execute("ALTER TABLE conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
 
 
 # auto_vacuum : pris à la création de la base seulement (avant le passage
@@ -188,20 +191,22 @@ def list_all(owner: str) -> list[dict]:
 
 # Le résumé d'une conversation pour le menu : sans ses messages.
 _SUMMARY = ("SELECT id, title, created, updated, "
-            "coalesce(json_array_length(doc, '$.messages'), 0), rev FROM conversations ")
+            "coalesce(json_array_length(doc, '$.messages'), 0), rev, pinned FROM conversations ")
 
 
 def _summary(row) -> dict:
-    cid, title, created, updated, count, rev = row
+    cid, title, created, updated, count, rev, pinned = row
     # Les dates de la page : des millisecondes.
     return {"id": cid, "title": title, "created": round(created * 1000),
-            "updated": round(updated * 1000), "count": count, "rev": rev}
+            "updated": round(updated * 1000), "count": count, "rev": rev,
+            "pinned": bool(pinned)}
 
 
 def summaries(owner: str, limit: int, offset: int = 0) -> list[dict]:
-    """Une page de la liste du menu, la plus récente d'abord."""
+    """Une page de la liste du menu : les épinglées, puis les autres, la
+    plus récente d'abord."""
     rows = _run(lambda c: c.execute(
-        _SUMMARY + "WHERE owner = ? ORDER BY updated DESC, id LIMIT ? OFFSET ?",
+        _SUMMARY + "WHERE owner = ? ORDER BY pinned DESC, updated DESC, id LIMIT ? OFFSET ?",
         (owner, limit, offset)).fetchall())
     return [_summary(r) for r in rows]
 
@@ -237,10 +242,10 @@ def search(owner: str, query: str, limit: int) -> list[dict]:
     if not words:
         return []
     rows = _run(lambda c: c.execute(
-        "SELECT id, title, created, updated, doc, rev FROM conversations "
+        "SELECT id, title, created, updated, doc, rev, pinned FROM conversations "
         "WHERE owner = ? ORDER BY updated DESC, id", (owner,)).fetchall())
     out = []
-    for cid, title, created, updated, doc, rev in rows:
+    for cid, title, created, updated, doc, rev, pinned in rows:
         try:
             messages = json.loads(doc).get("messages") or []
         except (ValueError, AttributeError):
@@ -249,7 +254,7 @@ def search(owner: str, query: str, limit: int) -> list[dict]:
             m["content"] for m in messages
             if isinstance(m, dict) and isinstance(m.get("content"), str)))
         if all(w in text for w in words):
-            out.append(_summary((cid, title, created, updated, len(messages), rev)))
+            out.append(_summary((cid, title, created, updated, len(messages), rev, pinned)))
             if len(out) >= limit:
                 break
     return out
@@ -270,6 +275,20 @@ def _storable(text: str) -> str:
     return text.encode("utf-8", "replace").decode("utf-8")
 
 
+def _encoded(doc: dict) -> str:
+    """Le document tel que la base le garde."""
+    return _storable(json.dumps(doc, ensure_ascii=False, separators=(",", ":")))
+
+
+def _size(text: str) -> int:
+    """La taille du document en octets ; refusée (413) au-delà de MAX_DOC_BYTES."""
+    size = len(text.encode("utf-8"))
+    if size > MAX_DOC_BYTES:
+        raise HistoryError(f"conversation trop grande ({size} octets, "
+                           f"{MAX_DOC_BYTES} au plus)", 413)
+    return size
+
+
 def save(owner: str, cid: str, doc, base: int | None = None) -> int:
     """Crée ou remplace la conversation `cid` → sa nouvelle révision ;
     efface ses images que le document ne cite plus (passé ORPHAN_GRACE).
@@ -281,11 +300,8 @@ def save(owner: str, cid: str, doc, base: int | None = None) -> int:
     doc.pop("rev", None)             # tenue par le proxy, pas par le document
     if doc.get("incognito"):
         raise HistoryError("une conversation incognito n'est pas gardée")
-    text = _storable(json.dumps(doc, ensure_ascii=False, separators=(",", ":")))
-    size = len(text.encode("utf-8"))
-    if size > MAX_DOC_BYTES:
-        raise HistoryError(f"conversation trop grande ({size} octets, "
-                           f"{MAX_DOC_BYTES} au plus)", 413)
+    text = _encoded(doc)
+    size = _size(text)
     title = _storable(str(doc.get("title") or ""))[:MAX_TITLE]
     now = time.time()
     created = stamp(doc.get("created"), now)
@@ -348,6 +364,90 @@ def retitle(owner: str, cid: str, title: str) -> int | None:
                    row[1] + 1, owner, cid))
         return row[1] + 1
     return _run(q)
+
+
+def pin(owner: str, cid: str, pinned: bool) -> int | None:
+    """Épingle la conversation en tête du menu, ou l'en retire → sa révision,
+    inchangée ; None si inconnue."""
+    _check_id(cid)
+
+    def q(c):
+        c.execute("UPDATE conversations SET pinned = ? WHERE owner = ? AND id = ?",
+                  (int(pinned), owner, cid))
+        row = c.execute("SELECT rev FROM conversations WHERE owner = ? AND id = ?",
+                        (owner, cid)).fetchone()
+        return row[0] if row else None
+    return _run(q)
+
+
+# Ce qu'une copie ne reprend pas : les messages en file, et ce qui a été
+# accordé ou ouvert pour la conversation d'origine seulement ; dans un
+# message, la course ou la carte que l'original attend encore.
+_NOT_COPIED = ("rev", "queue", "folder", "linuxNetwork", "webhook", "reminder")
+_WAITING = ("run", "runFrom", "waiting")
+
+
+def dicts(value) -> list[dict]:
+    """Les objets d'une liste d'un document, écrit par la page."""
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def _dated(value) -> bool:
+    return type(value) in (int, float)       # ni texte, ni booléen
+
+
+def _cut(doc: dict, until: str) -> dict:
+    """Le document arrêté après le message `until`, avec ses artifacts dans
+    leurs versions d'alors (celles d'avant la réponse suivante), sans l'accès
+    au réseau accordé à ceux de l'original."""
+    messages = dicts(doc.get("messages"))
+    at = next((i for i, m in enumerate(messages) if m.get("id") == until), None)
+    if at is None:
+        raise HistoryError("message inconnu dans cette conversation", 404)
+    kept = messages[:at + 1]
+    if any(m.get("serverTurn") for m in kept):
+        raise HistoryError("une réponse du proxy est en cours dans ces messages", 409)
+    after = next((m["started"] for m in messages[at + 1:] if _dated(m.get("started"))), float("inf"))
+    artifacts = [{k: v for k, v in a.items() if k != "network"}
+                 | {"versions": [v for v in dicts(a.get("versions"))
+                                 if _dated(v.get("at", 0)) and v.get("at", 0) < after]}
+                 for a in dicts(doc.get("artifacts"))]
+    return {k: v for k, v in doc.items() if k not in _NOT_COPIED} | {
+        "messages": [{k: v for k, v in m.items() if k not in _WAITING} for m in kept],
+        "artifacts": [a for a in artifacts if a["versions"]]}
+
+
+def copy(owner: str, cid: str, until: str) -> dict | None:
+    """Une nouvelle conversation, copie de `cid` jusqu'au message `until`
+    compris, ses images et ses fichiers copiés aussi : supprimer l'une ne
+    retire rien à l'autre → son résumé ; None si `cid` est inconnue."""
+    _check_id(cid)
+    new, now = secrets.token_hex(8), time.time()
+
+    def q(c):
+        row = c.execute("SELECT doc FROM conversations WHERE owner = ? AND id = ?",
+                        (owner, cid)).fetchone()
+        if not row:
+            return None
+        doc = json.loads(row[0])
+        title = _storable(str(doc.get("title") or "")).removesuffix(" (copie)")[:MAX_TITLE - 8] + " (copie)"
+        text = _encoded({**_cut(doc, until), "id": new, "title": title,
+                         "created": round(now * 1000), "updated": round(now * 1000)})
+        held = {aid: size for aid in set(_CITED.findall(text)) for size, in c.execute(
+            "SELECT length(data) FROM assets WHERE owner = ? AND conversation = ? AND id = ?",
+            (owner, cid, aid))}
+        fresh = {aid: secrets.token_urlsafe(18) for aid in held}
+        text = _CITED.sub(lambda m: ASSET_PATH + fresh.get(m[1], m[1]), text)
+        check_room(c, owner, _size(text) + sum(held.values()))
+        c.executemany(
+            "INSERT INTO assets (owner, id, conversation, type, name, data, created) "
+            "SELECT owner, ?, ?, type, name, data, ? FROM assets WHERE owner = ? AND id = ?",
+            [(fresh[aid], new, now, owner, aid) for aid in held])
+        c.execute("INSERT INTO conversations (owner, id, title, created, updated, doc, rev) "
+                  "VALUES (?, ?, ?, ?, ?, ?, 1)", (owner, new, title, now, now, text))
+        return c.execute(_SUMMARY + "WHERE owner = ? AND id = ?", (owner, new)).fetchone()
+    row = _run(q)
+    return _summary(row) if row else None
 
 
 def stamp(value, default: float) -> float:

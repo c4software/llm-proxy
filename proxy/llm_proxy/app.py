@@ -51,6 +51,7 @@ from .ui import (
     prompt_routes,
     run_routes,
     voice_routes,
+    profile_routes,
     webhook_routes,
     reminder_routes,
     share_routes,
@@ -88,8 +89,8 @@ async def setup_gate(request: Request, call_next):
 # Les routes des modules, le relais (son catch-all) EN DERNIER, qui sinon
 # les prendrait toutes.
 for module in (endpoints, omarchy, usage_api, agent_usage, static_files, dashboard,
-               conversation_routes, share_routes, voice_routes, config_view, health, tool_routes,
-               linux_relay, webhook_routes, reminder_routes, repo_routes, mcp_routes,
+               conversation_routes, share_routes, voice_routes, profile_routes, config_view, health,
+               tool_routes, linux_relay, webhook_routes, reminder_routes, repo_routes, mcp_routes,
                solution_routes, backend_routes, music_routes,
                runtime_routes, extension_routes, prompt_routes, run_routes, task_routes,
                activity_routes):

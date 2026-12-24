@@ -78,6 +78,7 @@ import LinuxPanel from "./LinuxPanel.vue";
 import MemoryPanel from "../memory/MemoryPanel.vue";
 import ChatHeader from "./ChatHeader.vue";
 import ChatSettings from "./ChatSettings.vue";
+import ProfileSettings from "./ProfileSettings.vue";
 import ChatModals from "./ChatModals.vue";
 import ShareDialog from "./ShareDialog.vue";
 import ChatComposer from "./ChatComposer.vue";
@@ -87,6 +88,7 @@ import { useChatVoice } from "./useChatVoice.js";
 import { useChatImages } from "./useChatImages.js";
 import { useChatCards } from "./useChatCards.js";
 import { useChatCompact } from "./useChatCompact.js";
+import { useChatProfiles } from "./useChatProfiles.js";
 import { useChatTasks, COMMAND as TASK_COMMAND, LIVE_ID } from "./useChatTasks.js";
 import { follow as linuxFollow, setFolders, setOpener as setLinuxOpener, vm as linuxVm } from "./tools/sandbox/linuxvm.js";
 import { setWaker } from "./tools/device/notifications.js";
@@ -99,7 +101,7 @@ import * as api from "./api.js";
 import { SLOT_MARK, argText, chipFor, recordCall, endStep, closeStep, pushStep, timeline } from "./turn.js";
 
 const ChatPanel = {
-  components: { ArtifactPanel, AssetPanel, LinuxPanel, MemoryPanel, ChatHeader, ChatSettings, ChatModals, ShareDialog,
+  components: { ArtifactPanel, AssetPanel, LinuxPanel, MemoryPanel, ChatHeader, ChatSettings, ProfileSettings, ChatModals, ShareDialog,
                 ChatComposer, ChatThread },
   // `shown` : la vue Chat est à l'écran.
   props: { session: { type: Object, required: true }, shown: { type: Boolean, required: true } },
@@ -194,6 +196,8 @@ const ChatPanel = {
     const shareable = computed(() => !!(props.session.share && current.value
       && current.value.messages.length && !current.value.incognito));
     const storageWarning = computed(() => S.state.storageWarning);
+    const copying = computed(() => S.state.copying);
+    const duplicate = (/** @type {any} */ m) => S.duplicate(current.value, m.id);
     // Une conversation enregistrée ailleurs (autre onglet, appareil) depuis
     // sa lecture : son enregistrement attend le choix de l'utilisateur.
     const conflict = S.conflict;
@@ -306,14 +310,15 @@ const ChatPanel = {
     let pinned = true;                // le fil suit la fin de la réponse
 
     // Ce qu'une conversation neuve reçoit, et ce que fait le chat quand la
-    // conversation change (le menu la choisit) : suivre la fin du fil, et
-    // la zone de saisie prête pour une conversation neuve.
+    // conversation change (le menu la choisit), une fois lue : suivre la fin
+    // du fil, et la zone de saisie prête.
     S.setDefaults(() => ({ model: defaultModel(), tools: defaultTools(), device: defaultDevice() }));
-    watch(() => S.state.currentId, () => {
+    watch(() => current.value && current.value.id, () => {
       pinned = true;
       nextTick(() => {
         if (thread.value) thread.value.scrollTop = thread.value.scrollHeight;
         if (current.value && !current.value.messages.length && input.value) input.value.focus();
+        else refocus();
       });
     });
     const uid = S.uid;
@@ -340,9 +345,15 @@ const ChatPanel = {
       const c = current.value;
       if (!c) return;
       const on = deviceOn.value;
-      c.device = on.includes(key) ? on.filter((k) => k !== key) : [...on, key];
-      devicePrefs.value = c.device;
+      setDevice(on.includes(key) ? on.filter((k) => k !== key) : [...on, key]);
     }
+    function setDevice(/** @type {string[]} */ keys) {
+      current.value.device = keys;
+      devicePrefs.value = keys;
+    }
+    const { profiles, named: profileNamed, saveProfile, removeProfile, useProfile } = useChatProfiles({
+      current, client: () => props.session.client, models, available, families: deviceFamilies, deviceOn, setDevice,
+      onUnauthorized: () => emit("unauthorized") });
     // Le menu « Outils » : ceux du proxy (hébergés) et ceux du navigateur,
     // cochés par conversation.
     const hostedOn = (g) => !!current.value && current.value.tools.includes(g.type)
@@ -857,7 +868,7 @@ const ChatPanel = {
     const {
       toolCtx, cardAct, cardView, keptView, keptNotes, keptAct, cardComponent,
       cardPlacement, cardPending, folderCtx, sheet, sheetOpen, extOf, filePreview,
-      previewCopied, copyPreview, downloadOut, openOut, abandonWaiting,
+      previewCopied, copyPreview, downloadOut, openOut, writableFolder, intoFolder, outIntoFolder, abandonWaiting,
     } = useChatCards({
       current, folders, folderTick, modelEntry, streaming, status,
       onPin: () => { pinned = true; }, respond,
@@ -1032,10 +1043,12 @@ const ChatPanel = {
       respond(c, m);
     }
 
-    // La dernière réponse est remplacée, la question reste.
-    function regenerate() {
+    // La dernière réponse est remplacée, la question reste ; `change` : la
+    // conversation passe d'abord à ce modèle, ou à ce niveau de réflexion.
+    function regenerate(/** @type {{model?: string, reasoning?: string}} */ change = {}) {
       const c = current.value;
       if (streaming.value || serverBusy.value || !c) return;
+      Object.assign(c, change);
       const last = c.messages[c.messages.length - 1];
       if (last && last.role === "assistant") c.messages.pop();
       if (c.messages.length) respond(c);
@@ -1427,10 +1440,10 @@ const ChatPanel = {
     });
 
     return { shareOpen, shareable, saveNow: S.saveNow, continueReply, resumeInterrupted, chat, toolGroups, available, current, currentId, pendingConv, loadError, retryLoad,
-             ownImage, filePreview, openOut, previewCopied, copyPreview, models, modelGroups, modelsError, modelsLoading, modelsTitle, reloadModels, blind, unsent, unopened, imageMode, imageSizes, imageSteps, imageLoras, upscaleOpt, upscaleFactor, upscaleStrength, strengthText, upscale,
+             ownImage, filePreview, openOut, writableFolder, intoFolder, outIntoFolder, previewCopied, copyPreview, models, modelGroups, modelsError, modelsLoading, modelsTitle, reloadModels, blind, unsent, unopened, imageMode, imageSizes, imageSteps, imageLoras, upscaleOpt, upscaleFactor, upscaleStrength, strengthText, upscale,
              voiceMode, asrMode, rec, toggleRecord, genMode, voiceChoices, newVoice, studioOpen, voiceSaved, voiceLang, justSpoken, onlyOne, toggleIncognito, zoom, retouch, exportMd: S.exportMd, draft, pending, streaming, status,
              settingsOpen,
-             storageWarning, conflict, conflictBusy, resolveConflict, dragging, narrow, memoryOpen, memoryStamp, toggleMemory, threadComp, composer, canSend,
+             profiles, profileNamed, saveProfile, removeProfile, useProfile, storageWarning, copying, duplicate, conflict, conflictBusy, resolveConflict, dragging, narrow, memoryOpen, memoryStamp, toggleMemory, threadComp, composer, canSend,
              toggleTool, pickFiles, pickFolderFiles, closeFolder, folderReady, folderCount, attachOpen,
              toolsOpen, deviceFamilies, hostedOn, activeTools, deviceOn, toggleDevice,
              promptOpen, hiddenPrompt, hostedCost, familyCost, toolsCost, showPrompt,
@@ -1483,6 +1496,7 @@ export default ChatPanel;
     </section>
     <section class="chat-main" v-if="current" ref="dropZone">
       <chat-header :current="current" :models="models" :model-groups="modelGroups"
+                   :profiles="profiles" @use-profile="useProfile"
                    :models-loading="modelsLoading" :models-title="modelsTitle" :streaming="streaming"
                    :artifacts-open="artifactsOpen" :assets-count="assets.length" :assets-open="assetsOpen"
                    :linux-offered="linuxOffered" :linux-open="linuxOpen"
@@ -1501,7 +1515,9 @@ export default ChatPanel;
                      @update:temperature="current.temperature = $event"
                      @update:show-reasoning="current.showReasoning = $event"
                      @toggle-notify="toggleNotify" @export="exportMd"
-                     :shareable="shareable" :share-wait="streaming || serverBusy" @share="shareOpen = true"></chat-settings>
+                     :shareable="shareable" :share-wait="streaming || serverBusy" @share="shareOpen = true">
+        <profile-settings :profiles="profiles" :named="profileNamed" :save="saveProfile" :disabled="streaming || serverBusy"
+                          @use="useProfile" @remove="removeProfile"></profile-settings></chat-settings>
       <p class="chat-incognito" v-if="current.incognito">Incognito : rien n'est gardé, ni dans
         ce navigateur ni par le proxy (ni mémoire, ni cache), et la conversation disparaît dès
         que vous la quittez ou rechargez la page.</p>
@@ -1532,7 +1548,9 @@ export default ChatPanel;
                    @resume-interrupted="resumeInterrupted" @continue-reply="continueReply"
                    @retry-compacted="retryCompacted" @copy-text="(t, el) => copyText(t, el)"
                    @listen="listen" @retouch="retouch" @upscale="upscale"
-                   @generate-more="generateMore" @regenerate="regenerate"></chat-thread>
+                   :model-groups="modelGroups" :copying="copying" :folder="writableFolder" :into-folder="outIntoFolder"
+                   @generate-more="generateMore" @regenerate="regenerate"
+                   @duplicate="duplicate"></chat-thread>
 
       <!-- La feuille du bas : la carte d'un outil qui s'y affiche (ask_user),
            par-dessus la zone de saisie ; réduite, une barre la rouvre. -->
@@ -1589,7 +1607,7 @@ export default ChatPanel;
     <memory-panel v-if="memoryOpen && $props.session.memory" compact
                   :stamp="memoryStamp" @close="toggleMemory(false)"></memory-panel>
     <artifact-panel v-else-if="artifactsOpen && current && panelArtifacts.length"
-                    :artifacts="panelArtifacts" :selected="artifactId"
+                    :artifacts="panelArtifacts" :selected="artifactId" :folder="writableFolder" :into-folder="intoFolder"
                     @select="artifactId = $event" @close="toggleArtifacts(false)"></artifact-panel>
     <asset-panel v-else-if="assetsOpen && assets.length" :images="assets" :selected="assetKey" :busy="streaming"
                  @select="assetKey = $event" @retouch="retouch" @locate="locateAsset" @close="toggleAssets(false)"></asset-panel>

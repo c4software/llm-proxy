@@ -132,12 +132,13 @@ async function vendor(guestArg, outArg) {
   const linked = await vm.readFiles("/work/lien", { maxFiles: 1 });
   if (linked.length !== 1 || new TextDecoder().decode(linked[0].bytes) !== "fourni\n") fail("readFiles(lien) : le fichier visé n'est pas lu");
   // La liste de /work et un fichier, hors de la file : pendant qu'un script tourne.
-  await vm.exec("mkdir -p 'un dossier/.git'; echo é > 'un dossier/é \"1\".txt'; echo x > 'un dossier/.git/config'; echo n > $'saut\n1 1 ligne '", { timeout: 30 });
+  await vm.exec("mkdir -p 'un dossier/.git'; echo é > 'un dossier/é \"1\".txt'; echo x > 'un dossier/.git/config'; echo n > $'saut\n1 1 ligne '; touch -d 1969-07-21 ancien", { timeout: 30 });
   let over = false;
   const script = vm.exec("sleep 3", { timeout: 30 }).then(() => { over = true; });
   const inside = await vm.list("/work"), one = inside.files.find((f) => f.path === 'un dossier/é "1".txt');
   if (!one || one.size !== 3 || Math.abs(one.at - Date.now() / 1000) > 300 || inside.more || inside.files.some((f) => f.path.includes(".git"))
-      || !inside.files.some((f) => f.path === "saut\n1 1 ligne ")) fail(`list : ${JSON.stringify(inside)}`);
+      || !inside.files.some((f) => f.path === "saut\n1 1 ligne ")
+      || !inside.files.some((f) => f.path === "ancien" && f.at < 0)) fail(`list : ${JSON.stringify(inside)}`);
   if (new TextDecoder().decode((await vm.read(`/work/${one.path}`))[0].bytes) !== "é\n" || over) fail("read : le fichier n'est pas lu pendant un script");
   const cut = await vm.list("/work", 1);
   if (cut.files.length !== 1 || !cut.more) fail(`list bornée : ${JSON.stringify(cut)}`);
