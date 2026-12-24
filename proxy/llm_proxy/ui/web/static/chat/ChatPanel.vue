@@ -75,6 +75,7 @@ import * as artifactBridge from "./artifact-bridge.js";
 import ArtifactPanel from "./ArtifactPanel.vue";
 import AssetPanel, { conversationImages } from "./AssetPanel.vue";
 import LinuxPanel from "./LinuxPanel.vue";
+import MemoryPanel from "../memory/MemoryPanel.vue";
 import ChatHeader from "./ChatHeader.vue";
 import ChatSettings from "./ChatSettings.vue";
 import ChatModals from "./ChatModals.vue";
@@ -97,7 +98,8 @@ import * as api from "./api.js";
 import { chipFor, recordCall, endStep, closeStep, pushStep, timeline } from "./turn.js";
 
 const ChatPanel = {
-  components: { ArtifactPanel, AssetPanel, LinuxPanel, ChatHeader, ChatSettings, ChatModals, ChatComposer, ChatThread },
+  components: { ArtifactPanel, AssetPanel, LinuxPanel, MemoryPanel, ChatHeader, ChatSettings, ChatModals,
+                ChatComposer, ChatThread },
   props: { session: { type: Object, required: true } },
   emits: ["unauthorized"],
   setup(props, { emit }) {

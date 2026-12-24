@@ -669,8 +669,8 @@ le chat de la page, et inversement. Actif avec `[tools.solution].enabled`.
 
 | Commande | Arguments | Effet |
 |---|---|---|
-| `save` | `title`, `problem`, `steps`, `result` (tous requis) | garde une solution et rend son identifiant : l'énoncé, les étapes du raisonnement, le résultat |
-| `search` | `query` (facultatif) | 20 solutions au plus (identifiant, date, titre, début de l'énoncé) : celles qui contiennent le plus de mots cherchés, sans casse ni accents, puis les plus récentes. Sans `query`, les plus récentes |
+| `save` | `title`, `problem`, `steps`, `result` (tous requis), `replaces` (facultatif) | garde une solution et rend son identifiant : l'énoncé, les étapes du raisonnement, le résultat ; `replaces` est l'identifiant de celle qu'elle corrige |
+| `search` | `query` (facultatif) | 20 solutions au plus (identifiant, date, titre, début de l'énoncé) : celles qui contiennent le plus de mots cherchés, sans casse, accents ni ponctuation autour des mots, puis les plus récentes. Sans `query`, les plus récentes. À la place d'une solution corrigée, sa correction |
 | `read` | `id` | une solution entière, avec sa date et le modèle qui l'a écrite (inconnu par `/v1/tools` et `/mcp`) |
 
 **Les étapes** (`steps`, 60 au plus) forment un graphe, du problème au
@@ -684,15 +684,18 @@ résultat. Chacune a :
   n'est pas celui d'une étape précédente est refusé.
 
 **En ajout et en lecture seulement** : aucune commande ni route ne modifie
-une solution. Pour en corriger une, le modèle en garde une nouvelle qui cite
-l'identifiant de l'ancienne. Seul l'utilisateur supprime, dans le tableau de
-bord.
+le texte d'une solution. Pour en corriger une, le modèle en garde une
+nouvelle, entière, avec `replaces`. L'ancienne se lit encore, en disant par
+quoi elle est remplacée. Corriger une solution déjà remplacée corrige la
+dernière en date ; supprimer une correction remet en place celle d'avant.
+Seul l'utilisateur supprime, dans le tableau de bord.
 
 **À l'initiative du modèle** : à la différence de
 [`memory`](#mémoire-persistante-memory), la description de l'outil lui
-demande de chercher avant un problème non trivial, et de garder une solution
-une fois le problème résolu et le résultat vérifié ; ni avancement, ni notes
-de travail, ni secret.
+demande de chercher dès qu'une erreur ou un refus ne s'explique pas, avec son
+texte exact et avant de sonder, puis de garder une solution une fois le
+problème résolu et le résultat vérifié ; ni avancement, ni notes de travail,
+ni secret, ni une solution déjà gardée qui a suffi.
 
 **Cloisonnées** comme la mémoire persistante : par compte, sinon par clé ;
 communes sur un proxy ouvert. Bornes : `max_per_user` solutions, `max_chars`
@@ -706,11 +709,13 @@ Présenté sur `/v1/chat/completions` (`{"type": "solution"}` ou
 **Tableau de bord** : *Connaissances → Solutions* cherche, lit et supprime
 les solutions du compte connecté. Une solution s'affiche en **graphe** : un
 nœud par étape, avec sa nature et le début de son texte, les pistes écartées
-en pointillés ; choisir un nœud affiche son texte entier. Le résultat est
-relié aux étapes que rien ne suit, hors pistes écartées (à défaut, à la
-dernière étape qui n'en est pas une). Routes, même cookie :
-`GET /ui/solutions` (`?q=` : les mots cherchés),
-`GET|DELETE /ui/solutions/{id}`.
+en pointillés ; choisir un nœud affiche son texte entier, avec les étapes
+dont il découle et celles auxquelles il mène. Le résultat est relié aux
+étapes que rien ne suit, hors pistes écartées (à défaut, à la dernière étape
+qui n'en est pas une). La page montre aussi les solutions remplacées, et
+combien de fois un modèle a relu chacune (`read`, hors conversation
+incognito). Routes, même cookie : `GET /ui/solutions` (`?q=` : les mots
+cherchés), `GET|DELETE /ui/solutions/{id}`.
 
 > Une solution revient dans d'autres conversations : comme pour la mémoire,
 > une page lue par un agent, ou un tiers qui écrit à un webhook entrant où

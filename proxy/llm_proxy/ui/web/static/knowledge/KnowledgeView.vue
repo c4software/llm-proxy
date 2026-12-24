@@ -17,22 +17,20 @@
 */
 import * as Vue from "vue";
 import * as VueUse from "@vueuse/core";
-import { knowledgeParts } from "./parts.js";
-import SolutionsPart from "./SolutionsPart.vue";
+import { knowledgeParts, PARTS } from "./parts.js";
 
 const { computed, ref, watch } = Vue;
 
 const KnowledgeView = {
-  components: { SolutionsPart },
   props: { session: { type: Object, required: true }, active: { type: Boolean, default: false } },
   emits: ["unauthorized"],
   setup(props) {
     const parts = computed(() => knowledgeParts(props.session));
     const stored = VueUse.useLocalStorage("llm-proxy-knowledge-part", "");
-    const part = computed(() => (parts.value.find((p) => p.id === stored.value) || parts.value[0])?.id);
+    const part = computed(() => (parts.value.find((p) => p.id === stored.value) || parts.value[0]));
     const stamp = ref(0);
     watch([() => props.active, part], ([on]) => { if (on) stamp.value++; });
-    return { parts, part, stored, stamp };
+    return { parts, part, stored, stamp, PARTS };
   },
 };
 export default KnowledgeView;
@@ -41,20 +39,17 @@ export default KnowledgeView;
   <div>
     <div class="toolbar" v-if="parts.length > 1">
       <div class="range" role="group" aria-label="Partie">
-        <button type="button" v-for="p in parts" :key="p.id" :aria-pressed="String(part === p.id)"
+        <button type="button" v-for="p in parts" :key="p.id" :aria-pressed="String(part === p)"
                 @click="stored = p.id">{{ p.label }}</button>
       </div>
     </div>
     <div class="config-keys" v-if="part">
       <keep-alive>
-        <memory-panel v-if="part === 'memory'" expanded :stamp="stamp"
-                      @unauthorized="$emit('unauthorized')"></memory-panel>
-        <solutions-part v-else-if="part === 'solutions'" :stamp="stamp"
-                        @unauthorized="$emit('unauthorized')"></solutions-part>
+        <component :is="part.component" :stamp="stamp" @unauthorized="$emit('unauthorized')"></component>
       </keep-alive>
     </div>
     <div class="panel login" v-else>
       <p>Aucun outil qui garde des connaissances n'est actif sur ce proxy
-        (<code>[tools.memory]</code>, <code>[tools.solution]</code>).</p></div>
+        (<template v-for="(p, i) in PARTS" :key="p.id">{{ i ? ", " : "" }}<code>[tools.{{ p.tool }}]</code></template>).</p></div>
   </div>
 </template>

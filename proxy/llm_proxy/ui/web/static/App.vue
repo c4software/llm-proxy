@@ -24,14 +24,12 @@ import * as VueUse from "@vueuse/core";
 import { ChatStore } from "./chat/store.js";
 import { useTheme } from "./lib/theme.js";
 import { knowledgeParts } from "./knowledge/parts.js";
-import Loading from "./Loading.vue";
+import { lazy } from "./lib/lazy.js";
 
-const { ref, reactive, computed, watch, onMounted, onUnmounted, defineAsyncComponent } = Vue;
-
+const { ref, reactive, computed, watch, onMounted, onUnmounted } = Vue;
 
 // La configuration et les statistiques : lues à leur première ouverture
 // seulement (le chat, lui, est là dès l'entrée).
-const lazy = (load) => defineAsyncComponent({ loader: load, loadingComponent: Loading, delay: 150 });
 const ConfigPanel = lazy(() => import("./config/ConfigPanel.vue"));
 const StatsView = lazy(() => import("./stats/StatsView.vue"));
 const LiveView = lazy(() => import("./stats/LiveView.vue"));

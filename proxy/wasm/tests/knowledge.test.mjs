@@ -6,9 +6,11 @@ import "./setup.mjs";
 import { afterEach, test } from "vitest";
 import assert from "node:assert/strict";
 import * as Vue from "vue";
+import { renderToString } from "vue/server-renderer";
 
 const { default: MemoryPanel } = await import("../../llm_proxy/ui/web/static/memory/MemoryPanel.vue");
 const { default: SolutionsPart } = await import("../../llm_proxy/ui/web/static/knowledge/SolutionsPart.vue");
+const { default: SolutionGraph } = await import("../../llm_proxy/ui/web/static/knowledge/SolutionGraph.vue");
 
 const realFetch = globalThis.fetch;
 let pending = [];
@@ -112,6 +114,58 @@ test("une réponse tardive ne touche pas à la solution ouverte depuis", async (
   assert.equal(panel.open.value?.id, "b");
 });
 
+test("une solution relue pendant sa suppression ne revient pas", async () => {
+  const { panel } = mount(SolutionsPart);
+  await reply("GET", "/ui/solutions", { solutions: [A], max: 500 });
+  panel.read("a");
+  await reply("GET", "/ui/solutions/a", { solution: A });
+  panel.remove();
+  panel.remove();
+  panel.read("a");
+  await reply("DELETE", "/ui/solutions/a", { id: "a", deleted: true });
+  await reply("GET", "/ui/solutions/a", { solution: A });
+  assert.equal(panel.open.value, null);
+});
+
+test("rien n'est dit de la liste avant sa première lecture", async () => {
+  const html = await renderToString(Vue.createSSRApp(SolutionsPart));
+  assert.match(html, /Chercher/);
+  assert.doesNotMatch(html, /Aucune solution|au plus|Choisissez/);
+});
+
+test("vider la recherche rend la liste entière, même si la réponse filtrée arrive ensuite", async () => {
+  const { panel } = mount(SolutionsPart);
+  await reply("GET", "/ui/solutions", { solutions: [A, B], max: 500 });
+  panel.query.value = "a";
+  panel.load();
+  await settle();
+  panel.query.value = "";
+  await settle();
+  await reply("GET", "/ui/solutions", { solutions: [A, B], max: 500 });
+  await reply("GET", "/ui/solutions?q=a", { solutions: [A], max: 500 });
+  assert.deepEqual(panel.list.value.map((s) => s.id), ["a", "b"]);
+  assert.equal(panel.searched.value, "");
+});
+
+test("une suppression ne part qu'une fois", async () => {
+  const { panel } = mount(SolutionsPart);
+  await reply("GET", "/ui/solutions", { solutions: [A], max: 500 });
+  panel.read("a");
+  await reply("GET", "/ui/solutions/a", { solution: A });
+  for (let clic = 0; clic < 4; clic++) panel.remove();
+  assert.equal(pending.filter((r) => r.method === "DELETE").length, 1);
+});
+
+test("l'étape choisie dit de quoi elle découle et ce qu'elle amène", () => {
+  const steps = [["hypothesis", 0], ["dead_end", 1], ["check", 0], ["cause", 1, 3]]
+    .map(([kind, ...after]) => ({ kind, text: kind, after }));
+  const { panel } = mount(SolutionGraph, { solution: { id: "a", problem: "P", steps, result: "R" } });
+  for (const [id, before, after] of [[0, [], [1, 3]], [1, [0], [2, 4]], [2, [1], []], [4, [1, 3], [5]], [5, [4], []]]) {
+    panel.chosen.value = id;
+    assert.deepEqual([panel.before.value, panel.after.value].map((l) => l.map((n) => n.id)), [before, after], `étape ${id}`);
+  }
+});
+
 // ── les deux ────────────────────────────────────────────────────────────
 
 test("une session expirée ramène à l'entrée, sauf si un fichier est en cours de modification", async () => {
@@ -127,6 +181,29 @@ test("une session expirée ramène à l'entrée, sauf si un fichier est en cours
   await reply("GET", "/ui/memory", {}, 401);
   assert.deepEqual(events, []);
   assert.match(panel.status.value, /Lecture impossible/);
+});
+
+test("une suppression attend sa confirmation, que relire la liste annule ; refusée, elle ramène à l'entrée", async () => {
+  for (const [component, url, open, one, armed, file] of [
+    [MemoryPanel, "/ui/memory", "open", FILE, "confirming", { path: NOTE, content: "abc" }],
+    [SolutionsPart, "/ui/solutions", "read", "/ui/solutions/a", "armed", { solution: A }]]) {
+    const { panel, props, events } = mount(component);
+    await reply("GET", url, {});
+    panel[open](component === MemoryPanel ? NOTE : "a");
+    await reply("GET", one, file);
+    panel.remove();
+    assert.ok(panel[armed].value, url);
+    props.stamp++;
+    await settle();
+    assert.ok(!panel[armed].value, `${url} : encore armé au retour sur la vue`);
+    await reply("GET", url, {});
+    if (component === MemoryPanel) await reply("GET", one, file);
+
+    panel.remove();
+    panel.remove();
+    await reply("DELETE", one, {}, 401);
+    assert.deepEqual(events, ["unauthorized"], url);
+  }
 });
 
 test("l'erreur d'une lecture s'efface à la suivante, réussie", async () => {

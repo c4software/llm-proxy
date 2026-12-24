@@ -24,6 +24,8 @@
   font-size: 11.5px; letter-spacing: .11em; text-transform: uppercase; color: var(--muted);
 }
 .memory-list .expiry { color: var(--accent); }
+/* Un titre de solution, entier sur un bouton (« Remplacée par… »). */
+.memory-editor > .memory-actions .btn { white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .memory-editor h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .memory-text { margin: 0; font: inherit; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .memory-lifetime { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -59,6 +61,7 @@
   position: sticky; bottom: 0; max-height: 40vh; overflow-y: auto;
   padding: 10px 0; background: var(--panel); border-top: 1px solid var(--line);
 }
+.solution-graph .chosen > span:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .graph { position: relative; margin: 0 auto; }
 .graph svg { position: absolute; inset: 0; }
 .graph path { fill: none; stroke: var(--muted); stroke-width: 1.5; opacity: .55; }
@@ -80,6 +83,8 @@
   font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
 }
+/* Amené à l'écran, un nœud s'arrête au-dessus du texte de l'étape choisie. */
+.graph .node { scroll-margin: 12px 0 calc(40vh + 12px); }
 @media (max-width: 720px) {
   .memory-body { grid-template-columns: 1fr; }
   .memory-list { border-right: 0; border-bottom: 1px solid var(--line); }

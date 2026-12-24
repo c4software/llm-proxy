@@ -83,6 +83,7 @@ html, .thread, .nav-chats ul, .memory-side { scrollbar-gutter: stable; }
 .btn.ghost { background: none; color: var(--ink); border-color: var(--line); }
 .btn.ghost[aria-pressed="true"] { background: var(--track); }
 .btn.danger { background: none; color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, transparent); }
+.btn.danger.armed { background: var(--err); color: #fff; }
 .btn:disabled { opacity: .45; cursor: default; }
 button.link {
   font: inherit; font-size: inherit; background: none; border: 0; padding: 0;

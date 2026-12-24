@@ -14,7 +14,7 @@ from llm_proxy import app, tools
 from llm_proxy.access import auth
 from llm_proxy.core.settings import INCOGNITO
 from llm_proxy.exposure import mcp_server
-from llm_proxy.storage import solutions
+from llm_proxy.storage import conversations, solutions
 from llm_proxy.tools import solution
 
 DNS = {"title": "DNS cassé dans un conteneur", "problem": "getaddrinfo EAI_AGAIN au démarrage",
@@ -68,6 +68,8 @@ def test_la_recherche_classe_par_mots_trouves_puis_par_date():
     assert found.index(dns) < found.index(port)
     found = sol(command="search", query="eaddrinuse").text
     assert port in found and dns not in found
+    # L'erreur collée telle quelle : sa ponctuation ne compte pas.
+    assert dns in sol(command="search", query="«EAI_AGAIN»: (getaddrinfo),").text
     assert "No saved solution matches" in sol(command="search", query="kubernetes").text
 
 
@@ -85,6 +87,91 @@ def test_rien_ne_modifie_ni_ne_supprime_une_solution():
         assert code(command=command, id=sid, **DNS) == "invalid_input", command
     assert saved(id=sid, title="Autre titre") != sid
     assert sol(command="read", id=sid).text == before
+
+
+def test_une_correction_prend_la_place_de_la_solution_corrigee():
+    """La recherche de l'outil rend la correction, même sur les mots de
+    l'ancienne ; celle-ci se lit encore, et dit par quoi elle est remplacée."""
+    fixed = {"title": "Relais DNS", "problem": "P", "result": "R", "steps": [{"kind": "cause", "text": "C"}]}
+    old = saved()
+    new = saved(**fixed, replaces=old)
+    for args in ({}, {"query": "nslookup"}):
+        found = sol(command="search", **args).text
+        assert new in found and old not in found, args
+    assert new in sol(command="read", id=old).text and old in sol(command="read", id=new).text
+    # La page montre les deux, et laquelle est remplacée.
+    assert {s["id"]: s["replaced"] for s in solutions.search("a", "")[0]} == {old: True, new: False}
+
+    # Corriger l'ancienne, c'est corriger celle qui la remplace.
+    last = saved(**fixed, replaces=old)
+    assert solutions.get("a", last)["replaces"]["id"] == new
+    # Une correction supprimée : la chaîne tient, puis l'ancienne revient.
+    solutions.delete("a", new)
+    assert solutions.get("a", last)["replaces"]["id"] == old
+    assert old not in sol(command="search", query="nslookup").text
+    solutions.delete("a", last)
+    assert old in sol(command="search", query="nslookup").text
+    assert solutions.get("a", old)["replaced_by"] is None
+
+
+def test_des_corrections_mal_chainees_ne_bloquent_rien():
+    """Une base restaurée peut porter ce que `save` ne fait pas : deux
+    corrections d'une même solution (la plus récente vaut), ou une boucle."""
+    def link(sid, to):
+        conversations.run(lambda c: c.execute("UPDATE solutions SET replaces = ? WHERE id = ?", (to, sid)))
+    old, first, second = saved(), saved(title="un"), saved(title="deux")
+    link(first, old), link(second, old)
+    assert solutions.get("a", old)["replaced_by"]["id"] == second
+    found = sol(command="search", query="nslookup").text
+    assert second in found and old not in found
+
+    link(old, second)
+    assert solutions.get("a", old)["title"] == DNS["title"]
+    assert "deux" in sol(command="search").text
+    # Restée seule de sa boucle, elle ne se remplace pas elle-même.
+    link(first, ""), link(old, second), link(second, old)
+    assert solutions.delete("a", second)
+    assert solutions.get("a", old)["replaces"] is None
+    assert not any(s["replaced"] for s in solutions.search("a", "")[0] if s["id"] == old)
+
+
+def test_une_correction_designe_une_solution_du_compte():
+    other = saved("b")
+    for bad in ("absent", "../x", 3, other):
+        assert code(command="save", **DNS, replaces=bad) == "invalid_input", bad
+    # Un argument facultatif rempli à vide par le modèle : pas une correction.
+    for empty in ("", None):
+        assert solutions.get("a", saved(replaces=empty))["replaces"] is None, empty
+
+
+def test_les_relectures_par_un_modele_se_comptent():
+    """Celles de l'outil, pas celles de la page, ni d'une conversation
+    incognito, ni d'un autre compte."""
+    sid = saved()
+    assert (solutions.get("a", sid)["reads"], solutions.get("a", sid)["last_read"]) == (0, None)
+    sol(command="read", id=sid), sol(command="read", id=sid), sol("b", command="read", id=sid)
+    token = INCOGNITO.set(True)
+    try:
+        sol(command="read", id=sid)
+    finally:
+        INCOGNITO.reset(token)
+    got = solutions.get("a", sid)
+    assert got["reads"] == 2 and got["last_read"] >= got["created"]
+    assert solutions.search("a", "")[0][0]["reads"] == 2
+
+
+def test_une_base_d_avant_les_corrections_garde_ses_solutions():
+    def old(c):
+        c.execute("""CREATE TABLE solutions (
+            owner TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,
+            problem TEXT NOT NULL, steps TEXT NOT NULL, result TEXT NOT NULL,
+            model TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY (owner, id))""")
+        c.execute("INSERT INTO solutions VALUES ('a', 'ancienne', 'T', 'P', ?, 'R', '', 1)",
+                  (json.dumps([{"kind": "cause", "text": "C", "after": [0]}]),))
+    conversations.run(old)
+    got = solutions.get("a", "ancienne")
+    assert (got["title"], got["reads"], got["replaces"]) == ("T", 0, None)
+    assert "ancienne" in sol(command="read", id=saved(replaces="ancienne")).text
 
 
 def test_save_refuse_un_champ_absent_ou_trop_long(monkeypatch):

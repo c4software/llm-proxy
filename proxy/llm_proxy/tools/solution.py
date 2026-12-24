@@ -4,11 +4,14 @@ problème — l'énoncé, les étapes du raisonnement (pistes écartées
 comprises), le résultat —, et relit celles d'avant, d'une autre conversation
 ou d'un autre client du même compte (storage/solutions.py).
 
-  save    {title, problem, steps, result}   en garde une nouvelle ; `steps` :
-          [{kind, text, after?}], reliées entre elles — le graphe que la
-          page dessine (knowledge/SolutionGraph.vue)
-  search  {query?}   les titres et identifiants, les plus proches d'abord
-  read    {id}       une solution entière
+  save    {title, problem, steps, result, replaces?}   en garde une
+          nouvelle ; `steps` : [{kind, text, after?}], reliées entre elles
+          — le graphe que la page dessine (knowledge/SolutionGraph.vue) ;
+          `replaces` : l'identifiant de celle qu'elle corrige
+  search  {query?}   les titres et identifiants, les plus proches d'abord ;
+          une solution corrigée laisse la place à sa correction
+  read    {id}       une solution entière ; la relecture est comptée, pour
+          la page
 
 En lecture et en ajout seulement : aucune commande ne modifie ni ne
 supprime, une correction est une nouvelle solution. L'utilisateur les relit
@@ -20,7 +23,7 @@ RÉSOLU (voir la description), ni notes de travail ni avancement.
 
 Le client est `call.client`, jamais un argument : un compte ne voit que ses
 solutions. En incognito, `save` est refusé : rien de la conversation n'est
-gardé ; relire reste permis.
+gardé ; relire reste permis, sans être compté.
 
 Sans liaison de protocole : présentable sur /v1/chat/completions (déclaré
 `{"type": "solution"}`, ou [chat].always ; le chat de la page le propose),
@@ -41,6 +44,8 @@ NAME = ToolName.SOLUTION
 COMMANDS = ("save", "search", "read")
 # Solutions rendues au plus par `search`.
 MAX_FOUND = 20
+# Après une recherche : faite trop tôt, elle ne citait pas l'erreur.
+AGAIN = "[If your query did not quote the exact error, search again once you have it.]"
 
 
 def _date(ts: float) -> str:
@@ -58,19 +63,20 @@ def _save(call: Call, args: dict) -> str:
                 f"{solutions.MAX_PER_USER} solutions are already saved, the most allowed; only "
                 f"the user can delete some, in the dashboard, Connaissances → Solutions."))
         raise ToolError("invalid_input", f"{exc}.")
-    return f"Solution saved: {s['id']} ({s['title']}). It cannot be edited."
+    return (f"Solution saved: {s['id']} ({s['title']}). It cannot be edited."
+            + (f" It replaces {s['replaces']}." if s["replaces"] else ""))
 
 
 def _search(call: Call, args: dict) -> str:
     query = args.get("query") or ""
     if not isinstance(query, str):
         raise ToolError("invalid_input", "`query` must be text.")
-    found, total = solutions.search(call.client, query, MAX_FOUND)
+    found, total = solutions.search(call.client, query, MAX_FOUND, current=True)
     if not found:
-        return "No saved solution matches." if query.strip() else "No solution saved yet."
+        return f"No saved solution matches. {AGAIN}" if query.strip() else "No solution saved yet."
     lines = [f"{s['id']}  {_date(s['created'])}  {s['title']}\n    {s['problem']}" for s in found]
     more = f"\n[{len(found)} of {total}; use rarer keywords to reach the others]" if total > len(found) else ""
-    return "\n".join(lines) + more
+    return "\n".join(lines) + more + f"\n{AGAIN}"
 
 
 def _read(call: Call, args: dict) -> str:
@@ -80,6 +86,9 @@ def _read(call: Call, args: dict) -> str:
         s = None
     if s is None:
         raise ToolError("not_accessible", f"no solution {args.get('id')!r}; search for its id first.")
+    if not INCOGNITO.get():
+        solutions.mark_read(call.client, s["id"])
+    old, new = s["replaces"], s["replaced_by"]
     steps = []
     for n, step in enumerate(s["steps"], 1):
         # Le cas courant, la suite de l'étape d'avant, ne se dit pas.
@@ -87,9 +96,11 @@ def _read(call: Call, args: dict) -> str:
             f", after {', '.join(str(a) if a else 'the problem' for a in step['after'])}"
         steps.append(f"{n}. [{step['kind']}{origin}] {step['text']}")
     return (f"# {s['title']}\n(saved {_date(s['created'])}"
-            + (f" by {s['model']}" if s["model"] else "") + ")\n\n"
+            + (f" by {s['model']}" if s["model"] else "")
+            + (f", corrects {old['id']}" if old else "") + ")\n\n"
+            + (f"[Replaced by {new['id']} ({new['title']}), which corrects it: read that one.]\n\n" if new else "")
             # Les étapes en dernier : une lecture coupée garde le résultat.
-            f"## Problem\n{s['problem']}\n\n## Result\n{s['result']}\n\n"
+            + f"## Problem\n{s['problem']}\n\n## Result\n{s['result']}\n\n"
             "## Steps\n" + "\n".join(steps))
 
 
@@ -134,6 +145,7 @@ class SolutionTool(Tool):
                                   "description": prompts.ref("solution.param.steps.after")},
                     }, "required": ["kind", "text"]}},
                 "result": {"type": "string", "description": prompts.ref("solution.param.result")},
+                "replaces": {"type": "string", "description": prompts.ref("solution.param.replaces")},
                 "query": {"type": "string", "description": prompts.ref("solution.param.query")},
                 "id": {"type": "string", "description": prompts.ref("solution.param.id")},
             },

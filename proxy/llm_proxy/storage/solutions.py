@@ -10,15 +10,24 @@ texte, sa nature (KINDS) et les étapes dont elle découle (`after`, des
 numéros à partir de 1 ; 0 = le problème). `after` ne cite que des étapes
 précédentes : pas de cycle possible.
 
-Une solution ne se MODIFIE pas : ce module n'a pas d'opération qui le
-fasse. Une correction est une nouvelle solution ; seule la page supprime.
+Une solution ne se MODIFIE pas : ce module n'a pas d'opération qui en
+change le texte. Une correction est une nouvelle solution, qui désigne celle
+qu'elle remplace (`replaces`) ; seule la page supprime. Les corrections
+successives forment une chaîne, sans branche : corriger une solution déjà
+remplacée, c'est corriger la dernière de sa chaîne.
 
   create(owner, fields)          → la solution ; OwnedError si refusée
-  search(owner, query, limit)    (résumés, `limit` au plus ; nombre
+  search(owner, query, limit, current)
+                                 (résumés, `limit` au plus ; nombre
                                  trouvé) : celles qui contiennent le plus
                                  de mots de `query` d'abord, puis les plus
-                                 récentes ; sans mot, toutes
-  get(owner, id), delete(owner, id)
+                                 récentes ; sans mot, toutes. `current` :
+                                 à la place d'une solution remplacée, la
+                                 dernière de sa chaîne
+  get(owner, id)                 la solution ; `replaces` et `replaced_by`
+                                 (la dernière de la chaîne) : {id, title}
+  mark_read(owner, id)           compte une relecture par un modèle
+  delete(owner, id)
 
 Les refus de create sont en anglais (ils vont au modèle), sauf la borne
 par compte (413), que l'outil dit à sa façon.
@@ -27,6 +36,7 @@ Même base que l'historique (conversations.db, sauvegardée avec lui).
 """
 
 import json
+import string
 import time
 import uuid
 
@@ -46,7 +56,12 @@ TEXTS = ("title", "problem", "result")
 # une piste écartée, la cause trouvée, ce qui a été fait.
 KINDS = ("hypothesis", "check", "finding", "dead_end", "cause", "action")
 
-_COLS = "id, title, problem, steps, result, model, created"
+_COLS = "id, title, problem, steps, result, model, created, replaces"
+# Son usage, à part de ce qui a été écrit : les relectures par un modèle.
+_READ = f"{_COLS}, reads, last_read"
+
+# Autour d'un mot cherché, sans compter dans la recherche.
+_PUNCTUATION = string.punctuation + "«»“”‘’…"
 
 SolutionError = owned.OwnedError
 
@@ -57,19 +72,41 @@ def _tables(c) -> None:
         problem TEXT NOT NULL, steps TEXT NOT NULL, result TEXT NOT NULL,
         model TEXT NOT NULL, created REAL NOT NULL,
         PRIMARY KEY (owner, id))""")
+    owned.add_columns(c, "solutions", {"replaces": "TEXT NOT NULL DEFAULT ''",
+                                       "reads": "INTEGER NOT NULL DEFAULT 0", "last_read": "REAL"})
 
 
 _run = owned.runner(_tables)
 
 
 def _meta(row) -> dict:
-    s = dict(zip(_COLS.split(", "), row))
+    s = dict(zip(_READ.split(", "), row))
     return {**s, "steps": json.loads(s["steps"])}
 
 
+def _corrections(c, owner: str) -> dict[str, str]:
+    """Solution remplacée → sa correction (la plus récente, s'il y en a deux)."""
+    return dict(c.execute("SELECT replaces, id FROM solutions WHERE owner = ? AND replaces != '' "
+                          "ORDER BY created, rowid", (owner,)))
+
+
+def _last(newer: dict[str, str], sid: str) -> str:
+    """La dernière de la chaîne de corrections de `sid` ; lui-même sinon.
+    Une boucle (une base restaurée) s'arrête au premier retour."""
+    seen = {sid}
+    while (after := newer.get(sid)) and after not in seen:
+        seen.add(sid := after)
+    return sid
+
+
+def _title(c, owner: str, sid: str) -> dict | None:
+    row = c.execute("SELECT id, title FROM solutions WHERE owner = ? AND id = ?", (owner, sid)).fetchone()
+    return {"id": row[0], "title": row[1]} if row else None
+
+
 def public(s: dict) -> dict:
-    """Pour la page : la date en secondes (owned.seconds)."""
-    return {**s, "created": owned.seconds(s["created"])}
+    """Pour la page : les dates en secondes (owned.seconds)."""
+    return {**s, "created": owned.seconds(s["created"]), "last_read": owned.seconds(s["last_read"])}
 
 
 def _check_id(sid) -> str:
@@ -108,6 +145,7 @@ def _steps(value) -> list[dict]:
 
 
 def create(owner: str, fields: dict) -> dict:
+    replaces = fields.get("replaces") or ""       # "" : le modèle l'a rempli à vide
     texts = {name: _text(fields.get(name), name) for name in TEXTS}
     steps = _steps(fields.get("steps"))
     texts["title"] = " ".join(texts["title"].split())
@@ -118,12 +156,16 @@ def create(owner: str, fields: dict) -> dict:
         raise SolutionError(f"a solution holds at most {MAX_CHARS} characters in all "
                             f"(got {size})")
     s = {"id": uuid.uuid4().hex[:16], **texts, "steps": steps,
-         "model": str(fields.get("model") or ""), "created": time.time()}
-    row = {**s, "steps": json.dumps(steps, ensure_ascii=False)}
+         "model": str(fields.get("model") or ""), "created": time.time(), "replaces": ""}
 
     def q(c):
         owned.room(c, "solutions", owner, MAX_PER_USER, "solutions")
-        c.execute(f"INSERT INTO solutions (owner, {_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        if replaces:
+            if not isinstance(replaces, str) or not _title(c, owner, replaces):
+                raise SolutionError("`replaces` must be the id of a saved solution, given by search")
+            s["replaces"] = _last(_corrections(c, owner), replaces)
+        row = {**s, "steps": json.dumps(steps, ensure_ascii=False)}
+        c.execute(f"INSERT INTO solutions (owner, {_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                   (owner, *(row[k] for k in _COLS.split(", "))))
     _run(q)
     return s
@@ -132,16 +174,19 @@ def create(owner: str, fields: dict) -> dict:
 def _summary(s: dict) -> dict:
     """Une solution dans une liste : l'énoncé en une ligne, coupé."""
     problem = " ".join(s["problem"].split())
-    return {"id": s["id"], "title": s["title"], "model": s["model"], "created": s["created"],
+    return {**{k: s[k] for k in ("id", "title", "model", "created", "reads", "last_read", "replaced")},
             "problem": problem if len(problem) <= EXCERPT else problem[:EXCERPT] + "…"}
 
 
-def search(owner: str, query: str, limit: int | None = None) -> tuple[list[dict], int]:
-    words = set(conversations.fold(query).split())
-    rows = _run(lambda c: c.execute(
-        f"SELECT {_COLS} FROM solutions WHERE owner = ? ORDER BY created DESC, rowid DESC",
-        (owner,)).fetchall())
-    found = [_meta(r) for r in rows]
+def search(owner: str, query: str, limit: int | None = None,
+           current: bool = False) -> tuple[list[dict], int]:
+    # Un message d'erreur collé : la ponctuation autour des mots ne compte pas.
+    words = {w.strip(_PUNCTUATION) for w in conversations.fold(query).split()} - {""}
+    rows, newer = _run(lambda c: (c.execute(
+        f"SELECT {_READ} FROM solutions WHERE owner = ? ORDER BY created DESC, rowid DESC",
+        (owner,)).fetchall(), _corrections(c, owner)))
+    found = [{**_meta(r), "replaced": r[0] in newer} for r in rows]
+    by_id = {s["id"]: s for s in found}
     if words:
         scored = []
         for s in found:
@@ -151,17 +196,38 @@ def search(owner: str, query: str, limit: int | None = None) -> tuple[list[dict]
                 scored.append((score, s))
         # Le tri est stable : à égalité, la plus récente reste devant.
         found = [s for _, s in sorted(scored, key=lambda x: -x[0])]
+    if current:
+        found = [by_id[sid] for sid in dict.fromkeys(_last(newer, s["id"]) for s in found)]
     return [_summary(s) for s in found[:limit]], len(found)
 
 
 def get(owner: str, sid) -> dict | None:
     sid = _check_id(sid)
-    row = _run(lambda c: c.execute(
-        f"SELECT {_COLS} FROM solutions WHERE owner = ? AND id = ?", (owner, sid)).fetchone())
-    return _meta(row) if row else None
+
+    def q(c):
+        row = c.execute(f"SELECT {_READ} FROM solutions WHERE owner = ? AND id = ?", (owner, sid)).fetchone()
+        if not row:
+            return None
+        s, last = _meta(row), _last(_corrections(c, owner), sid)
+        return {**s, "replaces": _title(c, owner, s["replaces"]),
+                "replaced_by": _title(c, owner, last) if last != sid else None}
+    return _run(q)
+
+
+def mark_read(owner: str, sid: str) -> None:
+    _run(lambda c: c.execute("UPDATE solutions SET reads = reads + 1, last_read = ? "
+                             "WHERE owner = ? AND id = ?", (time.time(), owner, sid)))
 
 
 def delete(owner: str, sid) -> bool:
     sid = _check_id(sid)
-    return _run(lambda c: c.execute("DELETE FROM solutions WHERE owner = ? AND id = ?",
-                                    (owner, sid)).rowcount > 0)
+
+    def q(c):
+        row = c.execute("SELECT replaces FROM solutions WHERE owner = ? AND id = ?", (owner, sid)).fetchone()
+        if row:
+            # Celle qui la remplaçait remplace celle d'avant : la chaîne tient.
+            c.execute("UPDATE solutions SET replaces = CASE WHEN id = ?1 THEN '' ELSE ?1 END "
+                      "WHERE owner = ?2 AND replaces = ?3", (row[0], owner, sid))
+            c.execute("DELETE FROM solutions WHERE owner = ? AND id = ?", (owner, sid))
+        return row is not None
+    return _run(q)
