@@ -135,7 +135,7 @@ function terminal() {
       fit = new X.FitAddon();
       term.loadAddon(fit);
       term.open(termEl);
-      term.onData((/** @type {string} */ s) => { if (worker) worker.postMessage({ op: "type", data: s }); else early += s; });
+      term.onData((/** @type {string} */ s) => { if (turning) return; if (worker) worker.postMessage({ op: "type", data: s }); else early += s; });
       term.onResize((/** @type {{cols: number, rows: number}} */ { cols, rows }) => { if (worker) worker.postMessage({ op: "resize", cols, rows }); });
       new ResizeObserver(() => { if (slot) try { fit.fit(); } catch { /* caché */ } }).observe(termEl);
     })();
@@ -151,6 +151,9 @@ let running = "";                    // le disque de la machine démarrée
 /** Le dossier que la machine montre sous /folder. @type {{ws: any, rev: number}} */
 let shown = { ws: null, rev: 0 };
 let persistent = false;              // elle est gardée (sinon : en mémoire, un autre onglet la garde)
+/** Les conversations dont /work n'est qu'en mémoire : un redémarrage l'efface. @type {Set<string>} */
+const volatile = new Set();
+let turning = false;                 // le terminal passe d'une conversation à une autre
 let early = "";                      // les frappes d'avant le Worker
 /** @type {Map<string, {resolve: Function, reject: Function}>} */
 const calls = new Map();
@@ -170,6 +173,7 @@ function fail(/** @type {string} */ error) {
   worker = null;
   running = "";
   shown = { ws: null, rev: 0 };
+  volatile.clear();
   vm.status = "failed";
   vm.error = error;
   vm.owner = "";
@@ -305,6 +309,7 @@ function teardown() {
   worker = null;
   running = "";
   shown = { ws: null, rev: 0 };
+  volatile.clear();
   for (const c of calls.values()) c.reject(new Error("VM arrêtée"));
   calls.clear();
   vm.status = "off";
@@ -368,12 +373,21 @@ async function deposit(/** @type {any} */ conv) {
   sync();
 }
 
+// Avant un redémarrage pour `conv` : refusé s'il effaçait les fichiers d'une
+// autre conversation du compte.
+function spare(/** @type {any} */ conv, /** @type {string} */ disk) {
+  if (running !== disk || ![...volatile].some((id) => id !== conv.id)) return;
+  throw new Error("la VM garde en mémoire les fichiers d'une autre conversation : la redémarrer les effacerait. "
+    + "L'utilisateur peut l'arrêter depuis le Terminal de cette conversation");
+}
+
 // La machine du compte, démarrée et tournée vers `conv` (dans la file).
 async function turn(/** @type {any} */ conv) {
   const disk = await diskName();
   if (vm.status === "failed") teardown();
   // Un autre compte, ou le réseau changé pour cette conversation : la machine redémarre.
   if (worker && (running !== disk || vm.network !== wantsNetwork(conv))) {
+    spare(conv, disk);
     await sync();
     teardown();
   }
@@ -384,11 +398,15 @@ async function turn(/** @type {any} */ conv) {
       throw e;
     });
   } else if (vm.owner !== conv.id) {
-    term.reset();                    // le terminal neuf d'une autre conversation
-    await call("open", dirOf(conv), { cols: term.cols, rows: term.rows, ephemeral: !!conv.incognito });
-    vm.owner = conv.id;
+    turning = true;                  // une frappe n'y arrive pas : elle visait l'autre
+    try {
+      term.reset();                  // le terminal neuf d'une autre conversation
+      await call("open", dirOf(conv), { cols: term.cols, rows: term.rows, ephemeral: !!conv.incognito });
+      vm.owner = conv.id;
+    } finally { turning = false; }
     await migrate(conv);
   }
+  if (conv.incognito || !persistent) volatile.add(conv.id);
   await share(conv);
 }
 
@@ -518,6 +536,7 @@ export function writeFile(conv, path, text) {
 export function restart(conv, { wipe = false } = {}) {
   return serial(async () => {
     const fresh = !worker;           // arrêtée : la démarrer suffit
+    spare(conv, await diskName());
     await turn(conv);
     if (wipe) {
       await call("empty", dirOf(conv));
@@ -530,11 +549,17 @@ export function restart(conv, { wipe = false } = {}) {
 }
 
 /** Ouvrir ou couper le réseau de la VM de `conv` (gardé avec la
- * conversation) ; démarrée, elle redémarre.
+ * conversation) ; démarrée, elle redémarre — refusé, le réglage revient.
  * @param {any} conv @param {boolean} on */
-export function setNetwork(conv, on) {
+export async function setNetwork(conv, on) {
+  const was = conv.linuxNetwork;
   conv.linuxNetwork = !!on;
-  return follow(conv);
+  try {
+    await follow(conv);
+  } catch (e) {
+    conv.linuxNetwork = was;
+    throw e;
+  }
 }
 
 /** La machine, si elle sert `conv`, suit ce qui vient d'y changer (réseau,
@@ -565,6 +590,7 @@ export function forget(convId) {
     const kept = [dirOf({ id: convId }), placedOf({ id: convId })];
     const dirs = [...kept, ...kept.map((d) => `/tmp${d}`)];
     if (vm.owner === convId) vm.owner = "";
+    volatile.delete(convId);
     const disk = await diskName();
     // La machine du compte tourne : ses dossiers partent (en mémoire aussi).
     if (worker && vm.status === "ready" && running === disk) {

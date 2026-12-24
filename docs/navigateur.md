@@ -158,11 +158,10 @@ modèle reprend alors avec tout l'historique et tous les outils de la page
   page, pas par l'utilisateur.
 - Un seul réveil par conversation : un nouvel appel remplace celui qui
   était programmé.
-- Si la conversation n'est pas affichée, si une réponse ou une carte est
-  en cours, ou si le proxy y mène un tour, la consigne entre dans la file
-  d'attente de la conversation ; la ligne d'état le signale, et une
-  notification si l'onglet est en arrière-plan. Dans une conversation non
-  affichée, la file part avec *Envoyer la suite*.
+- Il a lieu même si une autre conversation est affichée. Si une réponse ou
+  une carte est en cours, ou si le proxy y mène un tour, la consigne entre
+  dans la file d'attente de la conversation ; la ligne d'état le signale, et
+  une notification si l'onglet est en arrière-plan.
 - Au plus 20 réveils d'affilée sans message de l'utilisateur ; au-delà,
   l'outil refuse et le modèle doit conclure.
 - La carte durable permet d'**annuler** le réveil. Perdu après un

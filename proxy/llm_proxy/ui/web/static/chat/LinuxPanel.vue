@@ -130,7 +130,7 @@ export default LinuxPanel;
       La VM redémarre, la machine est gardée.
     </template>
     <p class="linux-note" v-if="elsewhere" role="status">
-      Une autre conversation se sert de la VM (son modèle y travaille) : ce terminal n'est pas le sien.
+      {{ note || "Une autre conversation se sert de la VM (son modèle y travaille) : ce terminal n'est pas le sien." }}
       <button type="button" class="btn ghost" @click="boot">La reprendre pour celle-ci</button>
     </p>
     <p class="linux-note" v-else-if="note || vm.status === 'failed' || vm.note || (running && !preview)" role="status">

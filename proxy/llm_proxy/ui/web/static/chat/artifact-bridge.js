@@ -13,10 +13,12 @@
 
     register(id, version, frame)  le panneau affiche cette version (au chargement du cadre)
     unregister(frame)             le cadre disparaît
-    call(id, op, payload)         une demande (inspect, run, shot) → la réponse ;
+    call(conv, id, op, payload)   une demande (inspect, run, shot) → la réponse ;
                                   ouvre le panneau sur l'artifact s'il n'y est pas,
-                                  et attend que sa dernière version soit chargée
-    setOpener(fn)                 comment ouvrir le panneau (ChatPanel)
+                                  et attend que sa dernière version soit chargée ;
+                                  refusée si la conversation n'est pas affichée
+    setOpener(open, shows)        comment ouvrir le panneau, et quelle conversation
+                                  est affichée (ChatPanel)
     busy                          l'artifact en cours d'inspection (le bandeau du panneau)
 */
 import * as Vue from "vue";
@@ -31,6 +33,8 @@ let shown = null;
 let waiting = [];
 /** @type {(id: string) => void} */
 let opener = () => {};
+/** @type {(conv: any) => boolean} */
+let onScreen = () => true;
 
 export const busy = Vue.ref("");
 // La DEMANDE du pont en attente d'un cadre ({id, n}, un jeton neuf à
@@ -54,8 +58,8 @@ function loadCaptureLib() {
   return captureLib;
 }
 
-/** @param {(id: string) => void} fn */
-export function setOpener(fn) { opener = fn; }
+/** @param {(id: string) => void} open @param {(conv: any) => boolean} [shows] */
+export function setOpener(open, shows = () => true) { opener = open; onScreen = shows; }
 
 /** @param {string} id @param {number} version @param {HTMLIFrameElement} frame */
 export function register(id, version, frame) {
@@ -70,35 +74,49 @@ export function unregister(frame) {
   if (shown && shown.frame === frame) shown = null;
 }
 
-// Le cadre de l'artifact `id`, à sa version `version` (au moins) — le
-// panneau est ouvert dessus s'il le faut.
-/** @param {string} id @param {number} version @returns {Promise<{frame: HTMLIFrameElement, version: number}>} */
-function ready(id, version) {
-  const ok = () => shown && shown.id === id && shown.version >= version && shown.frame.contentWindow;
-  if (ok()) return Promise.resolve({ frame: shown.frame, version: shown.version });
+// Le cadre de l'artifact `id` de `conv`, à sa version `least` (au moins),
+// s'il est à l'écran. Le panneau est celui de la conversation affichée, où
+// un autre artifact peut porter le même id.
+/** @param {any} conv @param {string} id @param {number} least */
+function displayed(conv, id, least) {
+  if (!onScreen(conv)) throw new Error("l'utilisateur regarde une autre conversation : l'artifact n'est pas à l'écran");
+  return shown && shown.id === id && shown.version >= least && shown.frame.contentWindow
+    ? { frame: shown.frame, version: shown.version } : null;
+}
+
+// Ce cadre — le panneau est ouvert dessus s'il le faut.
+/** @param {any} conv @param {string} id @param {number} version @returns {Promise<{frame: HTMLIFrameElement, version: number}>} */
+async function ready(conv, id, version) {
+  const now = displayed(conv, id, version);
+  if (now) return now;
   wanted.value = { id, n: ++asked };
   opener(id);
   return new Promise((resolve, reject) => {
+    const settle = (/** @type {number} */ least) => {
+      try {
+        const got = displayed(conv, id, least);
+        if (got) resolve(got);
+        return !!got;
+      } catch (e) { reject(e); return true; }
+    };
     const timer = setTimeout(() => {
       waiting = waiting.filter((f) => f !== check);
       // Une autre version affichée (l'utilisateur en a choisi une) : celle-là.
-      if (shown && shown.id === id && shown.frame.contentWindow) resolve({ frame: shown.frame, version: shown.version });
-      else reject(new Error("l'artifact ne s'est pas affiché dans le panneau (écran trop étroit, ou panneau de la mémoire ouvert)"));
+      if (!settle(0)) reject(new Error("l'artifact ne s'est pas affiché dans le panneau (écran trop étroit, ou panneau de la mémoire ouvert)"));
     }, WAIT_LOAD);
     function check() {
-      if (ok()) { clearTimeout(timer); resolve({ frame: shown.frame, version: shown.version }); }
-      else waiting.push(check);
+      if (settle(version)) clearTimeout(timer); else waiting.push(check);
     }
     waiting.push(check);
   });
 }
 
-/** Une demande au pont de l'artifact `id` (dernière version `version`).
- * @param {string} id @param {number} version @param {string} op @param {object} [payload]
+/** Une demande au pont de l'artifact `id` de `conv` (dernière version `version`).
+ * @param {any} conv @param {string} id @param {number} version @param {string} op @param {object} [payload]
  * @returns {Promise<any>} la réponse, et `version` : celle qui a répondu */
-export async function call(id, version, op, payload = {}) {
+export async function call(conv, id, version, op, payload = {}) {
   if (op === "shot") payload = { ...payload, lib: await loadCaptureLib() };
-  const { frame, version: got } = await ready(id, version);
+  const { frame, version: got } = await ready(conv, id, version);
   const ask = uuid();
   busy.value = id;
   try {

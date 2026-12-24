@@ -57,10 +57,13 @@ body:has(> #app:not([v-cloak])) > .boot { display: none; }
   color: var(--ink); font: inherit; font-size: 13.5px; cursor: pointer;
 }
 .nav-chats .conv:hover { background: var(--track); }
-.nav-chats .conv:disabled { cursor: default; opacity: .55; }
 .nav-chats .conv[aria-current="page"] { background: var(--accent-soft); }
 .nav-chats .conv .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-chats .conv .dim { font-size: 11px; }
+.nav-chats .conv-news { color: var(--accent); }
+.nav-chats .conv-news.error { color: var(--err); }
+.nav-chats .conv-news.busy { animation: pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .nav-chats .conv-news.busy { animation: none; } }
 .nav-chats .conv-actions {
   position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
   display: flex; gap: 0; opacity: 0; transition: opacity .12s ease;

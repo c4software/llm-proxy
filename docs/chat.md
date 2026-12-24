@@ -24,13 +24,14 @@ réglages par défaut.
 - Dans le fil, il est possible de modifier une question (la génération reprend à partir de celle-ci), de régénérer la dernière réponse ou d'arrêter un flux. *Arrêter* interrompt également l'outil de la page en cours (un bac JavaScript, PHP ou SQL est supprimé immédiatement) ; les appels restants reçoivent un résultat d'erreur.
 - **Réponse coupée** : si la limite de tokens du modèle interrompt une réponse (`finish_reason: length`) ou si le flux se ferme sans `[DONE]`, un message l'indique sous la réponse et propose *Continuer* (un message demandant la suite). Une coupure du réseau ou un rechargement de la page ne coupe pas la réponse : voir [Réponse qui survit à une coupure](#réponse-qui-survit-à-une-coupure). Si la page est rechargée pendant qu'un outil de la page s'exécute, ou si le proxy ne garde plus la réponse, celle-ci est marquée « interrompue » et ses outils en cours sont mis en erreur ; *Reprendre* relance le modèle sur le même message.
 - **Enregistrement** : au plus une fois par seconde, puis toutes les 5 s
-  pendant un flux, et immédiatement lorsque l'onglet est masqué (requête
-  `keepalive`, qui se poursuit même après sa fermeture). Le proxy associe une
-  **révision** à chaque conversation. Si un onglet enregistre une version
-  antérieure à celle déjà présente (modifiée dans un autre onglet ou appareil),
-  le proxy répond `409` au lieu de l'écraser. Un bandeau propose alors
-  *Reprendre l'autre version* ou *Garder celle-ci* ; aucun enregistrement
-  n'a lieu avant ce choix.
+  pendant un flux, dès le début et la fin d'une réponse, et immédiatement
+  lorsque l'onglet est masqué (requête `keepalive`, qui se poursuit même après
+  sa fermeture). Le proxy associe une **révision** à chaque conversation. Si
+  un onglet enregistre une version antérieure à celle déjà présente (modifiée
+  dans un autre onglet ou appareil), le proxy répond `409` au lieu de
+  l'écraser. Un bandeau propose alors *Reprendre l'autre version* ou *Garder
+  celle-ci*, une fois la réponse en cours finie ; cette conversation n'est
+  plus enregistrée avant ce choix.
 - **Export Markdown** (⤓ dans le menu ou *Réglages*) : titre, date,
   modèle, prompt système, messages, fichiers texte joints, sources et
   images en data URL. Le raisonnement n'est pas inclus.
@@ -43,6 +44,17 @@ réglages par défaut.
   dans l'onglet et disparaît à son rechargement.
 - **Bornes** (`[ui]`) : `conversation_max_bytes`, `asset_max_bytes`,
   `history_max_bytes`.
+- **Plusieurs réponses à la fois** : une réponse continue quand une autre
+  conversation est affichée, avec ses outils et sa file d'attente. Le menu
+  indique où elle en est, à la place de la date : *répond…* ; *attend votre
+  réponse*, tant qu'une carte est ouverte ; *réponse prête* ou *réponse en
+  erreur*, jusqu'à l'ouverture de la conversation. *Arrêter* ne vise que la
+  conversation affichée. Une conversation supprimée, ou une conversation
+  incognito quittée, arrête la sienne. Après un rechargement, chaque
+  conversation retrouve la sienne à son ouverture. Un compte a au plus huit
+  réponses en cours. Le modèle ne peut tester un artifact que dans la
+  conversation affichée ; la VM Linux sert une conversation à la fois
+  ([la machine](linux.md#la-machine)).
 - **File d'attente** : pendant une réponse, Entrée ajoute le message à
   la file. Les messages sont envoyés dans l'ordre à la fin d'une réponse
   réussie. Une réponse arrêtée ou en erreur met la file en pause ;
@@ -479,7 +491,7 @@ l'envoie ensuite au modèle de la conversation.
 Le menu **Outils** de la zone de saisie affiche une case par outil, dont
 l'état est conservé par conversation. Les outils **du proxy** précèdent
 ceux **du navigateur**. Le bouton indique le nombre d'outils actifs. Les
-modèles d'images n'affichent pas ces cases.
+modèles d'images, de voix et de transcription n'affichent pas ce menu.
 
 ### Outils du proxy
 

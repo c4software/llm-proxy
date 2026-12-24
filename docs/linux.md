@@ -101,6 +101,13 @@ arrière-plan), le panneau le signale, masque le terminal et propose *La
 reprendre pour celle-ci*. Les commandes saisies pendant le démarrage sont
 conservées et envoyées lorsque la VM est prête.
 
+Une conversation dont le [réseau](#le-réseau) est réglé autrement redémarre
+la VM : les programmes en cours des autres s'arrêtent, leurs fichiers
+restent. Si une autre conversation n'a les siens qu'en mémoire (incognito,
+machine non conservée), tout redémarrage demandé ailleurs est refusé avec un
+message : arrêter d'abord la VM depuis le panneau de cette autre
+conversation.
+
 ## Le modèle tape dans le terminal
 
 Lorsque le panneau Terminal est **ouvert** sur la conversation (le modèle

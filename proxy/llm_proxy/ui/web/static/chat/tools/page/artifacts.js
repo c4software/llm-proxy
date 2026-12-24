@@ -381,7 +381,7 @@ class InspectArtifact extends PageTool {
     let art;
     try { art = target(ctx.conv, args.id); } catch (e) { return failure(e.message); }
     let r;
-    try { r = await bridge.call(art.id, art.versions.length, "inspect"); } catch (e) { return failure(e.message + "."); }
+    try { r = await bridge.call(ctx.conv, art.id, art.versions.length, "inspect"); } catch (e) { return failure(e.message + "."); }
     if (r.error) return failure("inspection impossible : " + r.error);
     const errors = (r.logs || []).filter((l) => l.level === "error").length;
     const out = [`${which(art, r.version)} — fenêtre ${r.size[0]} × ${r.size[1]} px, page de ${r.scroll[2]} px de haut`
@@ -392,7 +392,7 @@ class InspectArtifact extends PageTool {
     let image = "";
     if (args.screenshot) {
       try {
-        const shot = await bridge.call(art.id, art.versions.length, "shot");
+        const shot = await bridge.call(ctx.conv, art.id, art.versions.length, "shot");
         // La réponse vient du cadre (non fiable) : une image vérifiée, ou rien.
         const ok = shot.error ? null : shotImage(shot);
         if (shot.error) out.push("Capture impossible : " + String(shot.error).slice(0, 500));
@@ -423,7 +423,7 @@ class RunInArtifact extends PageTool {
     let art;
     try { art = target(ctx.conv, args.id); } catch (e) { return failure(e.message); }
     let r;
-    try { r = await bridge.call(art.id, art.versions.length, "run", { code }); } catch (e) { return failure(e.message + "."); }
+    try { r = await bridge.call(ctx.conv, art.id, art.versions.length, "run", { code }); } catch (e) { return failure(e.message + "."); }
     const out = [which(art, r.version) + " :"];
     if (r.error) out.push(failure(r.error));
     else out.push(r.value === undefined ? "(aucune valeur rendue)" : "Résultat : " + r.value);

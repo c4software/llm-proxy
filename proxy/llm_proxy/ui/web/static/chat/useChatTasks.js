@@ -26,6 +26,7 @@
 */
 import * as Vue from "vue";
 import { call } from "../lib/http.js";
+import * as replies from "./replies.js";
 import { minutesText, timeLeft, titleOf } from "../lib/format.js";
 
 const { ref, computed, watch } = Vue;
@@ -51,9 +52,9 @@ export const LIVE_ID = "_workspace-live";
 
 const ENDED = { done: "finie", incomplete: "incomplète", stopped: "arrêtée", failed: "en échec" };
 
-/** @param {{current: any, enabled: boolean, status: any, save: (c: any) => Promise<any>,
+/** @param {{current: any, enabled: boolean, save: (c: any) => Promise<any>,
  *   onUnauthorized: () => void}} o */
-export function useChatTasks({ current, enabled, status, save, onUnauthorized }) {
+export function useChatTasks({ current, enabled, save, onUnauthorized }) {
   /** @type {import("vue").Ref<any[]>} */
   const list = ref([]);
   /** @type {import("vue").Ref<Record<string, {size: number}>>} */
@@ -73,15 +74,15 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
     return w ? { size: w.size, url: `/ui/conversations/${encodeURIComponent(c.id)}/workspace` } : null;
   });
 
-  /** @param {any} e */
-  function failed(e) {
+  /** @param {string} cid @param {any} e */
+  function failed(cid, e) {
     if (e.status === 401) onUnauthorized();
-    else status.value = "Tâche longue : " + e.message;
+    else replies.say(cid, "Tâche longue : " + e.message);
   }
 
   async function load() {
     if (!enabled) return;
-    const before = running.value;
+    const before = list.value.filter((t) => t.status === "running");
     try {
       const r = await call("GET", "/ui/tasks");
       list.value = r.tasks;
@@ -93,10 +94,11 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
       return;
     }
     now.value = Date.now();
-    const after = before && list.value.find((t) => t.id === before.id);
-    if (after && after.status !== "running") {
-      const why = after.summary || after.error;
-      status.value = `Tâche ${ENDED[after.status] || after.status}${why ? " : " + why : ""}`;
+    // Celles qui viennent de finir : leur issue, dans leur conversation.
+    for (const t of list.value) {
+      if (t.status === "running" || !before.some((b) => b.id === t.id)) continue;
+      const why = t.summary || t.error;
+      replies.say(t.conversation, `Tâche ${ENDED[t.status] || t.status}${why ? " : " + why : ""}`);
     }
   }
 
@@ -109,9 +111,9 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
     const c = current.value;
     if (!(minutes >= 1)) {
       const most = maxMinutes.value ? minutesText(maxMinutes.value) : "?";
-      status.value = `Usage : /task <durée : 90, 3h ou 2h30 ; de 1 min à ${most}> <consigne>`;
+      replies.say(c.id, `Usage : /task <durée : 90, 3h ou 2h30 ; de 1 min à ${most}> <consigne>`);
     } else if (c.incognito) {
-      status.value = "Pas de tâche longue en incognito.";
+      replies.say(c.id, "Pas de tâche longue en incognito.");
     } else {
       try {
         // La conversation enregistrée d'abord, même vide : la tâche y écrit.
@@ -123,9 +125,9 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
           { conversation: c.id, prompt: m[2].trim(), minutes, model: c.model });
         list.value = [t, ...list.value];
         now.value = Date.now();
-        status.value = "";
+        replies.say(c.id, "");
       } catch (e) {
-        failed(e);
+        failed(c.id, e);
       }
     }
     return true;
@@ -137,7 +139,7 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
     try {
       await call("POST", `/ui/tasks/${t.id}/stop`, {});
     } catch (e) {
-      if (e.status !== 409) failed(e);
+      if (e.status !== 409) failed(t.conversation, e);
     }
     await load();
   }
@@ -159,7 +161,7 @@ export function useChatTasks({ current, enabled, status, save, onUnauthorized })
       r = await call("GET", `/ui/conversations/${encodeURIComponent(cid)}/workspace/live`);
     } catch (e) {
       if (e.status === 401) { onUnauthorized(); return; }
-      status.value = "Dossier de travail : " + e.message;
+      if (seq === liveSeq) replies.say(cid, "Dossier de travail : " + e.message);
       r = null;
     }
     if (seq !== liveSeq || liveFor !== cid) return;

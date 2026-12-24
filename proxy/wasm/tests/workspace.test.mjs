@@ -204,8 +204,34 @@ test("la machine ne tient jamais à la fois le réseau et le dossier, ni le doss
     "trois : réseau ouvert, dossier «  »", "quatre : réseau coupé, dossier « a.txt »", "six : réseau coupé, dossier «  »"]);
 });
 
+test("une conversation au réseau réglé autrement n'efface pas les fichiers qu'une autre n'a qu'en mémoire", async () => {
+  browser();
+  linux.vm.relay = true;
+  machine.persistent = true;
+  const secret = { id: "A", incognito: true }, B = { id: "B", linuxNetwork: true };
+  const run = (conv) => linux.exec(conv, "ls", { terminal: false });
+  await linux.writeFile(secret, "a.txt", "un");
+  await assert.rejects(run(B), /en mémoire/);
+  assert.equal(await linux.readFile(secret, "a.txt"), "un");
+  assert.equal((await run({ id: "C" })).exitCode, 0, "même réglage : la machine se partage");
+  await linux.writeFile(secret, "a.txt", "un");
+  await assert.rejects(linux.restart({ id: "C" }, { wipe: true }), /en mémoire/);
+  assert.equal(linux.vm.owner, "A", "refusé, il ne prend pas non plus le terminal");
+  assert.equal(await linux.readFile(secret, "a.txt"), "un", "ni par un redémarrage demandé ailleurs");
+  const C = { id: "C" };
+  await run(C);
+  await assert.rejects(linux.setNetwork(C, true), /en mémoire/);
+  assert.equal(!!C.linuxNetwork, false, "refusé, le réglage reste ce qu'il était");
+  secret.linuxNetwork = true;
+  assert.equal((await run(secret)).exitCode, 0, "elle-même peut la redémarrer");
+  assert.equal((await run(B)).exitCode, 0);
+  await linux.forget("A");
+  assert.equal((await run({ id: "C" })).exitCode, 0, "incognito quittée : plus rien à garder");
+});
+
 test("les pièces jointes sont dans /work sans être demandées, une fois chacune : ce qui y a changé reste", async () => {
   browser();
+  machine.persistent = true;
   const text = (name, data) => ({ kind: "text", name, data });
   const A = { id: "A", messages: [
     { id: "m1", role: "user", attachments: [text("a.py", "un"), text('l"été".csv', "x"), text("../../etc/passwd", "p"),

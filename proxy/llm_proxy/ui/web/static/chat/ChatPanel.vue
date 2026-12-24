@@ -71,6 +71,7 @@ import * as workspace from "./workspace.js";
 import * as notify from "./notify.js";
 import * as tools from "./tools/index.js";
 import * as artifactBridge from "./artifact-bridge.js";
+import * as replies from "./replies.js";
 import ArtifactPanel from "./ArtifactPanel.vue";
 import AssetPanel, { conversationImages } from "./AssetPanel.vue";
 import LinuxPanel from "./LinuxPanel.vue";
@@ -100,7 +101,8 @@ import { SLOT_MARK, argText, chipFor, recordCall, endStep, closeStep, pushStep, 
 const ChatPanel = {
   components: { ArtifactPanel, AssetPanel, LinuxPanel, MemoryPanel, ChatHeader, ChatSettings, ChatModals, ShareDialog,
                 ChatComposer, ChatThread },
-  props: { session: { type: Object, required: true } },
+  // `shown` : la vue Chat est à l'écran.
+  props: { session: { type: Object, required: true }, shown: { type: Boolean, required: true } },
   emits: ["unauthorized"],
   setup(props, { emit }) {
     const { ref, reactive, computed, watch, nextTick, onMounted, onUpdated, onUnmounted, toRaw } = Vue;
@@ -179,8 +181,14 @@ const ChatPanel = {
     const retryLoad = () => S.fetchCurrent();
     const draft = ref("");
     const pending = ref([]);          // pièces jointes du message en cours
-    const streaming = ref(false);
-    const status = ref("");
+    // Une réponse s'écrit dans la conversation affichée ; les autres
+    // peuvent avoir la leur (replies.js).
+    const onScreen = (conv) => S.state.currentId === conv.id;
+    const streaming = computed(() => !!current.value && replies.busy(current.value.id));
+    // La ligne d'état de la conversation affichée.
+    const status = computed({ get: () => replies.said(S.state.currentId),
+                              set: (text) => replies.say(S.state.currentId, text) });
+    watch(() => props.shown, (on) => { if (on && S.state.currentId) replies.seen(S.state.currentId); });
     const settingsOpen = ref(false);
     const shareOpen = ref(false);
     const shareable = computed(() => !!(props.session.share && current.value
@@ -188,7 +196,8 @@ const ChatPanel = {
     const storageWarning = computed(() => S.state.storageWarning);
     // Une conversation enregistrée ailleurs (autre onglet, appareil) depuis
     // sa lecture : son enregistrement attend le choix de l'utilisateur.
-    const conflict = computed(() => S.state.conflict);
+    const conflict = S.conflict;
+    const conflictBusy = computed(() => !!conflict.value && replies.busy(conflict.value.id));
     const resolveConflict = (choice) => S.resolveConflict(choice);
     // Des fichiers glissés sur le chat (useDropZone : entrées et sorties
     // des éléments enfants comptées).
@@ -213,7 +222,7 @@ const ChatPanel = {
     }
     // Le modèle teste un artifact (inspect_artifact, run_in_artifact) : le
     // panneau s'ouvre dessus s'il ne l'est pas.
-    artifactBridge.setOpener(openArtifact);
+    artifactBridge.setOpener(openArtifact, onScreen);
     function toggleArtifacts(open = !artifactsOpen.value) {
       artifactsOpen.value = open;
       if (open) { memoryOpen.value = false; linuxOpen.value = false; assetsOpen.value = false; }
@@ -248,15 +257,14 @@ const ChatPanel = {
     // Le premier run_shell d'une conversation ouvre le terminal, si c'est
     // celle qui est affichée.
     setLinuxOpener((conv) => {
-      if (!current.value || current.value.id !== conv.id) return false;
+      if (!onScreen(conv)) return false;
       toggleLinux(true);
       return true;
     });
     // Un RÉVEIL du modèle (l'outil wakeup) : sa consigne revient dans sa
-    // conversation, message marqué `wakeup`. Affichée et libre, elle part
-    // aussitôt ; sinon elle attend dans la file (une réponse ou une carte
-    // en cours, un tour du proxy, une autre conversation affichée), et une
-    // notification le dit.
+    // conversation, message marqué `wakeup`. Libre, elle part aussitôt ;
+    // sinon elle attend dans la file (une réponse ou une carte en cours, un
+    // tour du proxy), et une notification le dit.
     setWaker(async (k) => {
       const c = await S.full(k.conv).catch(() => null);
       if (!c) return false;
@@ -264,14 +272,14 @@ const ChatPanel = {
       const item = { id: uid(), content: k.prompt, attachments: [],
                      wakeup: { ref: k.ref, reason: k.reason, chain: k.chain, at: Date.now() } };
       const last = c.messages[c.messages.length - 1];
-      const free = current.value && current.value.id === c.id && c.model && !streaming.value
+      const free = c.model && !replies.busy(c.id)
         && !(c.queue && c.queue.length) && !(last && last.waiting) && !c.messages.some((m) => m.serverTurn)
         && !task.runningIn(c.id);
       if (free) ask(c, item);
       else {
         (c.queue || (c.queue = [])).push(item);
-        status.value = `Réveil du modèle en attente dans « ${c.title} ».`;
-        notify.notify("Réveil du modèle en attente", c.title);
+        replies.say(c.id, "Réveil du modèle en attente.");
+        notify.notify("Réveil du modèle en attente", c.title, c.id);
       }
       return true;
     });
@@ -288,8 +296,6 @@ const ChatPanel = {
     const narrow = VueUse.useMediaQuery("(max-width: 760px)");
     const composer = ref(null);
     const input = computed(() => composer.value && composer.value.textarea);
-    let controller = null;
-    let currentRun = null;            // la course que la page lit, s'il y en a une
     // Le temps (ms) pendant lequel le proxy garde une course sans lecteur.
     const detachWindow = () => {
       const s = chat.value.stream_detach_timeout ?? 600;
@@ -297,17 +303,8 @@ const ChatPanel = {
     };
     // Une requête finie (ou qui n'a pas eu de course) : plus rien à relire.
     function forgetRun(m) { delete m.run; delete m.runFrom; }
-    // Une réponse (ou un résumé, une image, une voix…) commence : le chat
-    // passe en cours, et `stop()` l'arrête par ce contrôleur.
-    function startRun(text = "") {
-      streaming.value = true;
-      status.value = text;
-      return (controller = new AbortController());
-    }
     let pinned = true;                // le fil suit la fin de la réponse
 
-    // Une réponse en cours : le menu ne change pas de conversation.
-    watch(streaming, (v) => { S.state.streaming = v; });
     // Ce qu'une conversation neuve reçoit, et ce que fait le chat quand la
     // conversation change (le menu la choisit) : suivre la fin du fil, et
     // la zone de saisie prête pour une conversation neuve.
@@ -458,8 +455,8 @@ const ChatPanel = {
     // écrirait sur une révision dépassée (409).
     // Une tâche longue en cours dans la conversation (useChatTasks.js) : le
     // proxy y écrit seul, la page n'y écrit pas.
-    const task = useChatTasks({ current, enabled: !!props.session.tasks, status,
-                                save: S.saveNow, onUnauthorized: () => emit("unauthorized") });
+    const task = useChatTasks({ current, enabled: !!props.session.tasks, save: S.saveNow,
+                                onUnauthorized: () => emit("unauthorized") });
     onUnmounted(task.hideLive);
     // Les artifacts du panneau : ceux de la conversation, et la vue en
     // direct du dossier de travail quand elle est montrée (jamais gardée
@@ -621,17 +618,16 @@ const ChatPanel = {
       if (c.messages.length === 1) {
         c.title = titleOf(item.content || item.attachments.map((a) => a.name).join(", "));
       }
-      pinned = true;
+      if (onScreen(c)) pinned = true;
       if (near && !(await compact(c, "", true, c.messages.length - 1))) {
-        if (!streaming.value) respond(c);
+        if (!replies.busy(c.id)) respond(c);
         return;
       }
       respond(c);
     }
 
-    function resume() {
-      const c = current.value;
-      if (!c || streaming.value || !c.queue || !c.queue.length) return;
+    function resume(c = current.value) {
+      if (!c || replies.busy(c.id) || !c.queue || !c.queue.length) return;
       ask(c, c.queue.shift());
     }
 
@@ -666,6 +662,7 @@ const ChatPanel = {
     // coupure du réseau ; `rejoin` ({run, response}) : la première requête
     // est la course déjà en cours de ce message, relue depuis son début.
     async function respond(conv, resumeMsg = null, rejoin = null) {
+      if (!S.holds(conv)) return;       // supprimée ou quittée entre-temps
       if (!resumeMsg && isImage(conv.model)) return generate(conv);
       if (!resumeMsg && voiceOf(conv.model)) return speakReply(conv);
       if (!resumeMsg && isAsr(conv.model)) return transcribeReply(conv);
@@ -678,19 +675,19 @@ const ChatPanel = {
       const live = resumeMsg || conv.messages[conv.messages.length - 1];
       const upto = conv.messages.indexOf(live);
       conv.updated = Date.now();
-      const ctrl = startRun();
-      /** @type {Record<string, any>} */
-      const body = { model: conv.model, stream: true, stream_options: { include_usage: true } };
-      const ctx = toolCtx(conv, live, ctrl.signal);
-      const { hosted, page, guidance, state } = requestTools(conv, ctx);
-      body.tools = [...hosted.map((type) => ({ type })), ...page];
-      // L'état des outils au moment où l'utilisateur envoie son message :
-      // fixé une fois (une reprise, une régénération le gardent), pour que
-      // les tours suivants rejouent ce message à l'identique.
-      const question = conv.messages[upto - 1];
-      if (question && question.role === "user" && typeof question.state !== "string") question.state = state;
+      const ctrl = replies.begin(conv.id);
       let paused = false;
       try {
+        /** @type {Record<string, any>} */
+        const body = { model: conv.model, stream: true, stream_options: { include_usage: true } };
+        const ctx = toolCtx(conv, live, ctrl.signal);
+        const { hosted, page, guidance, state } = requestTools(conv, ctx);
+        body.tools = [...hosted.map((type) => ({ type })), ...page];
+        // L'état des outils au moment où l'utilisateur envoie son message :
+        // fixé une fois (une reprise, une régénération le gardent), pour que
+        // les tours suivants rejouent ce message à l'identique.
+        const question = conv.messages[upto - 1];
+        if (question && question.role === "user" && typeof question.state !== "string") question.state = state;
         for (;;) {
           // Un tour à demander au modèle — sauf à la reprise d'une pause.
           if (!(live.step && live.step.queue.length)) {
@@ -703,19 +700,19 @@ const ChatPanel = {
             const calls = [];
             let run, r = null, got;
             const rejoined = !!rejoin;
-            // De l'envoi à la fin de la lecture, l'arrêt vise cette course
-            // (currentRun) ; après, le message n'a plus de course à relire.
+            // De l'envoi à la fin de la lecture, l'arrêt vise cette course ;
+            // après, le message n'a plus de course à relire.
             try {
               if (rejoin) {
                 ({ run, response: r } = rejoin);
                 rejoin = null;
-                currentRun = run;
+                replies.follow(conv.id, run);
               } else {
                 // L'échange : le proxy le met en messages, avec les réglages
                 // de la conversation (ui/chat_history.py).
                 body.x_history = api.history(conv, upto, guidance);
                 run = runs.newRun();
-                currentRun = run;
+                replies.follow(conv.id, run);
                 // Noté avec le message : une page rechargée s'y rebranche
                 // (rejoinRun), après avoir rendu le message à cet état.
                 live.run = run;
@@ -723,7 +720,7 @@ const ChatPanel = {
                                  tools: live.tools.length, sources: (live.sources || []).length };
                 try {
                   r = await runs.send(API, {
-                    method: "POST", signal: controller.signal,
+                    method: "POST", signal: ctrl.signal,
                     // Sa conversation : là où un rappel programmé pendant ce tour
                     // répondra (l'outil reminder) ; jamais en incognito.
                     headers: { "content-type": "application/json", accept: "text/event-stream",
@@ -753,13 +750,13 @@ const ChatPanel = {
               got = await runs.read(run, r, live, {
                 calls, onCall: (slot) => writing(live, slot, calls), onMemory: () => { memoryStamp.value++; },
               }, {
-                signal: controller.signal, window: detachWindow(),
-                onRetry: (n) => { status.value = n ? `Connexion perdue : reprise de la réponse (essai ${n})…` : ""; },
+                signal: ctrl.signal, window: detachWindow(),
+                onRetry: (n) => replies.say(conv.id, n ? `Connexion perdue : reprise de la réponse (essai ${n})…` : ""),
               });
             } finally {
-              currentRun = null;
+              replies.follow(conv.id, null);
               forgetRun(live);
-              if (status.value.startsWith("Connexion perdue")) status.value = "";
+              if (replies.said(conv.id).startsWith("Connexion perdue")) replies.say(conv.id, "");
             }
             // Une requête partie pendant une coupure et que le proxy n'a
             // jamais reçue : rien à continuer.
@@ -801,7 +798,7 @@ const ChatPanel = {
                   live.waiting = { id: c.id, ...card };
                   chip.status = "waiting";
                   paused = true;
-                  notify.notify(tools.notice(live.waiting), conv.title);
+                  notify.notify(tools.notice(live.waiting), conv.title, conv.id);
                   return;
                 }
               }
@@ -809,7 +806,7 @@ const ChatPanel = {
               const got = await tools.run(c.name, c.arguments, ctx);
               result = got.result;
               image = got.image || "";
-              if (got.artifact) openArtifact(got.artifact);
+              if (got.artifact && onScreen(conv)) openArtifact(got.artifact);
             }
             recordCall(live, chip, c, result, image);
           }
@@ -869,21 +866,19 @@ const ChatPanel = {
     function done(conv, live, ctrl, paused = false) {
       live.duration = (Date.now() - live.started) / 1000;
       for (const t of live.tools) if (t.status === "running" || t.status === "writing") t.status = "error";
-      streaming.value = false;
-      controller = null;
+      replies.end(conv.id);
+      if (!S.holds(conv)) return;       // supprimée, quittée, ou prise par une tâche longue
       conv.updated = Date.now();
+      if (!paused && !ctrl.signal.aborted && !(props.shown && onScreen(conv))) replies.flag(conv.id, live.error ? "error" : "done");
       if (paused) return;            // une carte attend : la file aussi
       if (!ctrl.signal.aborted && !live.error) {
-        notify.notify("Réponse terminée", (live.final || live.content || conv.title).trim());
+        notify.notify("Réponse terminée : " + conv.title, (live.final || live.content || "").trim(), conv.id);
       }
-      // La suite de la file : seulement après une réponse réussie, et si
-      // la conversation affichée est toujours celle-ci.
+      // La suite de la file : seulement après une réponse réussie.
       if (conv.queue && conv.queue.length) {
         if (ctrl.signal.aborted || live.error) {
-          status.value = "File en pause après " + (ctrl.signal.aborted ? "l'arrêt." : "l'erreur.");
-        } else if (current.value && current.value.id === conv.id) {
-          nextTick(resume);
-        }
+          replies.say(conv.id, "File en pause après " + (ctrl.signal.aborted ? "l'arrêt." : "l'erreur."));
+        } else nextTick(() => resume(conv));
       }
     }
 
@@ -894,8 +889,7 @@ const ChatPanel = {
       commandHints, useCommand,
     } = useChatCompact({
       current, genMode, modelEntry, requested, streaming, status, draft,
-      input, uid, startRun, clearController: () => { controller = null; },
-      respond, onUnauthorized: () => emit("unauthorized"),
+      input, uid, respond, onUnauthorized: () => emit("unauthorized"),
       commands: props.session.tasks ? [TASK_COMMAND] : [],
     });
 
@@ -918,7 +912,7 @@ const ChatPanel = {
       live.prompt = prompt;
       if (!ask || !ask.content.trim()) {
         live.error = "Décrire l'image à générer.";
-        done(conv, live, controller = new AbortController());
+        done(conv, live, new AbortController());
         return;
       }
       await drawImages(conv, live, source, Number(conv.imageCount) || 1);
@@ -942,7 +936,7 @@ const ChatPanel = {
     // serveur ignore `n`), affichées à mesure ; `live.want` : le compte
     // attendu, pour l'indicateur du fil.
     async function drawImages(conv, live, source, count) {
-      const ctrl = startRun();
+      const ctrl = replies.begin(conv.id);
       const size = imageSizes.value.includes(conv.imageSize) ? conv.imageSize
         : (chat.value.image_size || imageSizes.value[0]);
       // Les passes, seulement si le modèle en propose et qu'un choix est fait.
@@ -974,13 +968,13 @@ const ChatPanel = {
       voiceName, voiceSupported, playing, listen, voiceChoices, studioOpen,
       newVoice, voiceSaved, voiceLang, justSpoken, onlyOne, speakReply,
       transcribeReply, rec, toggleRecord,
-    } = useChatVoice({ current, pending, status, voiceMode, voiceOf, asrMode, uid, startRun, done,
+    } = useChatVoice({ current, pending, status, voiceMode, voiceOf, asrMode, uid, done,
                        assetMax: () => chat.value.asset_max_bytes });
     const {
       zoom, zoomIndex, zoomGo, upscaleOpt, upscaleFactor, upscaleStrength,
       strengthText, upscale, retouch,
     } = useChatImages({
-      chat, current, assets, pending, streaming, input, uid, startRun, done,
+      chat, current, assets, pending, streaming, input, uid, done,
       onUnauthorized: () => emit("unauthorized"),
     });
     // Échap : ferme l'image agrandie ; sinon, une génération en cours
@@ -1014,12 +1008,8 @@ const ChatPanel = {
     const inputVisible = VueUse.useElementVisibility(input);
     watch(inputVisible, (v) => { if (v) nextTick(refocus); });
 
-    // L'arrêt : la requête de la page, et la course que le proxy mène sans
-    // elle (runs.js).
-    function stop() {
-      if (controller) controller.abort();
-      if (currentRun) runs.stop(currentRun);
-    }
+    // L'arrêt de la réponse affichée ; celles des autres conversations continuent.
+    function stop() { if (current.value) replies.stop(current.value.id); }
 
     // Une réponse coupée (limite de tokens, flux interrompu) : le modèle
     // est prié de reprendre où il s'est arrêté, par un message à la suite.
@@ -1273,9 +1263,8 @@ const ChatPanel = {
       }, REASON_PACE);
     });
     onUnmounted(() => clearInterval(pace));
-    // Le panneau quitté (déconnexion) : la réponse en cours s'arrête, sans
-    // laisser S.state.streaming levé.
-    onUnmounted(() => { stop(); S.state.streaming = false; });
+    // Le panneau quitté (déconnexion) : les réponses en cours s'arrêtent.
+    onUnmounted(replies.stopAll);
 
     // Ce que l'appel d'outil cherchait, en une ligne.
     function argSummary(t) {
@@ -1339,7 +1328,7 @@ const ChatPanel = {
       // (rejoinRun) ; perdue, elle est marquée ainsi.
       const last = (c.messages || [])[c.messages.length - 1];
       if (last && last.role === "assistant" && !last.waiting && !last.serverTurn && !last.run
-          && !(streaming.value && current.value === c)) {
+          && !replies.busy(c.id)) {
         const midway = (last.step && !last.waiting)
           || (last.tools || []).some((t) => t.status === "running" || t.status === "writing")
           || (last.started && !last.duration && !last.error && !last.image && !last.voice && !last.asr);
@@ -1369,7 +1358,7 @@ const ChatPanel = {
       rejoining.add(run);
       let r;
       try { r = await runs.join(run); } catch { return; } finally { rejoining.delete(run); }
-      const still = !streaming.value && current.value === conv
+      const still = !replies.busy(conv.id) && current.value === conv
         && conv.messages[conv.messages.length - 1] === m && m.run === run;
       if (!still || typeof r === "number") {
         if (typeof r !== "number" && r.body) r.body.cancel().catch(() => {});
@@ -1415,7 +1404,10 @@ const ChatPanel = {
         await sync();
         const c = current.value;
         if (!c) return;
-        if (orphanTurn(c)) await S.reload(c.id);     // relue : prepareConv juge
+        if (orphanTurn(c)) {                          // relue : prepareConv juge
+          const unread = await S.reload(c.id);
+          if (unread) S.state.storageWarning = unread;
+        }
         else expireServerTurns(c, false);
       }, 3000);
       VueUse.useEventListener(document, "visibilitychange", sync);
@@ -1438,7 +1430,7 @@ const ChatPanel = {
              ownImage, filePreview, openOut, previewCopied, copyPreview, models, modelGroups, modelsError, modelsLoading, modelsTitle, reloadModels, blind, unsent, unopened, imageMode, imageSizes, imageSteps, imageLoras, upscaleOpt, upscaleFactor, upscaleStrength, strengthText, upscale,
              voiceMode, asrMode, rec, toggleRecord, genMode, voiceChoices, newVoice, studioOpen, voiceSaved, voiceLang, justSpoken, onlyOne, toggleIncognito, zoom, retouch, exportMd: S.exportMd, draft, pending, streaming, status,
              settingsOpen,
-             storageWarning, conflict, resolveConflict, dragging, narrow, memoryOpen, memoryStamp, toggleMemory, threadComp, composer, canSend,
+             storageWarning, conflict, conflictBusy, resolveConflict, dragging, narrow, memoryOpen, memoryStamp, toggleMemory, threadComp, composer, canSend,
              toggleTool, pickFiles, pickFolderFiles, closeFolder, folderReady, folderCount, attachOpen,
              toolsOpen, deviceFamilies, hostedOn, activeTools, deviceOn, toggleDevice,
              promptOpen, hiddenPrompt, hostedCost, familyCost, toolsCost, showPrompt,
@@ -1517,8 +1509,8 @@ export default ChatPanel;
       <p class="chat-warn" v-if="storageWarning">{{ storageWarning }}</p>
       <p class="chat-warn" v-if="conflict" role="alert">« {{ conflict.title }} » a été modifiée dans un autre onglet
         ou sur un autre appareil ; ses changements ici ne sont plus enregistrés.
-        <button type="button" class="link" @click="resolveConflict('reload')">Reprendre l'autre version</button> ·
-        <button type="button" class="link" @click="resolveConflict('overwrite')">Garder celle-ci</button></p>
+        <button type="button" class="link" :disabled="conflictBusy" @click="resolveConflict('reload')">Reprendre l'autre version</button> ·
+        <button type="button" class="link" :disabled="conflictBusy" @click="resolveConflict('overwrite')">Garder celle-ci</button></p>
 
       <chat-thread ref="threadComp" :current="current" :sent-from="sentFrom" :streaming="streaming"
                    :image-mode="imageMode" :voice-mode="voiceMode" :asr-mode="asrMode"

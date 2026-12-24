@@ -5,6 +5,8 @@ import { ref, reactive, computed, watch } from "vue";
 import * as tools from "./tools/index.js";
 import { download, useCopy } from "../lib/files.js";
 import { Markdown } from "../lib/markdown.js";
+import * as replies from "./replies.js";
+import { ChatStore } from "./store.js";
 import { pushStep } from "./turn.js";
 
 const PREVIEW_MAX = 500_000;
@@ -16,16 +18,16 @@ export function useChatCards({
     return {
       conv, live, ws: folders.get(conv.id) || null,
       vision: !!(modelEntry(conv.model) || {}).vision, download, signal,
-      running: () => streaming.value && !!current.value && current.value.id === conv.id,
+      running: () => replies.busy(conv.id),
       latest: () => (current.value && current.value.id === conv.id ? current.value : conv),
     };
   }
 
-  function settle(m, result) {
-    const c = current.value;
-    if (!c || streaming.value || !m.waiting) return;
+  // La carte de `c` répondue ; une autre conversation peut être affichée.
+  function settle(c, m, result) {
+    if (!ChatStore.holds(c) || replies.busy(c.id) || !m.waiting) return;
     m.waiting.result = result;
-    onPin();
+    if (current.value === c) onPin();
     respond(c, m);
   }
 
@@ -41,7 +43,7 @@ export function useChatCards({
       out = await tools.act(w, action, ctx, payload);
       if (ctx.ws && ctx.ws.rev !== rev) folderTick.value++;   // écrit dans le dossier ouvert
     } catch (e) {
-      status.value = e.message;
+      replies.say(c.id, e.message);
     } finally {
       w.busy = false;
     }
@@ -53,7 +55,7 @@ export function useChatCards({
       });
       w.image = out.image;
     }
-    settle(m, out.result);
+    settle(c, m, out.result);
   }
 
   const cardView = (w) => tools.view(w);

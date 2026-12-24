@@ -1,7 +1,7 @@
 // @ts-check
 /*
-  Les TOURS D'OUTILS d'une réponse (ChatPanel.respond, et les modèles de
-  l'appareil), sans Vue : l'état vit dans le message de la réponse —
+  Les TOURS D'OUTILS d'une réponse (ChatPanel.respond), sans Vue : l'état
+  vit dans le message de la réponse —
 
     m.tools   les puces affichées (id, name, status, preview…)
     m.step    le tour en cours : {content, calls (faits), queue (à faire)}

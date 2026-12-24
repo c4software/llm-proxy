@@ -177,7 +177,7 @@ function fakePanel() {
     opened.push({ id, wanted: bridge.wanted.value && bridge.wanted.value.id });
     queueMicrotask(() => bridge.register(id, 1, frame));
   });
-  return { opened, done: () => bridge.unregister(frame) };
+  return { opened, frame, done: () => bridge.unregister(frame) };
 }
 
 test("déboguer un projet vise l'aperçu de son entrée ; sans HTML, refusé clairement", async () => {
@@ -196,6 +196,18 @@ test("déboguer un projet vise l'aperçu de son entrée ; sans HTML, refusé cla
       assert.ok(isError(r) && /pas de fichier HTML/.test(r), name);
     }
     assert.ok(!panel.opened.some((o) => o.id === "py"), "rien n'est ouvert pour un projet sans HTML");
+    // Une réponse qui continue hors de l'écran : l'artifact affiché, du même id, n'est pas le sien.
+    bridge.setOpener(() => assert.fail("le panneau d'une autre conversation"), (c) => c !== conv);
+    for (const name of ["inspect_artifact", "run_in_artifact"]) {
+      const r = await runAsync(name, { id: "srv", code: "return 1" }, conv);
+      assert.ok(isError(r) && /une autre conversation/.test(r), name);
+    }
+    // Quittée pendant que le panneau s'ouvre : c'est l'artifact d'une autre qui s'inscrit.
+    let displayed = conv;
+    panel.done();
+    bridge.setOpener(() => { displayed = {}; queueMicrotask(() => bridge.register("srv", 9, panel.frame)); }, (c) => c === displayed);
+    const r = await runAsync("run_in_artifact", { id: "srv", code: "return 1" }, conv);
+    assert.ok(isError(r) && /une autre conversation/.test(r), r);
   } finally { panel.done(); }
 });
 
@@ -208,7 +220,7 @@ test("le panneau montre l'entrée du projet que le pont attend : ouvert après l
   const conv = {};
   run("show_artifact", { id: "srv", title: "Serveur", type: "project",
                          files: [PROJECT[0], PROJECT[1], { path: "index.html", content: "<p>racine</p>" }] }, conv);
-  const pending = [bridge.call("srv", 1, "inspect")];
+  const pending = [bridge.call(conv, "srv", 1, "inspect")];
   const scope = Vue.effectScope();
   const panel = scope.run(() => ArtifactPanel.setup(Vue.reactive({ artifacts: conv.artifacts, selected: "srv" }),
                                                     { emit: () => {} }));
@@ -219,7 +231,7 @@ test("le panneau montre l'entrée du projet que le pont attend : ouvert après l
     panel.path.value = "serveur.py";
     panel.showSource.value = true;
     fake.done();
-    pending.push(bridge.call("srv", 1, "inspect"));
+    pending.push(bridge.call(conv, "srv", 1, "inspect"));
     await Vue.nextTick();
     assert.equal(panel.path.value, "index.html", "seconde demande : l'entrée, de nouveau");
     assert.equal(panel.showSource.value, false, "en aperçu");

@@ -7,6 +7,7 @@ import { test, vi } from "vitest";
 import assert from "node:assert/strict";
 import * as Vue from "vue";
 
+const replies = await import("../../llm_proxy/ui/web/static/chat/replies.js");
 const { useChatTasks, minutesOf, LIVE_ID } = await import("../../llm_proxy/ui/web/static/chat/useChatTasks.js");
 
 const json = (body, status = 200) => new Response(JSON.stringify(body),
@@ -37,15 +38,14 @@ test("/task lance la tâche après l'enregistrement ; elle bloque jusqu'à son i
   });
   try {
     const current = Vue.ref({ id: "c1", model: "essai/m", messages: [] });
-    const status = Vue.ref("");
-    const t = useChatTasks({ current, enabled: true, status,
+    const t = useChatTasks({ current, enabled: true,
                              save: async () => { order.push("persist"); },
                              onUnauthorized: () => order.push("401") });
     await t.load();
     for (const bad of ["/task", "/task 10", "/task dix minutes", "/task 0 x", "/task 2h75 x"]) {
-      status.value = "";
+      replies.say("c1", "");
       assert.equal(await t.command(bad), true, bad);
-      assert.match(status.value, /à 4 h 00/, `${bad} : l'usage, avec la borne du proxy`);
+      assert.match(replies.said("c1"), /à 4 h 00/, `${bad} : l'usage, avec la borne du proxy`);
     }
     assert.ok(!f.asked.some(([m]) => m === "POST"), "rien de lancé");
     assert.equal(await t.command("/compact"), false);
@@ -59,9 +59,14 @@ test("/task lance la tâche après l'enregistrement ; elle bloque jusqu'à son i
     current.value = { id: "c2", messages: [] };
     assert.equal(t.running.value, null, "une autre conversation reste libre");
     current.value = { id: "c1", messages: [] };
-    await t.stop();
+    const stopping = t.stop();
+    current.value = { id: "c2", messages: [] };      // une autre s'affiche pendant l'arrêt
+    await stopping;
+    await t.load();
+    assert.equal(replies.said("c2"), "", "l'issue se dit dans la conversation de la tâche");
+    current.value = { id: "c1", messages: [] };
     assert.equal(t.running.value, null);
-    assert.match(status.value, /arrêtée : arrêtée par l'utilisateur/);
+    assert.match(replies.said("c1"), /arrêtée : arrêtée par l'utilisateur/);
   } finally { f.restore(); }
 });
 
@@ -77,12 +82,11 @@ test("la durée de /task se lit en minutes ou en heures", () => {
 test("en incognito, /task ne lance rien", async () => {
   const f = stubFetch(() => json({ tasks: [], max_minutes: 240, max_running: 1 }));
   try {
-    const status = Vue.ref("");
     const t = useChatTasks({ current: Vue.ref({ id: "c1", incognito: true, messages: [] }),
-                             enabled: true, status, save: async () => {}, onUnauthorized: () => {} });
+                             enabled: true, save: async () => {}, onUnauthorized: () => {} });
     assert.equal(await t.command("/task 5 x"), true);
     assert.ok(!f.asked.some(([m]) => m === "POST"));
-    assert.match(status.value, /incognito/);
+    assert.match(replies.said("c1"), /incognito/);
   } finally { f.restore(); }
 });
 
@@ -91,7 +95,7 @@ test("le dossier de travail gardé d'une conversation se propose au télécharge
                                    workspaces: { c1: { size: 1200, created: 1 } } }));
   try {
     const current = Vue.ref({ id: "c1", messages: [] });
-    const t = useChatTasks({ current, enabled: true, status: Vue.ref(""),
+    const t = useChatTasks({ current, enabled: true,
                              save: async () => {}, onUnauthorized: () => {} });
     await t.load();
     assert.deepEqual(t.workspace.value, { size: 1200, url: "/ui/conversations/c1/workspace" });
@@ -108,7 +112,7 @@ test("le dossier de travail du bac se lit en direct, relu à l'intervalle du pro
     : json({ tasks: [], max_minutes: 240, max_running: 1 })));
   try {
     const current = Vue.ref({ id: "c1", messages: [] });
-    const t = useChatTasks({ current, enabled: true, status: Vue.ref(""),
+    const t = useChatTasks({ current, enabled: true,
                              save: async () => {}, onUnauthorized: () => {} });
     await t.showLive();
     const lives = () => f.asked.filter(([, url]) => url === "/ui/conversations/c1/workspace/live").length;

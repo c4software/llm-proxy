@@ -45,12 +45,14 @@ export function show(title, body) {
   } catch { /* refusée ou indisponible */ }
 }
 
-export function notify(title, body) {
+/** Rien si la page est au premier plan. `tag` : une notification remplace
+ * la précédente du même. @param {string} title @param {string} body @param {string} tag */
+export function notify(title, body, tag) {
   if (!hidden()) return;
   if (!document.title.startsWith(MARK)) document.title = MARK + document.title;
   if (!enabled()) return;
   try {
-    const n = new Notification(title, { body: body.slice(0, 180), tag: "llm-proxy-chat",
+    const n = new Notification(title, { body: body.slice(0, 180), tag: "llm-proxy-chat:" + tag,
                                         icon: "/ui/static/icon-192.png" });
     n.onclick = () => { window.focus(); n.close(); };
   } catch { /* refusée ou indisponible : le titre suffit */ }

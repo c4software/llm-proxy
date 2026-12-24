@@ -22,6 +22,7 @@
 import * as Vue from "vue";
 import * as VueUse from "@vueuse/core";
 import { ChatStore } from "./chat/store.js";
+import * as replies from "./chat/replies.js";
 import { useTheme } from "./lib/theme.js";
 import { knowledgeParts } from "./knowledge/parts.js";
 import { lazy } from "./lib/lazy.js";
@@ -97,6 +98,10 @@ export default {
     VueUse.useIntersectionObserver(moreRef, ([entry]) => {
       if (entry && entry.isIntersecting) chats.loadMore();
     });
+    // Où en est la réponse d'une conversation, à la place de sa date.
+    const NEWS = { busy: "répond…", waiting: "attend votre réponse", error: "réponse en erreur", done: "réponse prête" };
+    const convNews = (c) => (replies.busy(c.id) ? "busy"
+      : !c.stub && c.messages.length && c.messages[c.messages.length - 1].waiting ? "waiting" : replies.news(c.id));
     function openChat(id) { chats.select(id); setView("chat"); navOpen.value = false; }
     function newChat() { chats.newConv(); setView("chat"); navOpen.value = false; }
     // « Essayer dans une conversation » (Configuration → MCP) : une
@@ -249,7 +254,7 @@ export default {
       window.removeEventListener("keydown", onKey);
     });
 
-    return { views, view, visited, setView, ACTIVITY, HOME, navOpen, navCompact, chats, chatState, chatList, moreRef, openChat, tryTool,
+    return { NEWS, convNews, views, view, visited, setView, ACTIVITY, HOME, navOpen, navCompact, chats, chatState, chatList, moreRef, openChat, tryTool,
              newChat, session, hasKnowledge, needLogin, loginKey, loginError,
              loginBusy, login, logout, onUnauthorized, authMode, authLabel,
              inactive, setup, loadSession, health, theme, themeLabel, cycleTheme, versionLink };
@@ -273,7 +278,7 @@ export default {
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>
       <span>Chat</span></button>
     <div class="nav-chats" v-if="session.chat && session.chat.enabled">
-      <button type="button" class="nav-new" :disabled="chatState.streaming" @click="newChat" title="Nouvelle conversation">
+      <button type="button" class="nav-new" @click="newChat" title="Nouvelle conversation">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         <span>Nouvelle conversation</span></button>
       <input type="search" class="nav-search" v-model="chatState.query"
@@ -294,10 +299,10 @@ export default {
                  @blur="chats.endRename(c)" maxlength="120">
           <button v-else type="button" class="conv"
                   :aria-current="view === 'chat' && c.id === chatState.currentId ? 'page' : null"
-                  :disabled="chatState.streaming && c.id !== chatState.currentId"
                   @click="openChat(c.id)" @dblclick="chats.startRename(c)" :title="c.title">
             <span class="title"><span class="tag-incognito" v-if="c.incognito">incognito</span>{{ c.title }}</span>
-            <span class="dim">{{ chats.when(c.updated) }} · {{ chats.count(c) }} msg</span>
+            <span class="dim conv-news" :class="convNews(c)" v-if="convNews(c)">{{ NEWS[convNews(c)] }}</span>
+            <span class="dim" v-else>{{ chats.when(c.updated) }} · {{ chats.count(c) }} msg</span>
           </button>
           <span class="conv-actions" v-if="chatState.renaming !== c.id">
             <button type="button" class="icon" title="Exporter en Markdown" :disabled="!chats.count(c)"
@@ -305,7 +310,6 @@ export default {
             <button type="button" class="icon" title="Renommer" @click="chats.startRename(c)">✎</button>
             <button type="button" class="icon danger" :class="{ armed: chatState.confirming === c.id }"
                     :title="chatState.confirming === c.id ? 'Cliquer encore pour supprimer' : 'Supprimer'"
-                    :disabled="chatState.streaming && c.id === chatState.currentId"
                     @click="chats.remove(c.id)">{{ chatState.confirming === c.id ? "Supprimer ?" : "×" }}</button>
           </span>
         </li>
@@ -425,7 +429,7 @@ export default {
 
   <!-- Le chat reste monté d'une vue à l'autre : une réponse en cours
        continue pendant qu'on regarde les chiffres. -->
-  <chat-panel v-if="session" v-show="view === 'chat'" :session="session"
+  <chat-panel v-if="session" v-show="view === 'chat'" :session="session" :shown="view === 'chat'"
               :key="session.client || 'open'" @unauthorized="onUnauthorized"></chat-panel>
 
   <config-panel v-if="session && visited.config" v-show="view === 'config'" :session="session"

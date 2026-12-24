@@ -3,9 +3,10 @@
 import { ref, computed, watch, nextTick } from "vue";
 import { onKeyStroke } from "@vueuse/core";
 import { dataUrl, ownImage } from "./history.js";
+import * as replies from "./replies.js";
 import { oneImage, naturalSize, upscaleSize } from "./images.js";
 
-export function useChatImages({ chat, current, assets, pending, streaming, input, uid, startRun, done, onUnauthorized }) {
+export function useChatImages({ chat, current, assets, pending, streaming, input, uid, done, onUnauthorized }) {
   const zoom = ref(null);
   const zoomIndex = computed(() => (zoom.value ? assets.value.findIndex((a) => a.data === zoom.value.data) : -1));
 
@@ -45,7 +46,7 @@ export function useChatImages({ chat, current, assets, pending, streaming, input
     c.messages.push(msg);
     c.updated = Date.now();
     const live = c.messages[c.messages.length - 1];
-    const ctrl = startRun();
+    const ctrl = replies.begin(c.id);
     live.want = 1;
     try {
       const image = await dataUrl(a.data);

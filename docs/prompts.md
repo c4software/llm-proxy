@@ -57,6 +57,7 @@ comportement du chat :
 | Compactage d'une conversation | `compact.*` |
 | État du moment | `messages.*`, `family.<clé>.state…` |
 | Consignes des familles d'outils | `family.<clé>.guidance`, `solution.guidance` |
+| Tâches longues | `tasks.*` |
 | Agrandir une image | `image_generation.upscale` |
 
 *Tous les textes* ajoute les catégories *Outils du proxy*, *Outils du

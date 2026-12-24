@@ -3,6 +3,7 @@ import * as Vue from "vue";
 import { when } from "../lib/format.js";
 import { download } from "../lib/files.js";
 import * as history from "./history.js";
+import * as replies from "./replies.js";
 import { forget as forgetTools } from "./tools/index.js";
 
 // Les CONVERSATIONS : un magasin partagé, lu par le chat (ChatPanel) ET par
@@ -19,11 +20,10 @@ export const ChatStore = (() => {
     loadError: "",                  // la conversation affichée n'a pas pu être lue
     searching: false,               // la recherche du proxy est en cours
     found: [],                      // les ids qu'elle a trouvés
-    streaming: false,               // une réponse en cours : pas de changement
     confirming: null,               // id de la conversation à supprimer
     renaming: null, renameText: "",
     storageWarning: "",
-    conflict: null,                 // { id, title } : modifiée ailleurs, enregistrement suspendu
+    conflicts: {},                  // id → vrai : modifiée ailleurs, enregistrement suspendu
     query: "",                      // la recherche du menu latéral
   });
   // Ce qu'une conversation neuve reçoit (modèle, outils) : posé par le chat,
@@ -41,6 +41,9 @@ export const ChatStore = (() => {
     const c = state.convs.find((x) => x.id === state.currentId);
     return c && !c.stub ? c : null;
   });
+  // Est-elle encore là ? Ni supprimée ou quittée, ni remplacée par la
+  // version du proxy : sinon, plus rien ne s'y écrit.
+  const holds = (/** @type {any} */ c) => state.convs.includes(c);
   // La conversation affichée, encore un résumé : elle arrive.
   const pending = computed(() => state.convs.find((c) => c.id === state.currentId && c.stub) || null);
   // La recherche : chaque mot, sans casse ni accents, dans le titre ou
@@ -133,7 +136,8 @@ export const ChatStore = (() => {
     state.listing = true;
     saved.clear();
     revs.clear();
-    state.conflict = null;
+    state.conflicts = {};
+    failures.clear();
     history.forgetCache();
     // La conversation de l'adresse est lue EN MÊME TEMPS que la première
     // page du menu : elle peut être bien plus loin dans la liste.
@@ -197,98 +201,142 @@ export const ChatStore = (() => {
   // enregistrement sérialise et envoie le document entier). Seules
   // partent les conversations qui ont changé — jamais une conversation
   // incognito, ni une conversation encore vide, ni une conversation en
-  // conflit (state.conflict : l'utilisateur choisit).
+  // conflit (state.conflicts : l'utilisateur choisit).
   const SAVE_MS = 1000, STREAM_SAVE_MS = 5000;
-  let saveTimer = null, running = null, again = false, leaving = false;
+  let saveTimer = null;
+  /** La tournée d'enregistrement en cours. @type {Promise<void> | null} */
+  let running = null;
+  let again = false;                  // demandée pendant une tournée : un tour de plus
+  /** Les envois en vol, par conversation. @type {Map<string, Promise<void>>} */
+  const sending = new Map();
+  /** L'enregistrement refusé, par conversation : retenté à chaque tournée. @type {Map<string, string>} */
+  const failures = new Map();
   // `forced` : une conversation encore vide à enregistrer quand même (saveNow).
   const forced = new Set();
   const kept = (c) => !c.stub && !c.incognito && (c.messages.length || forced.has(c.id));
-  async function persist() {
+  const due = (/** @type {any} */ c) => kept(c) && holds(c) && !state.conflicts[c.id]
+    && saved.get(c.id) !== JSON.stringify(c);
+  // Une tournée à la fois, une conversation après l'autre ; finie quand tout
+  // ce qui avait changé à l'appel est parti.
+  function persist() {
     clearTimeout(saveTimer);
     saveTimer = null;
-    if (running) { again = true; return running; }
-    const keepalive = leaving;
-    leaving = false;
-    running = (async () => {
-      // Une copie : reload (409 task_running) remplace dans state.convs.
-      for (const c of [...toRaw(state.convs)]) {
-        if (!kept(c) || (state.conflict && state.conflict.id === c.id)
-            || saved.get(c.id) === JSON.stringify(c)) continue;
-        try {
-          const r = await history.save(c, { rev: revs.has(c.id) ? revs.get(c.id) : null, keepalive });
-          saved.set(c.id, r.text);
-          if (r.rev !== null) revs.set(c.id, r.rev);
-          state.storageWarning = "";
-        } catch (e) {
-          // Une tâche longue écrit dans la conversation (ui/task_turn.py) :
-          // le changement d'ici n'est pas gardé, la version du proxy revient
-          // — sauf le titre, que le proxy laisse changer.
-          if (e.status === 409 && e.type === "task_running") {
-            const before = saved.has(c.id) ? JSON.parse(saved.get(c.id)) : null;
-            const renamed = before && c.title && c.title !== before.title;
-            const only = renamed && JSON.stringify({ ...toRaw(c), title: before.title }) === saved.get(c.id);
-            try {
-              if (renamed) await history.retitle(c.id, c.title);
-              state.storageWarning = only ? ""
-                : `« ${c.title} » : une tâche longue est en cours, la modification n'est pas gardée.`;
-            } catch (err) {
-              state.storageWarning = "Titre non enregistré : " + err.message;
-            }
-            await reload(c.id);
-          } else if (e.status === 409) state.conflict = { id: c.id, title: c.title };
-          else state.storageWarning = `« ${c.title} » n'est pas enregistrée : ${e.message}`;
+    again = true;
+    running ??= Promise.resolve().then(rounds);
+    return running;
+  }
+  async function rounds() {
+    try {
+      while (again) {
+        again = false;
+        for (const c of toRaw(state.convs).filter(due)) {
+          await sending.get(c.id);
+          if (due(c)) await save(c);
         }
       }
-    })();
-    try { await running; } finally { running = null; }
-    if (again) { again = false; return persist(); }
+    } finally { running = null; }
+  }
+  // La page se ferme : toutes partent ensemble, sans attendre celle qui est
+  // en vol ; si la page reste, une tournée reprend ce qui a changé depuis.
+  function flush() {
+    if (!saveTimer && !running) return;
+    for (const c of toRaw(state.convs).filter(due)) if (!sending.has(c.id)) save(c, true);
+    persist();
+  }
+  const warn = () => { state.storageWarning = [...failures.values()].join(" "); };
+  // L'envoi d'une conversation ; ce qui l'empêche est affiché.
+  function save(/** @type {any} */ c, keepalive = false) {
+    const sent = send(c, keepalive).finally(() => {
+      sending.delete(c.id);
+      warn();
+    });
+    sending.set(c.id, sent);
+    return sent;
+  }
+  async function send(/** @type {any} */ c, /** @type {boolean} */ keepalive) {
+    failures.delete(c.id);
+    try {
+      const r = await history.save(c, { rev: revs.has(c.id) ? revs.get(c.id) : null, keepalive });
+      if (!holds(c)) return;          // supprimée ou relue pendant l'envoi
+      saved.set(c.id, r.text);
+      if (r.rev !== null) revs.set(c.id, r.rev);
+    } catch (e) {
+      if (!holds(c)) return;
+      if (e.status !== 409) failures.set(c.id, `« ${c.title} » n'est pas enregistrée : ${e.message}`);
+      else if (e.type === "task_running") replies.say(c.id, await taken(c));
+      else state.conflicts[c.id] = true;
+    }
+  }
+  // Une tâche longue écrit dans la conversation (ui/task_turn.py) : le
+  // changement d'ici n'est pas gardé, la version du proxy revient — sauf le
+  // titre, que le proxy laisse changer. Une réponse d'ici s'arrête. → ce qui
+  // est perdu, en clair.
+  async function taken(/** @type {any} */ c) {
+    replies.stop(c.id);
+    const lost = [];
+    const before = saved.has(c.id) ? JSON.parse(saved.get(c.id)) : null;
+    const renamed = before && c.title && c.title !== before.title;
+    const only = renamed && JSON.stringify({ ...toRaw(c), title: before.title }) === saved.get(c.id);
+    try {
+      if (renamed) await history.retitle(c.id, c.title);
+      if (!only) lost.push("Une tâche longue est en cours : la modification n'est pas gardée.");
+    } catch (e) {
+      lost.push("Titre non enregistré : " + e.message);
+    }
+    lost.push(await reload(c.id));
+    return lost.filter(Boolean).join(" ");
   }
   // La conversation enregistrée tout de suite, même vide (une tâche longue
   // va y écrire) → sa révision ; l'échec remonte.
   async function saveNow(c) {
     forced.add(c.id);
     try {
-      while (running) await running;
       await persist();
     } finally { forced.delete(c.id); }
     if (saved.get(c.id) !== JSON.stringify(toRaw(c))) {
-      const e = new Error(state.storageWarning || `« ${c.title} » n'est pas enregistrée.`);
-      throw state.conflict?.id === c.id ? Object.assign(e, { type: "conflict" }) : e;
+      const e = new Error(failures.get(c.id) || replies.said(c.id) || `« ${c.title} » n'est pas enregistrée.`);
+      throw state.conflicts[c.id] ? Object.assign(e, { type: "conflict" }) : e;
     }
     return revs.get(c.id);
   }
   function schedule(ms) {
     if (!saveTimer) saveTimer = setTimeout(persist, ms);
   }
-  watch(() => state.convs, () => schedule(state.streaming ? STREAM_SAVE_MS : SAVE_MS), { deep: true });
-  // Le flux fini : la réponse complète part sans attendre le délai du flux.
-  watch(() => state.streaming, (now) => {
-    if (!now && saveTimer) { clearTimeout(saveTimer); saveTimer = null; schedule(300); }
+  watch(() => state.convs, () => schedule(replies.any() ? STREAM_SAVE_MS : SAVE_MS), { deep: true });
+  // Une réponse qui commence (avec sa course, qu'une page rechargée relit)
+  // ou qui finit part sans attendre le délai du flux.
+  watch(() => state.convs.filter((c) => replies.busy(c.id)).map((c) => c.id).join(), () => {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; schedule(300); }
   });
   // La page quittée ou cachée : ce qui reste part tout de suite, en
   // `keepalive` (la requête survit à la fermeture de l'onglet).
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden" && saveTimer) {
-      leaving = true;
-      persist();
-    }
+    if (document.visibilityState === "hidden") flush();
   });
 
-  // Le CONFLIT (state.conflict) : la conversation a été enregistrée
-  // ailleurs depuis qu'elle a été lue ici. `reload` reprend la version du
-  // proxy (les changements de cet onglet sont perdus), `overwrite`
-  // enregistre celle-ci par-dessus.
+  // Les CONFLITS (state.conflicts) : une conversation enregistrée ailleurs
+  // depuis qu'elle a été lue ici. Celui à trancher : la conversation
+  // affichée d'abord. `reload` reprend la version du proxy (les changements
+  // de cet onglet sont perdus), `overwrite` enregistre celle-ci par-dessus.
+  const conflict = computed(() => {
+    const c = [state.currentId, ...Object.keys(state.conflicts)].filter((id) => state.conflicts[id])
+      .map((id) => state.convs.find((x) => x.id === id)).find(Boolean);
+    return c ? { id: c.id, title: c.title } : null;
+  });
   async function resolveConflict(choice) {
-    const k = state.conflict;
-    if (!k || state.streaming) return;
+    const k = conflict.value;
+    if (!k || replies.busy(k.id)) return;
     if (choice === "overwrite") {
       revs.delete(k.id);              // sans révision : pas de contrôle
-      state.conflict = null;
+      delete state.conflicts[k.id];
       return persist();
     }
-    if (await reload(k.id)) state.conflict = null;
+    const unread = await reload(k.id);
+    if (unread) state.storageWarning = unread;
+    else delete state.conflicts[k.id];
   }
-  // La version du proxy d'une conversation, à la place de celle d'ici.
+  // La version du proxy d'une conversation, à la place de celle d'ici → ce
+  // qui l'a empêché, «» sinon.
   async function reload(id) {
     try {
       const doc = await history.one(id);
@@ -296,14 +344,14 @@ export const ChatStore = (() => {
       if (!doc) {                   // supprimée : la conversation affichée reste (comme sync)
         if (i >= 0 && id !== state.currentId) state.convs.splice(i, 1);
         saved.delete(id); revs.delete(id);
-        return true;
+        return "";
       }
-      if (i >= 0) state.convs.splice(i, 1, { ...doc, stub: true });   // remplacé par adopt
+      if (i < 0) return "";         // supprimée d'ici pendant la lecture
+      state.convs.splice(i, 1, { ...doc, stub: true });   // remplacé par adopt
       adopt(doc);
-      return true;
+      return "";
     } catch (e) {
-      state.storageWarning = "Conversation non relue : " + e.message;
-      return false;
+      return "Conversation non relue : " + e.message;
     }
   }
 
@@ -311,10 +359,11 @@ export const ChatStore = (() => {
   // webhook, webhook_turn.py ; un autre appareil) : la première page du
   // menu relue — une conversation nouvelle y entre, une conversation
   // ouverte dont le proxy tient une révision plus récente est relue, si
-  // rien d'ici n'attend d'être enregistré. Jamais pendant une réponse.
+  // rien d'ici n'attend d'être enregistré. Jamais celle où une réponse
+  // s'écrit ici.
   let syncing = false;
   async function sync() {
-    if (syncing || !state.key || state.listing || state.streaming || running) return;
+    if (syncing || !state.key || state.listing || running || sending.size) return;
     syncing = true;
     const key = state.key;
     try {
@@ -324,10 +373,11 @@ export const ChatStore = (() => {
       state.total = page.total;
       for (const s of page.list) {
         const c = state.convs.find((x) => x.id === s.id);
-        if (!c || c.stub || state.streaming || !revs.has(c.id) || !(s.rev > revs.get(c.id))) continue;
-        if (saved.get(c.id) !== JSON.stringify(toRaw(c)) || (state.conflict && state.conflict.id === c.id)) continue;
+        if (!c || c.stub || replies.busy(c.id) || !revs.has(c.id) || !(s.rev > revs.get(c.id))) continue;
+        if (saved.get(c.id) !== JSON.stringify(toRaw(c)) || state.conflicts[c.id]) continue;
         const doc = await history.one(c.id);
-        if (state.key !== key || state.streaming || saved.get(c.id) !== JSON.stringify(toRaw(c))) return;
+        if (state.key !== key) return;
+        if (replies.busy(c.id) || saved.get(c.id) !== JSON.stringify(toRaw(c))) continue;
         // Une réponse qu'un AUTRE onglet est en train d'écrire (ni finie, ni
         // menée par le proxy) : pas adoptée à mi-flux — prepare la croirait
         // interrompue. Elle le sera à sa révision suivante.
@@ -344,7 +394,6 @@ export const ChatStore = (() => {
   }
 
   function newConv(incognito = false) {
-    if (state.streaming) return;
     // Une conversation vide (du même genre) est réutilisée plutôt que
     // dupliquée.
     const empty = state.convs.find((c) => !c.stub && !c.messages.length && !!c.incognito === incognito);
@@ -371,18 +420,24 @@ export const ChatStore = (() => {
     state.currentId = conv.id;
   }
 
-  // Une conversation incognito qu'on quitte disparaît, et ce que ses
-  // outils gardaient pour elle (un réveil programmé…).
+  // Une conversation incognito qu'on quitte disparaît, avec sa réponse en
+  // cours et ce que ses outils gardaient pour elle (un réveil programmé…).
   watch(() => state.currentId, (now, was) => {
+    if (now) replies.seen(now);
     const left = state.convs.find((c) => c.id === was);
     if (left && left.incognito && now !== was) {
       state.convs = state.convs.filter((c) => c.id !== was);
-      forgetTools(was);
+      forget(was);
     }
   });
 
+  // Une conversation qui n'est plus là : sa réponse, ce que ses outils gardaient.
+  function forget(id) {
+    replies.forget(id);
+    forgetTools(id);
+  }
+
   function select(id) {
-    if (state.streaming && id !== state.currentId) return;
     state.currentId = id;
     state.confirming = null;
   }
@@ -399,14 +454,15 @@ export const ChatStore = (() => {
     if (state.confirming !== id) { state.confirming = id; return; }
     const gone = state.convs.find((c) => c.id === id);
     state.convs = state.convs.filter((c) => c.id !== id);
-    forgetTools(id);                 // ce que les outils gardaient pour elle (la base SQL…)
-    if (state.conflict && state.conflict.id === id) state.conflict = null;
+    forget(id);
+    delete state.conflicts[id];
     revs.delete(id);
-    if (gone && !gone.incognito && (gone.stub || saved.has(id))) {
+    if (failures.delete(id)) warn();
+    if (gone && !gone.incognito && (gone.stub || saved.has(id) || sending.has(id))) {
+      if (gone.stub || saved.has(id)) state.total = Math.max(0, state.total - 1);
       saved.delete(id);
-      state.total = Math.max(0, state.total - 1);
       // Après un enregistrement en cours, qui la recréerait.
-      Promise.resolve(running).then(() => history.drop(id)).catch((e) => {
+      Promise.resolve(sending.get(id)).then(() => history.drop(id)).catch((e) => {
         state.storageWarning = "Suppression non enregistrée : " + e.message;
       });
     }
@@ -460,7 +516,7 @@ export const ChatStore = (() => {
   }
 
 
-  return { state, sorted, filtered, current, pending, count, open, loadMore, fetchCurrent, full,
+  return { state, sorted, filtered, current, pending, conflict, holds, count, open, loadMore, fetchCurrent, full,
            newConv, persist, saveNow, reload, resolveConflict, sync, select, want, remove, startRename, endRename, exportMd, when, uid,
            setDefaults(fn) { defaults = fn; }, setPrepare(fn) { prepare = fn; } };
 })();

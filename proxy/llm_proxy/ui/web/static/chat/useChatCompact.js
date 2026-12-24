@@ -7,6 +7,8 @@ import { useLocalStorage } from "@vueuse/core";
 import { ask } from "./ask.js";
 import { num } from "../lib/format.js";
 import * as Compact from "./compact.js";
+import * as replies from "./replies.js";
+import { ChatStore } from "./store.js";
 import { history } from "./api.js";
 import { call } from "../lib/http.js";
 
@@ -17,7 +19,7 @@ const COMMANDS = [{
 
 export function useChatCompact({
   current, genMode, modelEntry, requested, streaming, status, draft,
-  input, uid, startRun, clearController, respond, onUnauthorized, commands = [],
+  input, uid, respond, onUnauthorized, commands = [],
 }) {
   const autoCompact = useLocalStorage("llm-proxy-auto-compact", true);
   const ctxOpen = ref(false);
@@ -61,11 +63,17 @@ export function useChatCompact({
   const tooLong = (m) => Compact.tooLong(m.error);
 
   async function compact(conv, focus = "", auto = false, upto = conv.messages.length) {
-    if (streaming.value) return false;
+    if (replies.busy(conv.id)) return false;
+    // Une carte agit : sa réponse doit pouvoir reprendre la conversation.
+    const last = conv.messages[conv.messages.length - 1];
+    if (last && last.waiting && last.waiting.busy) {
+      replies.say(conv.id, "Une carte est en cours : résumer après.");
+      return false;
+    }
     const from = Compact.start(conv, upto);
     const covered = conv.messages.slice(from, upto).filter((m) => m.role !== "summary").length;
     if (!conv.messages.slice(from, upto).some((m) => m.role === "assistant")) {
-      status.value = "Rien à résumer depuis le dernier résumé.";
+      replies.say(conv.id, "Rien à résumer depuis le dernier résumé.");
       return false;
     }
     const before = Compact.occupancy({ ...conv, messages: conv.messages.slice(0, upto) }, contextMax(conv)).tokens;
@@ -75,7 +83,7 @@ export function useChatCompact({
       running: true, auto, focus, covered, before,
     });
     const s = conv.messages[upto];
-    const ctrl = startRun(auto ? "Contexte presque plein : résumé de la conversation…" : "Résumé de la conversation…");
+    const ctrl = replies.begin(conv.id, auto ? "Contexte presque plein : résumé de la conversation…" : "Résumé de la conversation…");
     try {
       // La demande de résumé, fabriquée par le proxy (ui/compaction.py) ;
       // `light` : l'échange allégé, quand le contexte déborde déjà.
@@ -104,7 +112,7 @@ export function useChatCompact({
       } catch (e) {
         if (e.name === "AbortError" || !Compact.tooLong(e.message)) throw e;
         s.light = true;
-        status.value = "Contexte trop long pour le résumer tel quel : résumé d'une version allégée…";
+        replies.say(conv.id, "Contexte trop long pour le résumer tel quel : résumé d'une version allégée…");
         await once(await built(true));
       }
       s.content = (s.content || "").trim();
@@ -115,16 +123,16 @@ export function useChatCompact({
       s.running = false;
       s.reasoning = "";
       s.duration = (Date.now() - s.started) / 1000;
-      streaming.value = false;
-      clearController();
+      replies.end(conv.id);
       conv.updated = Date.now();
     }
+    if (!ChatStore.holds(conv)) return false;       // supprimée ou quittée entre-temps
     if (s.error) {
       conv.messages.splice(conv.messages.indexOf(s), 1);
-      status.value = "Résumé impossible : " + s.error + (auto ? " — l'historique part en entier." : ".");
+      replies.say(conv.id, "Résumé impossible : " + s.error + (auto ? " — l'historique part en entier." : "."));
       return false;
     }
-    status.value = "";
+    replies.say(conv.id, "");
     return true;
   }
 

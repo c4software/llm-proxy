@@ -9,9 +9,10 @@ import * as asr from "./voice/transcribe.js";
 import { useRecorder } from "./voice/recorder.js";
 import { presetVoices, language as voiceLanguage } from "./voice/proxy.js";
 import { clones as voiceClones, load as loadClones } from "./voice/clones.js";
+import * as replies from "./replies.js";
 import { tooBig } from "./attachments.js";
 
-export function useChatVoice({ current, pending, status, voiceMode, voiceOf, asrMode, uid, startRun, done, assetMax }) {
+export function useChatVoice({ current, pending, status, voiceMode, voiceOf, asrMode, uid, done, assetMax }) {
   const voiceName = voice.label;
   const voiceSupported = voice.supported;
   const playing = computed(() => ({
@@ -21,16 +22,18 @@ export function useChatVoice({ current, pending, status, voiceMode, voiceOf, asr
 
   function listen(m) {
     if (playing.value.id === m.id) { voice.stop(); return; }
+    const id = current.value.id;
     voice.speak("msg:" + m.id, voice.speakable(m.final || m.content),
                 { incognito: !!(current.value && current.value.incognito) })
-      .catch((e) => { status.value = "Écoute : " + e.message; });
+      .catch((e) => replies.say(id, "Écoute : " + e.message));
   }
   onUnmounted(() => { if (voice.state.id.startsWith("msg:")) voice.stop(); });
 
   const presets = reactive({});
   watch(() => current.value && voiceMode.value === "custom" && current.value.model, async (m) => {
     if (!m || presets[m]) return;
-    try { presets[m] = await presetVoices(m); } catch (e) { status.value = "Voix : " + e.message; }
+    const id = current.value.id;
+    try { presets[m] = await presetVoices(m); } catch (e) { replies.say(id, "Voix : " + e.message); }
   }, { immediate: true });
   watch(voiceMode, (r) => { if (r === "clone") loadClones(); }, { immediate: true });
 
@@ -73,7 +76,7 @@ export function useChatVoice({ current, pending, status, voiceMode, voiceOf, asr
     conv.messages.push(msg);
     conv.updated = Date.now();
     const live = conv.messages[conv.messages.length - 1];
-    const ctrl = startRun();
+    const ctrl = replies.begin(conv.id);
     try {
       if (!ask || !ask.content.trim()) throw new Error("Écrire le texte à lire.");
       const clone = voiceClones.value.find((v) => v.id === conv.voiceClone);
@@ -101,7 +104,7 @@ export function useChatVoice({ current, pending, status, voiceMode, voiceOf, asr
     conv.messages.push(msg);
     conv.updated = Date.now();
     const live = conv.messages[conv.messages.length - 1];
-    const ctrl = startRun();
+    const ctrl = replies.begin(conv.id);
     try {
       const sources = ((ask && ask.attachments) || []).filter((a) => a.kind === "audio" && a.data);
       const blobs = [];
