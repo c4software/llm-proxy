@@ -20,7 +20,7 @@ ne peut pas les déclencher.
   POST   /ui/assets                 garde une image ou un audio : {conversation, name,
                                     data (data URL)} → {id, url, type, size} ;
                                     `produced: true` : un fichier produit par
-                                    un outil de la page, de tout type
+                                    un outil de la page, ou joint, de tout type
   GET    /ui/assets/{id}            le rend : en ligne une image ou un audio,
                                     en téléchargement le reste
 """

@@ -6,6 +6,7 @@
     history(conv, upto, guidance)  l'échange, que le PROXY met en messages
                                    (ui/chat_history.py : x_history,
                                    /ui/chat/messages, /ui/chat/compact)
+    takesFiles(specs)              un de ces outils prend-il des fichiers ?
     requestTools(conv, ctx, o)     les outils d'une requête : hébergés, de
                                    la page, leurs consignes, leur état
 
@@ -21,6 +22,10 @@ import * as tools from "./tools/index.js";
 const SENT = ["role", "content", "state", "attachments", "wakeup", "reminder", "task",
               "steps", "final", "running", "error"];
 
+/** Une pièce jointe telle qu'elle part : un fichier (`file`) sans ses
+ * octets, que le proxy ne lit pas. @param {any} a */
+const sent = (a) => (a.kind === "file" ? { kind: a.kind, name: a.name, size: a.size } : a);
+
 /** L'échange jusqu'au message `upto` (exclu) et les tours d'outils déjà
  * faits de la réponse `upto`, pour le proxy (chat_history.from_page) :
  * la conversation, même jamais gardée (incognito), réduite à ce qu'il
@@ -28,11 +33,19 @@ const SENT = ["role", "content", "state", "attachments", "wakeup", "reminder", "
  * @param {any} conv @param {number} upto @param {string} [guidance] */
 export function history(conv, upto, guidance = "") {
   const messages = conv.messages.slice(0, upto + 1).map((/** @type {any} */ m) =>
-    Object.fromEntries(SENT.filter((k) => m[k] !== undefined).map((k) => [k, m[k]])));
+    Object.fromEntries(SENT.filter((k) => m[k] !== undefined)
+      .map((k) => [k, k === "attachments" && m[k] ? m[k].map(sent) : m[k]])));
   return { conversation: { system: conv.system || "", temperature: conv.temperature,
                            reasoning: conv.reasoning, messages },
            upto, guidance };
 }
+
+/** Un de ces outils (leurs déclarations) prend-il des fichiers par leur nom
+ * (dossier ouvert, pièces jointes) ? @param {any[]} specs */
+export const takesFiles = (specs) => specs.some((t) => {
+  const { files } = t.function.parameters.properties || {};
+  return !!files && !!files.items && files.items.type === "string";
+});
 
 /** Les outils d'une requête. Incognito : rien de persistant, donc pas
  * l'outil `memory` ; ce que le modèle ne sait pas faire (`caps`) n'est pas

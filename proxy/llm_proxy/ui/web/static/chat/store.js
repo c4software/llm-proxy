@@ -445,7 +445,7 @@ export const ChatStore = (() => {
           out.push(`![${a.name}](${url})`, "");
         }
         else if (a.kind === "text") { const f = fence(a.data); out.push(`\`${a.name}\``, "", f, a.data, f, ""); }
-        else out.push(`*(${a.name} : image absente)*`, "");
+        else out.push(`*(${a.name} : ${a.kind === "image" ? "image absente" : "fichier joint"})*`, "");
       }
       if (m.content) out.push(m.content, "");
       if (m.error) out.push(`> Erreur : ${m.error}`, "");

@@ -77,6 +77,7 @@ export function tabular(name, bytes) {
   }
 
   const ext = (name.match(/\.([^./]+)$/) || [])[1]?.toLowerCase() || "";
+  if (bytes.includes(0)) throw new Error("ce n'est pas un fichier texte (CSV, TSV, JSON) ; un tableur se lit avec run_shell (pandas)");
   const text = new TextDecoder().decode(bytes);
   const { columns, rows, comma } = ext === "json" ? json(text, false)
     : ext === "jsonl" || ext === "ndjson" ? json(text, true) : csv(text);

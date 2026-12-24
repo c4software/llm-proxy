@@ -3,8 +3,8 @@
   Les FICHIERS des bacs, côté page.
 
   En entrée (`files` d'un outil) : des chemins du dossier ouvert, ou des
-  noms de pièces jointes texte du fil — lus ici, passés au bac en octets.
-  Leurs données ne partent pas au modèle.
+  noms de pièces jointes du fil — lus ici, passés au bac en octets. Leurs
+  données ne partent pas au modèle.
 
   En sortie : ce que le code a produit, rendu sous la réponse.
     texte (csv, json, svg, md…)   un fichier à télécharger (save_file)
@@ -18,7 +18,8 @@
                                   PNG joint au résultat comme une image
 */
 import { saveFile, saveBytes } from "../page/save.js";
-import { dataUrl } from "../../../lib/files.js";
+import { dataBytes, dataUrl } from "../../../lib/files.js";
+import { dataUrl as keptUrl, ownImage as own } from "../../history.js";
 
 const MAX_FILE = 100e6;              // octets d'un fichier lu
 const MAX_FILES = 20;
@@ -48,8 +49,13 @@ export function paths(args) {
   return v.map(clean).filter(Boolean);
 }
 
+// Le nom d'une pièce jointe tel que le modèle le lit (chat_history.py : « " »
+// y devient « ' »), accents composés.
+const named = (name) => String(name).replaceAll('"', "'").normalize("NFC");
+
 // Les octets d'un fichier nommé par le modèle : le dossier ouvert d'abord,
-// puis la pièce jointe texte la plus récente de ce nom.
+// puis la pièce jointe la plus récente de ce nom (dans la page, ou gardée
+// par le proxy ; jamais une adresse d'un autre site).
 async function bytesOf(ctx, path) {
   const ws = ctx.ws;
   if (ws && ws.files.has(path)) {
@@ -57,11 +63,11 @@ async function bytesOf(ctx, path) {
     if (file.size > MAX_FILE) throw new Error(`plus de ${MAX_FILE / 1e6} Mo`);
     return new Uint8Array(await file.arrayBuffer());
   }
-  const base = path.split("/").pop();
+  const wanted = [path, path.split("/").pop()].map(named);
   const msgs = (ctx.conv && ctx.conv.messages) || [];
   for (let i = msgs.length - 1; i >= 0; i--) {
-    const a = (msgs[i].attachments || []).find((x) => x.kind === "text" && (x.name === path || x.name === base));
-    if (a) return new TextEncoder().encode(a.data);
+    const a = (msgs[i].attachments || []).find((x) => (x.kind === "text" || own(x.data)) && wanted.includes(named(x.name)));
+    if (a) return a.kind === "text" ? new TextEncoder().encode(a.data) : dataBytes(await keptUrl(a.data));
   }
   throw new Error(ws ? `introuvable dans le dossier « ${ws.name} » ni dans les pièces jointes`
     : "introuvable dans les pièces jointes (et aucun dossier n'est ouvert)");

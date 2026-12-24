@@ -250,7 +250,14 @@ coller) :
   que le modèle peut les lire.
 - Les fichiers texte (256 Ko au plus) sont joints entre balises
   `<file name="…">`.
-- Les autres types de fichiers sont refusés.
+- Tout autre fichier (tableur, PDF, archive, autre format d'image, texte
+  plus long) est joint **sans son contenu**, dans la borne
+  `[ui].asset_max_bytes` : le modèle en reçoit le nom et la taille, et le
+  donne à ses outils du navigateur (`files` : [Linux](linux.md), SQL,
+  JavaScript…). La page signale si aucun outil coché ne peut l'ouvrir. Le
+  fichier est gardé par le proxy avec la conversation, comme les images ; en
+  incognito, il reste dans l'onglet.
+- Un fichier vide est refusé.
 
 *Joindre → Dossier…* ouvre un [dossier](#dossier-ouvert).
 

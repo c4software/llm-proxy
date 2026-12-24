@@ -344,9 +344,9 @@ TypeScript), la **vérification de types TypeScript**, **PHP**, **SQL**
 ### Fichiers fournis, fichiers produits
 
 Le paramètre `files` désigne des chemins du **dossier ouvert** (*Joindre →
-Dossier…*) ou des noms de **pièces jointes** texte du fil. La page lit ces
-fichiers et les transmet au bac ; leur contenu n'est pas envoyé au modèle,
-qui ne reçoit que les données renvoyées par le code.
+Dossier…*) ou des noms de **pièces jointes** du fil, de tout type. La page
+lit ces fichiers et les transmet au bac ; leur contenu n'est pas envoyé au
+modèle, qui ne reçoit que les données renvoyées par le code.
 
 Les fichiers produits par le code sont joints sous la réponse :
 

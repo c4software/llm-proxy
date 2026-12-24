@@ -352,7 +352,7 @@ def add_asset(owner: str, cid: str, name: str, data: bytes,
     """Garde une image (ou l'audio d'une réponse lue à voix haute) de la
     conversation `cid` (qui peut ne pas encore exister : le document suit)
     → {id, url, type, size}. `produced` : un fichier produit par un outil,
-    de tout type ; ni image ni audio, il est gardé en
+    ou joint pour eux, de tout type ; ni image ni audio, il est gardé en
     application/octet-stream."""
     _check_id(cid)
     kind = files.sniff(data) or files.sniff_audio(data)

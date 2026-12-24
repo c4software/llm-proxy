@@ -342,6 +342,7 @@ body:has(> #app:not([v-cloak])) > .boot { display: none; }
   border: 1px solid var(--line); border-radius: 4px; padding: 1px 3px;
 }
 .msg.user .chip { padding-right: 8px; }
+a.chip { color: inherit; text-decoration: none; }
 .chip img { width: 26px; height: 26px; object-fit: cover; border-radius: 4px; }
 
 @media (max-width: 760px) {

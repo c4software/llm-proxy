@@ -34,7 +34,8 @@ def page(messages, upto=None, guidance="", **conv) -> dict:
 
 def test_les_cas_de_l_historique():
     """Prompt système, état joint quand il change, réponse en erreur non
-    rejouée, pièces jointes, résumé, réveil, rappel, image générée."""
+    rejouée, pièces jointes, fichier joint sans ses octets, résumé, réveil,
+    rappel, image générée."""
     for c in CASES["cases"]:
         assert chat_history.messages(A, c["conv"], c["upto"]) == c["expected"], c["name"]
 

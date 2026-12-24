@@ -263,6 +263,38 @@
      "content": "c"
     }
    ]
+  },
+  {
+   "name": "un fichier joint : son nom et sa taille, jamais ses octets",
+   "conv": {
+    "system": "",
+    "messages": [
+     {
+      "role": "user",
+      "content": "total ?",
+      "attachments": [
+       {
+        "kind": "file",
+        "name": "ventes \"T1\".xlsx",
+        "size": 48213,
+        "data": "data:application/octet-stream;base64,UEsDBA=="
+       },
+       {
+        "kind": "file",
+        "name": "sans-taille.bin",
+        "data": "/ui/assets/abc"
+       }
+      ]
+     }
+    ]
+   },
+   "upto": 1,
+   "expected": [
+    {
+     "role": "user",
+     "content": "total ?\n\n<file name=\"ventes 'T1'.xlsx\" bytes=\"48213\">\n(attached, content not shown: to open it, pass its name in `files` of a tool that takes files, such as run_shell or run_sql)\n</file>\n\n<file name=\"sans-taille.bin\" bytes=\"?\">\n(attached, content not shown: to open it, pass its name in `files` of a tool that takes files, such as run_shell or run_sql)\n</file>"
+    }
+   ]
   }
  ],
  "options": [

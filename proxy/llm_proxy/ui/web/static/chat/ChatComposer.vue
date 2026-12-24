@@ -26,6 +26,7 @@ export default {
     status: { type: String, default: "" },
     blind: { type: Boolean, default: false },
     unsent: { type: Boolean, default: false },
+    unopened: { type: String, default: "" },
     imageMode: { type: Boolean, default: false },
     voiceMode: { type: String, default: "" },
     asrMode: { type: Boolean, default: false },
@@ -146,7 +147,7 @@ export default {
           <span class="lbl">Joindre</span></button>
         <div class="menu" role="menu" v-show="attachOpen" @click="$emit('update:attachOpen', false)">
           <button type="button" role="menuitem" @click="$emit('pick-files')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l3 3v15H6z"/></svg>
-            <span>Fichiers…<small>{{ asrMode ? "audios : transcrits" : "images, textes : joints au message" }}</small></span></button>
+            <span>Fichiers…<small>{{ asrMode ? "audios : transcrits" : "images et textes lus par le modèle ; tableurs, PDF… ouverts par ses outils" }}</small></span></button>
           <button type="button" role="menuitem" v-if="caps.folder && canPick" @click.stop="$emit('pick-folder')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
             <span>Dossier…<small>le modèle le parcourt, lit ce qu'il lui faut, propose des écritures</small></span></button>
           <button type="button" role="menuitem" v-else-if="caps.folder" @click="$emit('pick-folder-files')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
@@ -293,11 +294,12 @@ export default {
               : "fenêtre de ce modèle inconnue : jamais automatique" }}</small></span></label>
         </div>
       </div>
-      <span class="status" :class="{ warn: (blind || unsent) && !status }">{{ status
+      <span class="status" :class="{ warn: (blind || unsent || unopened) && !status }">{{ status
         || (unsent && voiceMode ? "les pièces jointes ne sont pas lues"
           : unsent && asrMode ? "seuls les audios sont transcrits"
           : unsent && !imageMode ? "l'audio n'est lu que par un modèle de transcription"
           : unsent ? "seule la première image est envoyée (à retoucher)"
+          : unopened ? unopened
         : blind ? "ce modèle ne lit peut-être pas les images" : "") }}</span>
       <button type="submit" class="btn ico-btn send" :class="{ ghost: streaming }" :disabled="!canSend"
               :title="streaming ? 'Mettre en file' : 'Envoyer'">

@@ -590,7 +590,7 @@ aussi).
 | `chat_max_rounds` | `50` | Tours d'outils au plus par réponse du chat de la page, et questions à l'utilisateur au plus ; au-delà, la page arrête la réponse. 1 au moins. Modifiable dans *Configuration → Proxy*, section *Avancé* |
 | `conversations_database` | `"conversations.db"` | Base SQLite de l'historique du chat (conversations et images, par compte). Relatif = à côté de `config.toml` |
 | `conversation_max_bytes` | `20000000` | Taille maximale d'une conversation (texte, artifacts, fichiers produits) |
-| `asset_max_bytes` | `20000000` | Taille maximale d'une image, d'un audio ou d'un fichier produit gardé |
+| `asset_max_bytes` | `20000000` | Taille maximale d'une image, d'un audio, d'un fichier joint ou produit |
 | `history_max_bytes` | `2000000000` | Taille maximale de tout l'historique d'un compte |
 
 ## `[music]`

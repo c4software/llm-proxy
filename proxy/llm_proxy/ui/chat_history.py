@@ -69,9 +69,10 @@ def _image_url(owner: str, url) -> str | None:
 
 def content(owner: str, m: dict, state: str = "", images: bool = True):
     """Un message de l'utilisateur : texte seul, ou parties (texte,
-    images). Un réveil (`wakeup`, envoyé par la page), un rappel
-    (`reminder`) et un tour de tâche longue (`task`), menés par le proxy,
-    sont marqués comme tels."""
+    images). Un fichier joint que le message ne porte pas (`file` : tableur,
+    PDF, texte long) : son nom et sa taille. Un réveil (`wakeup`, envoyé par
+    la page), un rappel (`reminder`) et un tour de tâche longue (`task`),
+    menés par le proxy, sont marqués comme tels."""
     attachments = m.get("attachments") or []
     if m.get("wakeup"):
         text = prompts.text("messages.wakeup", reason=m["wakeup"].get("reason") or "",
@@ -85,9 +86,13 @@ def content(owner: str, m: dict, state: str = "", images: bool = True):
     else:
         text = m.get("content") or ""
     for f in attachments:
+        name = str(f.get("name") or "").replace('"', "'")
         if f.get("kind") == "text":
-            name = str(f.get("name") or "").replace('"', "'")
             text += f'\n\n<file name="{name}">\n{f.get("data") or ""}\n</file>'
+        elif f.get("kind") == "file":
+            size = f.get("size")
+            text += "\n\n" + prompts.text("messages.file", name=name,
+                                          size=str(size) if isinstance(size, int) else "?")
     if state:
         text += "\n\n" + prompts.text("messages.state", state=state)
     urls = [u for a in attachments if a.get("kind") == "image" and a.get("data") and images

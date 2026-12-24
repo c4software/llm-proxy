@@ -1,7 +1,7 @@
 // @ts-check
 /*
   Copier et télécharger un texte produit par la page ; des octets en data
-  URL (dataUrl).
+  URL (dataUrl), et l'inverse (dataBytes).
 */
 import * as Vue from "vue";
 import { useClipboard } from "@vueuse/core";
@@ -42,4 +42,12 @@ export async function dataUrl(data, type) {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return `data:${type};base64,${btoa(binary)}`;
+}
+
+/** Les octets d'une data URL en base64. @param {string} url @returns {Uint8Array} */
+export function dataBytes(url) {
+  const binary = atob(url.slice(url.indexOf(",") + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }

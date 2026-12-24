@@ -159,7 +159,7 @@ export function breakdown(conv, total, extra = {}) {
     if (isSummary(m)) continue;
     for (const a of m.attachments || []) {
       if (a.kind === "text") n.messages += (a.data || "").length;
-      else n.images += imageChars();
+      else if (a.kind === "image") n.images += imageChars();
     }
     if ((m.steps || []).length) {
       // Ce qui part d'une réponse à outils : ses tours, puis son dernier texte.

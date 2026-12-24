@@ -305,7 +305,49 @@ withScreen("guidage : la fin d'une réponse est dite telle qu'elle est (bloqué,
   }
 });
 
-// ── les fichiers produits par un bac (sandbox/files.js) ─────────────────
+// ── les fichiers donnés à un bac, et ceux qu'il produit (sandbox/files.js) ──
+
+test("inputs : toute pièce jointe arrive au bac, octets intacts, qu'elle soit dans la page ou chez le proxy", async () => {
+  const { inputs } = await import("../../llm_proxy/ui/web/static/chat/tools/sandbox/files.js");
+  const real = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(url);
+    return url === "/ui/assets/a1" ? { ok: true, status: 200, blob: async () => new Blob([new Uint8Array([9, 0, 255])]) }
+      : { ok: false, status: 404 };
+  };
+  const conv = { id: "c1", messages: [
+    { role: "user", attachments: [{ kind: "file", name: "a.xlsx", data: "data:application/octet-stream;base64,AAA=" },
+                                  { kind: "text", name: "n.txt", data: "é" }, { kind: "text", name: "vide.txt", data: "" }] },
+    { role: "user", attachments: [{ kind: "file", name: "a.xlsx", data: "data:application/octet-stream;base64,UEsA/w==" },
+                                  { kind: "file", name: "garde.pdf", data: "/ui/assets/a1" },
+                                  { kind: "file", name: "efface.pdf", data: "/ui/assets/a2" },
+                                  { kind: "image", name: "ailleurs.png", data: "https://exemple.fr/x.png" },
+                                  { kind: "text", name: 'ventes "T1".csv', data: "1" },
+                                  { kind: "text", name: "e\u0301te\u0301.csv", data: "2" },
+                                  { kind: "image", name: "p.png", data: "data:image/png;base64,iVBO" }] }] };
+  try {
+    const got = await inputs({ conv }, ["a.xlsx", "n.txt", "vide.txt", "garde.pdf", "p.png"]);
+    assert.deepEqual(got.map((f) => [f.name, [...f.bytes]]), [
+      ["a.xlsx", [0x50, 0x4b, 0, 255]], ["n.txt", [0xc3, 0xa9]], ["vide.txt", []], ["garde.pdf", [9, 0, 255]],
+      ["p.png", [0x89, 0x50, 0x4e]]], "la plus récente de ce nom");
+    // Le nom tel que le modèle le lit dans son message (« " » → « ' »), et accents composés.
+    const named = await inputs({ conv }, ["ventes 'T1'.csv", "\u00e9t\u00e9.csv"]);
+    assert.deepEqual(named.map((f) => String.fromCharCode(...f.bytes)), ["1", "2"]);
+    for (const name of ["efface.pdf", "absent.pdf", "ailleurs.png"]) {
+      await assert.rejects(inputs({ conv }, [name]), new RegExp(`^Error: fichier « ${name} » : `), name);
+    }
+    assert.ok(asked.every((u) => u.startsWith("/ui/assets/")), "aucune requête vers un autre site");
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("run_sql refuse un classeur au lieu d'en faire une table illisible", async () => {
+  const { tabular } = await import("../../llm_proxy/ui/web/static/chat/tools/sandbox/tables.js");
+  assert.throws(() => tabular("ventes.xlsx", new Uint8Array([0x50, 0x4b, 3, 4, 0, 10, 65, 10])), /pas un fichier texte/);
+  assert.deepEqual(tabular("v.csv", new TextEncoder().encode("a;b\n1;2")).rows, [[1, 2]]);
+});
 
 test("deliver : un fichier binaire part au proxy et se télécharge ; en incognito il reste dans l'onglet", async () => {
   const { deliver } = await import("../../llm_proxy/ui/web/static/chat/tools/sandbox/files.js");

@@ -14,14 +14,15 @@
     retitle(id, t)   le titre seul (permis pendant une tâche longue) → rev
     drop(id)         supprime (images comprises)
 
-  Les IMAGES (jointes, générées) et l'AUDIO (réponse d'un modèle de
-  voix, voice/speech.js) partent à part (/ui/assets) : le
+  Les IMAGES (jointes, générées), l'AUDIO (réponse d'un modèle de
+  voix, voice/speech.js) et les FICHIERS joints partent à part (/ui/assets) : le
   document n'en garde que l'adresse, /ui/assets/<id>. Ce qui part au
   modèle, le proxy le reprend dans la base du compte
   (ui/chat_history.py) ; la retouche, en data URL (dataUrl).
   Une conversation incognito n'est jamais envoyée.
 */
 import { call } from "../lib/http.js";
+import { dataUrl as encode } from "../lib/files.js";
 
 const ASSET = "/ui/assets/";
 const isAsset = (url) => typeof url === "string" && url.startsWith(ASSET);
@@ -50,6 +51,7 @@ export async function search(q) {
   return Array.isArray(r && r.data) ? r.data : [];
 }
 
+const KEPT = new Set(["image", "audio", "file"]);   // gardés à part du document
 // Les images encore en data URL rejoignent le proxy ; leur adresse
 // remplace la donnée DANS la conversation (elle s'affiche à l'identique).
 // Une même image (jointe à la réponse ET rendue par l'outil qui l'a
@@ -58,16 +60,18 @@ async function upload(conv) {
   const sent = new Map();            // data URL → adresse
   const put = async (data, name) => {
     if (!sent.has(data)) {
-      const r = await call("POST", "/ui/assets", { conversation: conv.id, name, data });
+      // De tout type : une image que le proxy ne reconnaît pas se garde comme
+      // un fichier, au lieu de bloquer l'enregistrement de la conversation.
+      const r = await call("POST", "/ui/assets", { conversation: conv.id, name, data, produced: true });
       remember(r.url, data);
       sent.set(data, r.url);
     }
     return sent.get(data);
   };
   const isData = (v) => typeof v === "string" && v.startsWith("data:");
-  for (const m of conv.messages || []) {
+  for (const m of [...(conv.messages || []), ...(conv.queue || [])]) {
     for (const a of m.attachments || []) {
-      if ((a.kind !== "image" && a.kind !== "audio") || !isData(a.data)) continue;
+      if (!KEPT.has(a.kind) || !isData(a.data)) continue;
       const data = a.data;
       const url = await put(data, a.name);
       if (a.data === data) a.data = url;
@@ -82,6 +86,11 @@ async function upload(conv) {
     }
   }
 }
+
+/** Des pièces jointes à reprendre dans la saisie, avec leurs octets : le
+ * proxy efface celles que la conversation ne cite plus. @param {any[]} list */
+export const withBytes = (list) => Promise.all((list || []).map(async (a) => (
+  KEPT.has(a.kind) ? { ...a, data: await dataUrl(a.data) } : a)));
 
 // Sérialisé UNE fois, après l'envoi des images (qui y remplacent leurs
 // données) : ce qui est mémorisé comme enregistré est exactement ce qui
@@ -127,14 +136,9 @@ export async function dataUrl(url) {
   if (!isAsset(url)) return url;
   if (cache.has(url)) { const hit = cache.get(url); remember(url, hit); return hit; }
   const r = await fetch(url);
-  if (!r.ok) throw new Error(`Image de l'historique introuvable (HTTP ${r.status}).`);
+  if (!r.ok) throw new Error(`Fichier de l'historique introuvable (HTTP ${r.status}).`);
   const blob = await r.blob();
-  const out = await new Promise((resolve, reject) => {
-    const fr = new FileReader();
-    fr.onload = () => resolve(fr.result);
-    fr.onerror = () => reject(fr.error);
-    fr.readAsDataURL(blob);
-  });
+  const out = await encode(blob, blob.type);
   remember(url, out);
   return out;
 }

@@ -61,7 +61,7 @@
 import * as Vue from "vue";
 import * as VueUse from "@vueuse/core";
 import { ChatStore } from "./store.js";
-import { dataUrl, ownImage } from "./history.js";
+import { dataUrl, ownImage, withBytes } from "./history.js";
 import { call } from "../lib/http.js";
 import { readAttachment } from "./attachments.js";
 import { imagePrompt, oneImage } from "./images.js";
@@ -503,6 +503,14 @@ const ChatPanel = {
       return { guidance, specs, guidanceTokens: Compact.estimate(guidance),
                toolTokens: specs.reduce((n, d) => n + d.tokens, 0) };
     });
+    // Un fichier joint (tableur, PDF…) qu'aucun outil de la page n'ouvrira : ce qu'il faut en dire.
+    const unopened = computed(() => {
+      if (unsent.value || !pending.value.some((a) => a.kind === "file")
+        || api.takesFiles(((requested.value && requested.value.specs) || [])
+          .filter((d) => d.from === "navigateur").map((d) => d.spec))) return "";
+      return caps.value.pageTools ? "ce modèle n'a pas d'outil pour ouvrir ce fichier"
+        : "aucun outil coché n'ouvre ce fichier : cocher Linux dans Outils";
+    });
     // Le prompt système, composé par le proxy (/ui/chat/messages) : de
     // celui de la conversation, du dernier résumé réussi et des consignes —
     // eux seuls lui sont envoyés. Relu quand l'un d'eux change ; une
@@ -625,11 +633,21 @@ const ChatPanel = {
 
     // Un message en file revient dans la zone de saisie (à la suite de ce
     // qui y est déjà), et quitte la file.
-    function unqueue(k) {
+    async function unqueue(k) {
       const c = current.value;
-      const [item] = c.queue.splice(k, 1);
+      const item = c.queue[k];
+      let attachments;
+      try {
+        attachments = await withBytes(item.attachments);
+      } catch (e) {
+        status.value = e.message;
+        return;
+      }
+      // Parti, ou une autre conversation affichée, pendant la lecture.
+      if (current.value !== c || !c.queue.includes(item)) return;
+      c.queue.splice(c.queue.indexOf(item), 1);
       draft.value = draft.value.trim() ? draft.value.trim() + "\n\n" + item.content : item.content;
-      pending.value = [...pending.value, ...item.attachments];
+      pending.value = [...pending.value, ...attachments];
       nextTick(() => { if (input.value) { input.value.focus(); autosize(); } });
     }
 
@@ -1500,7 +1518,7 @@ const ChatPanel = {
     });
 
     return { continueReply, resumeInterrupted, chat, toolGroups, available, current, currentId, pendingConv, loadError, retryLoad,
-             ownImage, filePreview, openOut, previewCopied, copyPreview, models, modelGroups, modelsError, modelsLoading, modelsTitle, reloadModels, caps, blind, unsent, imageMode, imageSizes, imageSteps, imageLoras, upscaleOpt, upscaleFactor, upscaleStrength, strengthText, upscale,
+             ownImage, filePreview, openOut, previewCopied, copyPreview, models, modelGroups, modelsError, modelsLoading, modelsTitle, reloadModels, caps, blind, unsent, unopened, imageMode, imageSizes, imageSteps, imageLoras, upscaleOpt, upscaleFactor, upscaleStrength, strengthText, upscale,
              voiceMode, asrMode, rec, toggleRecord, genMode, voiceChoices, newVoice, studioOpen, voiceSaved, voiceLang, justSpoken, onlyOne, toggleIncognito, zoom, retouch, exportMd: S.exportMd, draft, pending, streaming, status,
              settingsOpen,
              storageWarning, conflict, resolveConflict, dragging, narrow, memoryOpen, memoryStamp, toggleMemory, threadComp, composer, canSend,
@@ -1637,7 +1655,7 @@ export default ChatPanel;
                      v-model:draft="draft" :queue="queue" :pending="pending"
                      :streaming="streaming" :dragging="dragging" :narrow="narrow"
                      :editing="editing" :command-hints="commandHints" :can-send="canSend"
-                     :status="status" :blind="blind" :unsent="unsent"
+                     :status="status" :blind="blind" :unsent="unsent" :unopened="unopened"
                      :image-mode="imageMode" :voice-mode="voiceMode" :asr-mode="asrMode" :gen-mode="genMode"
                      :image-sizes="imageSizes" :image-steps="imageSteps" :image-loras="imageLoras"
                      :voice-choices="voiceChoices" :rec="rec"

@@ -5,7 +5,7 @@ import "./setup.mjs";
 import { test } from "vitest";
 import assert from "node:assert/strict";
 
-const { history, requestTools } = await import("../../llm_proxy/ui/web/static/chat/api.js");
+const { history, requestTools, takesFiles } = await import("../../llm_proxy/ui/web/static/chat/api.js");
 const { chipFor, recordCall, endStep, closeStep, timeline } = await import("../../llm_proxy/ui/web/static/chat/turn.js");
 const { take } = await import("../../llm_proxy/ui/web/static/chat/stream.js");
 
@@ -22,6 +22,23 @@ test("history : la conversation jusqu'à la réponse en cours comprise, réduite
       { role: "user", content: "q", state: "", attachments: conv.messages[0].attachments },
       { role: "assistant", content: "", steps: conv.messages[1].steps }] },
     upto: 1, guidance: "consignes" });
+});
+
+test("history : les octets d'un fichier joint restent dans la page, seuls son nom et sa taille partent", () => {
+  const attached = { kind: "file", name: "a.xlsx", size: 4, data: "data:application/octet-stream;base64,UEsA/w==" };
+  const conv = { incognito: true, messages: [user("q", { attachments: [attached] }), answer("")] };
+  assert.deepEqual(history(conv, 1).conversation.messages[0].attachments, [{ kind: "file", name: "a.xlsx", size: 4 }]);
+  assert.ok(attached.data, "la conversation garde les siens");
+});
+
+test("takesFiles : une famille cochée dont un outil prend des fichiers par leur nom", () => {
+  const withFiles = (items) => ({ function: { name: "t", parameters: { properties: { files: { type: "array", items } } } } });
+  for (const [page, want, cas] of [
+    [[withFiles({ type: "string" })], true, "des noms de fichiers"],
+    [[withFiles({ type: "object" })], false, "des fichiers écrits par le modèle"],
+    [[{ function: { name: "t", parameters: {} } }], false, "sans fichiers"],
+    [[], false, "aucun outil"],
+  ]) assert.equal(takesFiles(page), want, cas);
 });
 
 test("requestTools : pas de mémoire en incognito, rien d'hébergé sans la capacité", () => {

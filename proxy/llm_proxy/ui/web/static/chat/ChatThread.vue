@@ -118,6 +118,9 @@ export default {
               <span v-else-if="a.kind === 'audio' && a.data" class="msg-audio">
                 <audio class="gen-audio" controls preload="metadata" :src="a.data" @play="$emit('only-one', $event)"></audio>
                 <span class="dim">{{ a.name }}</span></span>
+              <a v-else-if="a.kind === 'file' && a.data" class="chip file" :data-ext="extOf(a.name)" :href="a.data" :download="a.name"
+                 title="Le modèle n'en reçoit que le nom et la taille : il l'ouvre avec ses outils. Télécharger">{{ a.name }}
+                <span class="dim">{{ size(a.size) }}</span></a>
               <span v-else class="chip file" :data-ext="extOf(a.name)">{{ a.name }}<span class="dim" v-if="a.kind === 'image'">
                 · image absente</span></span>
             </template>
