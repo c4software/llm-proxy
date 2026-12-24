@@ -4,14 +4,18 @@
   URL (dataUrl).
 */
 import * as Vue from "vue";
+import { useClipboard } from "@vueuse/core";
 const { ref } = Vue;
 
 // `copied` : le nom du dernier fichier copié, le temps d'afficher « Copié ».
+// `legacy` : en HTTP sur un réseau local, le navigateur n'offre pas
+// navigator.clipboard.
 export function useCopy() {
+  const clipboard = useClipboard({ legacy: true });
   const copied = ref("");
   async function copy(file) {
     try {
-      await navigator.clipboard.writeText(file.content);
+      await clipboard.copy(file.content);
       copied.value = file.name;
       setTimeout(() => { if (copied.value === file.name) copied.value = ""; }, 1400);
     } catch { /* refusé par le navigateur : le texte reste sélectionnable */ }
