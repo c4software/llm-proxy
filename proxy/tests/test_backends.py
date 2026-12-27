@@ -8,6 +8,7 @@ qu'il reçoit et sert un catalogue."""
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import httpx2
 import pytest
@@ -446,10 +447,13 @@ def test_seul_un_admin_pose_les_quotas_d_un_backend(env):
     assert alice.put(f"/ui/backends/{bid}?all=1", json={**body, "quotas": True}).status_code == 403
 
 
-def test_modifier_un_reglage_garde_les_fenetres_du_limiteur(env):
+def test_modifier_un_reglage_garde_les_fenetres_du_limiteur(env, monkeypatch):
     """Changer le tool_choice, le nom ou les règles d'un backend à quotas ne
     remet pas à zéro les compteurs hors règles ; la règle neuve s'applique.
-    Changer son adresse remet tout à zéro."""
+    Changer son adresse remet tout à zéro. Horloge du limiteur arrêtée : les
+    durées affichées ne bougent pas d'une lecture à l'autre."""
+    now = time.monotonic()
+    monkeypatch.setattr(quotas, "time", SimpleNamespace(time=time.time, monotonic=lambda: now))
     alice, _, _ = admin_and_user(env)
     body = {k: v for k, v in MINE.items() if k != "api_key"} | {"shared": True, "quotas": True}
     bid = alice.post("/ui/backends", json={**MINE, "shared": True, "quotas": True}

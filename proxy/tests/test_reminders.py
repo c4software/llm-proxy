@@ -558,8 +558,9 @@ def test_outils_vides_donnes_ne_suivent_pas_ceux_de_la_conversation(proxy, keys,
 def test_deux_rappels_dans_la_meme_conversation_passent_l_un_apres_l_autre(proxy, keys,
                                                                           run_due):
     save_conv(A, ORIGIN, [{"role": "user", "content": "x"}, {"role": "assistant", "content": "y"}])
+    day = (dt.datetime.now(PARIS) + dt.timedelta(days=2)).date()
     for name in ("Un", "Deux"):
-        from_page({"command": "create", "name": name, "prompt": name, "at": "2026-12-25T08:00"})
+        from_page({"command": "create", "name": name, "prompt": name, "at": f"{day}T08:00"})
     proxy.replies = [answer("r1"), answer("r2")]
     run_due(reminders.list_for(A)[0]["next"])
     first, second = proxy.sent
