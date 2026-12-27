@@ -202,7 +202,7 @@
 /* Carrée, l'image entière dedans : ses proportions gardées, rien de coupé. */
 /* Hors du flux : seul le carré de la case fait la hauteur de la rangée. */
 .asset-grid img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-/* « Générer encore » et « Réessayer avec… », sous une réponse. */
+/* « Générer encore », sous une réponse. */
 .gen-more { display: inline-flex; align-items: center; gap: 4px; }
 .gen-more select {
   font: inherit; font-size: 12px; color: var(--ink); background: var(--bg);
@@ -567,7 +567,7 @@ a.nav-version:hover { color: var(--accent); opacity: 1; text-decoration: underli
 /* Réglages : exporter, partager la conversation. */
 .conv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
-/* ── Partager (chat/ShareDialog.vue) ─────────────────────────────────── */
+/* ── Partager (chat/ShareDialog.vue), Réessayer avec (RetryDialog.vue) ── */
 .share-box {
   display: flex; flex-direction: column; gap: 12px; width: min(560px, 100%); max-height: 100%; overflow: auto;
   padding: 18px 20px; border-radius: var(--radius); background: var(--panel); color: var(--ink); font-size: 14px;
@@ -581,7 +581,7 @@ a.nav-version:hover { color: var(--accent); opacity: 1; text-decoration: underli
 }
 .share-link input { flex: 1; min-width: 0; }
 .share-form { display: flex; flex-direction: column; gap: 10px; }
-.share-form select { align-self: flex-start; }
+.share-form select { align-self: flex-start; max-width: 100%; }
 .share-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .share-box ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .share-box li { display: flex; align-items: baseline; gap: 10px; }

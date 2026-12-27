@@ -81,6 +81,7 @@ import ChatSettings from "./ChatSettings.vue";
 import ProfileSettings from "./ProfileSettings.vue";
 import ChatModals from "./ChatModals.vue";
 import ShareDialog from "./ShareDialog.vue";
+import RetryDialog from "./RetryDialog.vue";
 import ChatComposer from "./ChatComposer.vue";
 import ChatThread from "./ChatThread.vue";
 import { useChatModels } from "./useChatModels.js";
@@ -89,6 +90,7 @@ import { useChatImages } from "./useChatImages.js";
 import { useChatCards } from "./useChatCards.js";
 import { useChatCompact } from "./useChatCompact.js";
 import { useChatProfiles } from "./useChatProfiles.js";
+import { useChatRetry } from "./useChatRetry.js";
 import { useChatTasks, COMMAND as TASK_COMMAND, LIVE_ID } from "./useChatTasks.js";
 import { follow as linuxFollow, setFolders, setOpener as setLinuxOpener, vm as linuxVm } from "./tools/sandbox/linuxvm.js";
 import { setWaker } from "./tools/device/notifications.js";
@@ -101,7 +103,7 @@ import * as api from "./api.js";
 import { SLOT_MARK, argText, chipFor, recordCall, endStep, closeStep, pushStep, timeline } from "./turn.js";
 
 const ChatPanel = {
-  components: { ArtifactPanel, AssetPanel, LinuxPanel, MemoryPanel, ChatHeader, ChatSettings, ProfileSettings, ChatModals, ShareDialog,
+  components: { ArtifactPanel, AssetPanel, LinuxPanel, MemoryPanel, ChatHeader, ChatSettings, ProfileSettings, ChatModals, ShareDialog, RetryDialog,
                 ChatComposer, ChatThread },
   // `shown` : la vue Chat est à l'écran.
   props: { session: { type: Object, required: true }, shown: { type: Boolean, required: true } },
@@ -996,6 +998,7 @@ const ChatPanel = {
       if (studioOpen.value) { studioOpen.value = false; return; }
       if (filePreview.value) { filePreview.value = null; return; }
       if (shareOpen.value) { shareOpen.value = false; return; }
+      if (retryOpen.value) { closeRetry(); return; }
       if (e.defaultPrevented || !inputShown()) return;
       if (streaming.value) { e.preventDefault(); stop(); }
     });
@@ -1053,6 +1056,9 @@ const ChatPanel = {
       if (last && last.role === "assistant") c.messages.pop();
       if (c.messages.length) respond(c);
     }
+    const { retryOpen, openRetry, closeRetry, retryWith } = useChatRetry({
+      current, regenerate, blocked: () => !props.shown || streaming.value || serverBusy.value,
+    });
 
     // Modifier une question : elle revient dans la zone de saisie, et la
     // conversation reprend d'elle.
@@ -1439,7 +1445,7 @@ const ChatPanel = {
       });
     });
 
-    return { shareOpen, shareable, saveNow: S.saveNow, continueReply, resumeInterrupted, chat, toolGroups, available, current, currentId, pendingConv, loadError, retryLoad,
+    return { serverBusy, retryOpen, openRetry, closeRetry, retryWith, shareOpen, shareable, saveNow: S.saveNow, continueReply, resumeInterrupted, chat, toolGroups, available, current, currentId, pendingConv, loadError, retryLoad,
              ownImage, filePreview, openOut, writableFolder, intoFolder, outIntoFolder, previewCopied, copyPreview, models, modelGroups, modelsError, modelsLoading, modelsTitle, reloadModels, blind, unsent, unopened, imageMode, imageSizes, imageSteps, imageLoras, upscaleOpt, upscaleFactor, upscaleStrength, strengthText, upscale,
              voiceMode, asrMode, rec, toggleRecord, genMode, voiceChoices, newVoice, studioOpen, voiceSaved, voiceLang, justSpoken, onlyOne, toggleIncognito, zoom, retouch, exportMd: S.exportMd, draft, pending, streaming, status,
              settingsOpen,
@@ -1548,8 +1554,8 @@ export default ChatPanel;
                    @resume-interrupted="resumeInterrupted" @continue-reply="continueReply"
                    @retry-compacted="retryCompacted" @copy-text="(t, el) => copyText(t, el)"
                    @listen="listen" @retouch="retouch" @upscale="upscale"
-                   :model-groups="modelGroups" :copying="copying" :folder="writableFolder" :into-folder="outIntoFolder"
-                   @generate-more="generateMore" @regenerate="regenerate"
+                   :copying="copying" :server-busy="serverBusy" :folder="writableFolder" :into-folder="outIntoFolder"
+                   @generate-more="generateMore" @regenerate="regenerate" @retry-with="openRetry"
                    @duplicate="duplicate"></chat-thread>
 
       <!-- La feuille du bas : la carte d'un outil qui s'y affiche (ask_user),
@@ -1614,6 +1620,8 @@ export default ChatPanel;
     <linux-panel v-else-if="linuxOpen && current" :conv="current" @open-file="openOut" @close="toggleLinux(false)"></linux-panel>
     <share-dialog v-if="shareOpen && current" :conv="current" :options="$props.session.share"
                   :save="saveNow" @close="shareOpen = false"></share-dialog>
+    <retry-dialog v-if="retryOpen" :conv="current" :model-groups="modelGroups"
+                  @retry="retryWith" @close="closeRetry"></retry-dialog>
     <chat-modals :current="current" :zoom="zoom" :zoom-index="zoomIndex" :assets-count="assets.length"
                  :streaming="streaming" :upscale-opt="upscaleOpt"
                  v-model:upscale-factor="upscaleFactor" v-model:upscale-strength="upscaleStrength"
