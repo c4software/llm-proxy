@@ -1,7 +1,7 @@
 fastapi==0.162.5
 uvicorn[standard]==0.37.0
 httpx2==2.13.1
-pypdf==6.21.4
+pypdf==7.4.2
 regex==2026.9.29
 Authlib==1.9.1
 apprise==2.1.0
