@@ -103,6 +103,14 @@ def anthropic_disabled(dialect: str) -> JSONResponse:
     )
 
 
+def responses_disabled() -> JSONResponse:
+    return error_response(
+        "openai", 404, "unknown_route",
+        "surface Responses désactivée sur ce proxy ([responses].enabled "
+        "dans config.toml)",
+    )
+
+
 def origin(url: str) -> tuple:
     """(schéma, hôte, port) d'une URL, port par défaut compris : ce qui doit
     rester le même pour qu'un jeton la suive (une redirection, une source

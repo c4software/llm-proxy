@@ -7,7 +7,7 @@
   créateur), et des réglages d'une table [backends.<nom>] : images,
   tokenize_path, chat_template, effort_map (« medium=high, none= », un
   niveau vide n'est pas envoyé), model_efforts (les niveaux que proposent
-  ses modèles, au catalogue de Codex : « motif niveaux… » par ligne,
+  ses modèles, à Codex et à Vibe : « motif niveaux… » par ligne,
   « qwen3.8-* none low high xhigh »), l'injection de tool_choice et (admin) le
   limiteur : quotas, et ses règles `limits`, une par ligne (« claude-*, qwen-big rpm=10 tpd=5000 »).
   Ses en-têtes propres (« Nom: valeur », un par ligne) : secrets comme la
@@ -264,9 +264,9 @@ export default BackendsPart;
             accepte : « demandé=envoyé », « medium=high, xhigh=high, none= » ; vide : tels quels)</span>
             <input v-model="form.effortsText" maxlength="300" spellcheck="false"
                    placeholder="minimal=low, medium=high, xhigh=high"></label>
-          <label>Niveaux des modèles <span class="dim">(ceux que propose le catalogue de Codex
-            (Clients) : un motif par ligne, puis ses niveaux ; le premier motif qui vise un modèle
-            l'emporte ; sans motif : ceux que son catalogue annonce, à défaut low, medium, high)</span>
+          <label>Niveaux des modèles <span class="dim">(ceux que proposent Codex et Vibe :
+            un motif par ligne, puis ses niveaux ; le premier motif qui vise un modèle
+            l'emporte ; sans motif : ceux que son catalogue annonce, à défaut low, medium, high pour Codex)</span>
             <textarea v-model="form.modelEffortsText" rows="2" spellcheck="false"
                       placeholder="qwen3.8-* none low medium high xhigh"></textarea></label>
           <label>En-têtes <span class="dim">(un par ligne, « Nom: valeur », ajoutés à chaque requête ;

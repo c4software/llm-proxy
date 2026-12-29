@@ -28,9 +28,15 @@ from ..upstream.backends import (
     visible,
 )
 from ..access.auth import request_owner
-from ..core.httputil import anthropic_disabled, dialect_of, error_response, parse_json
+from ..core.httputil import (
+    anthropic_disabled,
+    dialect_of,
+    error_response,
+    parse_json,
+    responses_disabled,
+)
 from ..core.settings import INCOGNITO, log
-from ..upstream.catalog import accepts_images, converses, merged_models
+from ..upstream.catalog import CHAT_TYPES, accepts_images, converses, merged_models
 from ..upstream.relaying import (
     CLIENT_CLOSED,
     Call,
@@ -470,11 +476,7 @@ async def responses(request: Request):
     backend que désigne le préfixe du modèle. La réponse repasse par
     responses_api.Translator (JSON ou flux d'événements `response.*`)."""
     if not responses_api.ENABLED:
-        return error_response(
-            "openai", 404, "unknown_route",
-            "surface Responses désactivée sur ce proxy ([responses].enabled "
-            "dans config.toml)",
-        )
+        return responses_disabled()
     payload = parse_json(await request.body())
     if not isinstance(payload, dict):
         return error_response("openai", 400, "invalid_request_error",
@@ -584,3 +586,16 @@ async def list_models(request: Request):
     if dialect == "anthropic":
         return anthropic_api.models_list(entries)
     return {"object": "list", "data": entries}
+
+
+@router.get("/v1/codex/models")
+async def codex_models(request: Request):
+    """Les modèles de conversation du même catalogue, à la forme que Codex
+    lit par `model_catalog_url` (son `client_version` est ignoré)."""
+    if not responses_api.ENABLED:
+        return responses_disabled()
+    entries = await merged_models(request)
+    if entries is None:
+        return error_response("openai", 502, "proxy_error",
+                              "aucun backend joignable pour /v1/codex/models")
+    return responses_api.models_list([e for e in entries if e.get("type") in CHAT_TYPES])

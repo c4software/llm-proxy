@@ -9,9 +9,10 @@ test_anthropic_api.py n'en garde que ce qui est propre à la sienne."""
 import asyncio
 import json
 
+import httpx2
 import pytest
 
-from fakes import everywhere
+from fakes import bearer, everywhere
 from fakes import (ANSWER_TURN, FOUND, QUERY, SEARCH_DOC,
                    SEARCH_TURN, SEARCHED, FakeUpstream, chat_doc, chunk, feed,
                    hosted_tools, search_then_answer, sse, sse_events, stream,
@@ -22,7 +23,7 @@ from llm_proxy.access import auth
 from llm_proxy.upstream import relaying
 from llm_proxy.surfaces import tool_loop
 from llm_proxy.surfaces import responses_api as R
-from llm_proxy.upstream import backends
+from llm_proxy.upstream import backends, catalog
 from llm_proxy import tools
 from llm_proxy.tools import clock, web_fetch, web_search
 
@@ -1155,3 +1156,49 @@ def test_app_memory_is_scoped_by_proxy_key(proxy, monkeypatch):
     for first, second in (("un", "autre"), ("", "un")):
         looped, again = session(first, second)
         assert encode(again["messages"][:n]) == encode(looped["messages"])
+
+
+# ── le catalogue de Codex (GET /v1/codex/models) ────────────────────────
+
+def test_codex_catalog(proxy, monkeypatch):
+    """Les modèles de conversation seulement, avec leur contexte, leurs
+    niveaux (à défaut low, medium, high), leurs images, et des instructions
+    de base, sans lesquelles Codex refuse le modèle."""
+    models = [{"id": "ocr", "type": "ocr"},
+              {"id": "vu", "type": "image-text-to-text", "max_context_length": 131072},
+              {"id": "org/texte", "type": "text-generation"},
+              # Codex refuse tout le catalogue pour un modèle en double ou un
+              # contexte illisible.
+              {"id": "org/texte", "type": "text-generation"},
+              {"id": "faux", "type": "text-generation", "max_context_length": 2 ** 63}]
+    backend = backends.Backend("essai", {"url": "http://essai.invalid",
+                                         "model_efforts": {"vu": ["none", "high"]}})
+    status = [200]
+    backend.client = httpx2.AsyncClient(
+        base_url=backend.url, transport=httpx2.MockTransport(
+            lambda request: httpx2.Response(status[0], json={"data": models})))
+    monkeypatch.setattr(backends, "BACKENDS", {"essai": backend})
+    get = lambda **kw: proxy.client.get("/v1/codex/models?client_version=0.180.0", **kw)
+
+    got = get().json()["models"]
+    assert [m["slug"] for m in got] == ["essai/faux", "essai/org/texte", "essai/vu"]
+    odd, text, seen = got
+    assert "context_window" not in odd and "context_window" not in text and seen["context_window"] == 131072
+    assert [[e["effort"] for e in m["supported_reasoning_levels"]] for m in (text, seen)] == \
+        [["low", "medium", "high"], ["none", "high"]]
+    assert (text["input_modalities"], seen["input_modalities"]) == (["text"], ["text", "image"])
+    assert all(m["base_instructions"].strip() for m in got)
+    # Codex enverrait un niveau par défaut dès le premier tour.
+    assert not any("default_reasoning_level" in m for m in got)
+
+    monkeypatch.setattr(auth, "PROXY_API_KEYS", ["sk-client"])
+    assert get().status_code == 401
+    assert get(headers=bearer("sk-client")).status_code == 200
+
+    status[0] = 503
+    catalog.forget()
+    r = get(headers=bearer("sk-client"))
+    assert r.status_code == 502 and r.json()["error"]["type"] == "proxy_error"
+    everywhere(monkeypatch, R, "ENABLED", False)
+    r = get(headers=bearer("sk-client"))
+    assert r.status_code == 404 and r.json()["error"]["type"] == "unknown_route"

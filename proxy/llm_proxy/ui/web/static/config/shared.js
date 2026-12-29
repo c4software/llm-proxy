@@ -33,13 +33,11 @@ export const KEY_ENV = "LLM_PROXY_API_KEY";
 export const KEY_SETUP = `(umask 077; read -rsp "Clé du proxy : " k && echo && printf '%s' "$k" > ${KEYFILE})\n`;
 
 // ── catalogue des modèles ───────────────────────────────────────────────
-// Celui de la page (lib/catalog.js, réactif) : les modèles de conversation, avec
-// leur fenêtre de contexte, et le catalogue complet (images, voix, OCR —
-// pour les outils qui en visent un).
+// Celui de la page (lib/catalog.js, réactif) : les modèles de conversation,
+// et le catalogue complet (images, voix, OCR — pour les outils qui en
+// visent un).
 const chatModels = computed(() => catalogState.data.filter((m) => m.chat));
 const models = computed(() => chatModels.value.map((m) => m.id).sort());
-const contexts = computed(() => Object.fromEntries(
-  chatModels.value.filter((m) => m.context).map((m) => [m.id, m.context])));
 const allModels = computed(() => catalogState.data.map((m) => m.id).sort());
 export function useCatalog() {
   // Hors ligne : saisie libre.
@@ -52,7 +50,7 @@ export function useCatalog() {
     const pool = all && allModels.value.length ? allModels.value : models.value;
     return current && !pool.includes(current) ? [current, ...pool] : pool;
   }
-  return { models, contexts, allModels, modelChoices };
+  return { models, allModels, modelChoices };
 }
 
 // ── comptes (admin) ─────────────────────────────────────────────────────

@@ -28,24 +28,31 @@ from .relaying import clean_headers
 
 
 
+def _tokens(value) -> int | None:
+    """Un nombre de tokens annoncé par un backend, s'il est plausible : un
+    entier positif, sur 64 bits (au-delà, Codex refuse tout le catalogue)."""
+    return value if type(value) is int and 0 < value < 1 << 63 else None
+
+
 def _model_max_context(m: dict) -> int | None:
     """max_context_length d'une entrée /v1/models. Albert le fournit ;
     llama.cpp non — on le dérive du «--ctx-size» de status.args (présent
     même modèle déchargé), sinon de meta.n_ctx_train."""
-    if isinstance(m.get("max_context_length"), int):
-        return m["max_context_length"]
+    if known := _tokens(m.get("max_context_length")):
+        return known
     status = m.get("status")
     if isinstance(status, dict) and isinstance(status.get("args"), list):
         args = status["args"]
         try:
-            return int(args[args.index("--ctx-size") + 1])
+            if known := _tokens(int(args[args.index("--ctx-size") + 1])):
+                return known
         except (ValueError, IndexError, TypeError):
             pass
     meta = m.get("meta")
     if isinstance(meta, dict):
         for key in ("n_ctx_train", "n_ctx"):
-            if isinstance(meta.get(key), int):
-                return meta[key]
+            if known := _tokens(meta.get(key)):
+                return known
     return None
 
 
@@ -59,12 +66,12 @@ def _model_max_output(m: dict, b: Backend) -> int | None:
     inconnue."""
     ctx = _model_max_context(m)
     known = [b.max_tokens, b.model_max_out.get(str(m["id"]).lower())]
-    if not isinstance(m.get("max_context_length"), int):
+    if _tokens(m.get("max_context_length")) is None:
         known.append(ctx)
     known = [n for n in known if isinstance(n, int) and n > 0]
     if not known:
         return None
-    return min(known + ([ctx] if isinstance(ctx, int) and ctx > 0 else []))
+    return min(known + ([ctx] if ctx else []))
 
 
 # Types d'un modèle de CONVERSATION : ceux qu'on peut proposer en exemple
@@ -352,6 +359,8 @@ async def _read_models(b: Backend, headers: dict) -> list | None:
     announced: dict[str, list[str]] = {}
     served = [m for m in data if isinstance(m, dict) and m.get("id") and (
         not isinstance(m.get("api"), dict) or _SERVED_APIS[b.api].intersection(m["api"]))]
+    # Un modèle annoncé deux fois : sa première entrée.
+    served = list({str(m["id"]): m for m in reversed(served)}.values())[::-1]
     for m in served:
         if b.api == "openai" and responses.only_responses(m.get("api")):
             b.responses_models.add(str(m["id"]).lower())

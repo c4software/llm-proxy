@@ -5,7 +5,7 @@ que porte `chat_template_kwargs` (pi, omp, la page), et la table
 backend de compte (storage/backends.py), qui ramène chaque niveau à ceux que
 le backend accepte : vérifiée ici, appliquée par upstream/relaying.py. La
 table `model_efforts` d'un backend dit les niveaux que proposent ses modèles
-(le catalogue de Codex, /ui/models) : vérifiée ici aussi.
+(Codex par /v1/codex/models, Vibe par /ui/models) : vérifiée ici aussi.
 """
 
 # Les niveaux neutres, du plus bas au plus haut ; « none » coupe la réflexion.
@@ -54,7 +54,7 @@ MAX_PATTERN = 200
 def model_efforts(value) -> dict:
     """La table `model_efforts` d'un backend, vérifiée : motif de noms de
     modèles (sans préfixe, jokers shell, mis en minuscules) → les niveaux
-    que ces modèles proposent à un client (le catalogue de Codex), parmi
+    que ces modèles proposent à un client (Codex, Vibe), parmi
     LEVELS, dans l'ordre donné. Absente : {}. Lève ValueError, au message
     lisible."""
     if value in (None, ""):

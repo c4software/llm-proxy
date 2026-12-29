@@ -110,6 +110,22 @@ def test_sortie_maximale_quand_elle_est_connue():
     assert avec == {"cap/args": 65536, "cap/meta": 200000, "cap/vllm": 128000, "cap/brut": 200000}
 
 
+def test_un_catalogue_douteux_ne_rend_ni_doublon_ni_contexte_impossible():
+    """Un modèle annoncé deux fois n'a qu'une entrée, la première ; un
+    contexte qui n'est pas un entier positif sur 64 bits est ignoré, au
+    profit de la source suivante (--ctx-size, puis meta) : un client
+    refuserait tout le catalogue."""
+    data = [{"id": "deux", "max_context_length": 8192}, {"id": "deux", "max_context_length": 4096}]
+    got = asyncio.run(catalog.fetch_models(serving(data)))
+    assert [(e["id"], e["max_context_length"]) for e in got] == [("cat/deux", 8192)]
+    for i, bad in enumerate((True, 0, -1, 2 ** 63, "8192", 1.5)):
+        data = [{"id": "seul", "max_context_length": bad},
+                {"id": "meta", "max_context_length": bad, "meta": {"n_ctx": 2048}},
+                {"id": "args", "status": {"args": ["--ctx-size", "0"]}, "meta": {"n_ctx": 1024}}]
+        got = asyncio.run(catalog.fetch_models(serving(data, name=f"b{i}")))
+        assert [e["max_context_length"] for e in got] == [None, 2048, 1024], bad
+
+
 def test_architecture_a_la_forme_d_openrouter():
     """Chaque entrée porte `architecture` (forme d'OpenRouter et de
     llama.cpp) : celle du backend telle quelle, sinon déduite du type —

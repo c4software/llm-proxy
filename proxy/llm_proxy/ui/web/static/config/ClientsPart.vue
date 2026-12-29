@@ -2,10 +2,10 @@
 // @ts-check
 /*
   Configuration → Clients : on choisit le client (Claude Code, Codex CLI
-  ou application, pi / omp, OpenCode, SDK OpenAI, curl, Open WebUI, tout client OpenAI, le
+  ou application, Mistral Vibe, pi / omp, OpenCode, SDK OpenAI, curl, Open WebUI, tout client OpenAI, le
   panneau d'agents d'Omarchy), le modèle du
   catalogue (/ui/models), et s'il prend aussi les outils du proxy par son
-  serveur MCP (/mcp). Pour Codex, les modèles de son catalogue se cochent
+  serveur MCP (/mcp). Pour Vibe, les modèles à déclarer se cochent
   (les décochés restent retenus par le navigateur, un nouveau modèle du
   proxy arrive coché). La page produit les fichiers à poser, avec leur
   chemin, et les étapes. La CLÉ n'y figure jamais : elle vit dans un
@@ -18,10 +18,11 @@ import { useCopy, download } from "../lib/files.js";
 import { TZ } from "../lib/format.js";
 import { q, envName, KEYFILE, KEY_SETUP, useAccount, useCatalog } from "./shared.js";
 import { catalogState } from "../lib/catalog.js";
+import { vibeConfig } from "./vibe.js";
 import piExtension from "./pi-llm-proxy.ts?raw";
 import opencodeExtension from "./opencode-llm-proxy.ts?raw";
 
-const { reactive, computed, watch, ref } = Vue;
+const { reactive, computed, watch } = Vue;
 const origin = window.location.origin;
 // Le panneau d'agents d'Omarchy lit un enregistrement par fichier de ce
 // dossier : un service systemd de l'utilisateur y dépose /v1/usage/agent.
@@ -51,7 +52,7 @@ const ClientsPart = {
   emits: ["goto"],
   setup(props) {
     const { account } = useAccount(props);
-    const { models, contexts } = useCatalog();
+    const { models } = useCatalog();
     const { copied, copy } = useCopy();
     const health = computed(() => props.health || {});
     const auth = computed(() => !!props.session.auth_required);
@@ -64,6 +65,7 @@ const ClientsPart = {
       { id: "claude", label: "Claude Code", mcp: true },
       { id: "codex", label: "Codex CLI", mcp: true },
       { id: "codexapp", label: "Codex (application de bureau)", mcp: true },
+      { id: "vibe", label: "Mistral Vibe", mcp: true },
       { id: "pi", label: "pi / omp", mcp: true },
       // Le plugin déclare lui-même le serveur MCP du proxy : pas de case.
       { id: "opencode", label: "OpenCode", mcp: true, mcpFixed: true },
@@ -92,64 +94,27 @@ const ClientsPart = {
     const extFile = (path, name, note) => ({ name, download: "llm-proxy.ts", lang: "typescript",
                                              collapse: true, note, content: EXTENSIONS[path] });
 
-    // ── catalogue de Codex ──────────────────────────────────────────────
-    // Sans lui, Codex ne connaît pas les modèles du proxy : ni /model, ni
-    // contexte, ni niveaux de raisonnement. Le fichier remplace le
-    // catalogue intégré ; chaque modèle doit porter les instructions de
-    // base (~20 Ko), sinon Codex refuse le fichier.
-    const CATALOG_FILE = "llm-proxy-models.json";
-    // Les instructions de base de Codex CLI 0.167.2 (Apache-2.0, extraites
-    // de son catalogue intégré), lues une fois, quand Codex est choisi.
-    const baseInstructions = ref("");
-    const baseError = ref("");
-    let baseRead = null;
-    watch(() => form.client, (c) => {
-      if (baseRead || !["codex", "codexapp"].includes(c)) return;
-      baseRead = fetch(new URL("./codex-base-instructions.txt", import.meta.url))
-        .then((r) => (r.ok ? r.text() : Promise.reject(new Error("HTTP " + r.status))))
-        .then((t) => { baseInstructions.value = t; },
-              (e) => { baseRead = null; baseError.value = "Instructions de base de Codex illisibles : " + e.message; });
-    }, { immediate: true });
-    // Les modèles de conversation, et ceux que l'on retire du catalogue :
-    // les décochés, gardés par le navigateur (un modèle nouveau arrive
+    // ── modèles à déclarer (Vibe) ───────────────────────────────────────
+    // Les modèles de conversation, et ceux que l'on en retire : les
+    // décochés, gardés par le navigateur (un modèle nouveau arrive
     // coché). Le modèle de départ y reste toujours.
     const chatIds = computed(() => catalogState.data.filter((m) => m.chat).map((m) => m.id).sort());
-    const codexSkip = VueUse.useLocalStorage("llm-proxy-codex-skip", []);
-    const skipped = () => (Array.isArray(codexSkip.value) ? codexSkip.value : []);
-    const codexPicked = computed({
+    const pickSkip = VueUse.useLocalStorage("llm-proxy-vibe-skip", []);
+    const skipped = () => (Array.isArray(pickSkip.value) ? pickSkip.value : []);
+    const picked = computed({
       get: () => chatIds.value.filter((id) => id === form.model || !skipped().includes(id)),
       set: (ids) => {
         // Ceux d'aujourd'hui décochés (jamais le modèle de départ, dont la
         // case est figée) ; ceux qui ne sont plus au catalogue, gardés.
-        codexSkip.value = [...skipped().filter((id) => !chatIds.value.includes(id)),
-                           ...chatIds.value.filter((id) => id !== form.model && !ids.includes(id))];
+        pickSkip.value = [...skipped().filter((id) => !chatIds.value.includes(id)),
+                          ...chatIds.value.filter((id) => id !== form.model && !ids.includes(id))];
       },
     });
-    const codexPick = (all) => { codexPicked.value = all ? chatIds.value : []; };
-    const codexCatalog = (current) => {
-      const chat = catalogState.data.filter((m) => m.chat);
-      const ids = [...codexPicked.value];
-      if (current && !ids.includes(current)) ids.unshift(current);
-      const by = Object.fromEntries(chat.map((m) => [m.id, m]));
-      return { models: ids.map((id, i) => {
-        const m = by[id] || {};
-        return {
-          slug: id, display_name: id, description: "Via llm-proxy",
-          // Ceux que déclare son backend ([backends.<nom>].model_efforts),
-          // sinon low, medium, high. Sans niveau par défaut : rien n'est
-          // envoyé tant qu'on n'en choisit pas un (/model), le backend
-          // garde le sien.
-          supported_reasoning_levels: (m.efforts || ["low", "medium", "high"])
-            .map((e) => ({ effort: e, description: e })),
-          shell_type: "unified_exec", visibility: "list", supported_in_api: true,
-          priority: i + 1, support_verbosity: false,
-          truncation_policy: { mode: "bytes", limit: 10000 },
-          experimental_supported_tools: [],
-          base_instructions: baseInstructions.value,
-          ...(m.context ? { context_window: m.context, max_context_window: m.context } : {}),
-          input_modalities: m.vision ? ["text", "image"] : ["text"],
-        };
-      }) };
+    const pickAll = (all) => { picked.value = all ? chatIds.value : []; };
+    // Leurs entrées du catalogue ; `current`, le modèle de départ, même hors catalogue.
+    const entries = (ids, current) => {
+      const by = Object.fromEntries(catalogState.data.filter((m) => m.chat).map((m) => [m.id, m]));
+      return (current && !ids.includes(current) ? [current, ...ids] : ids).map((id) => ({ ...by[id], id }));
     };
 
     const clientOut = computed(() => {
@@ -186,8 +151,17 @@ const ClientsPart = {
                 + set("LLM_PROXY_API_KEY", "$k") + (env !== "LLM_PROXY_API_KEY" ? set(env, "$k") : "")
               : set("LLM_PROXY_API_KEY", q("unused")) + (env !== "LLM_PROXY_API_KEY" ? set(env, q("unused")) : "")) });
       };
+      // Windows : une variable d'utilisateur, lue par les terminaux et
+      // les applications ouverts ensuite (le profil du shell n'existe pas).
+      const winKey = () => files.push({ name: "Windows : la variable de l'utilisateur (PowerShell)",
+        lang: "powershell", download: "llm-proxy-key.ps1",
+        note: "Saisie masquée, hors de l'historique. Variable d'environnement de l'utilisateur, "
+          + "lue par les terminaux et applications ouverts ensuite.",
+        content: `$s = Read-Host "Clé du proxy" -AsSecureString\n`
+          + `[Environment]::SetEnvironmentVariable(${q(env)}, `
+          + `[Net.NetworkCredential]::new("", $s).Password, "User")\n` });
       if (auth.value && form.client !== "openwebui") {
-        shell(["codex", "codexapp", "pi", "opencode"].includes(form.client) ? "Linux, macOS : la clé, une fois" : "La clé, une fois", KEY_SETUP,
+        shell(["codex", "codexapp", "vibe", "pi", "opencode"].includes(form.client) ? "Linux, macOS : la clé, une fois" : "La clé, une fois", KEY_SETUP,
           "Saisie masquée, hors de l'historique du shell.");
       }
 
@@ -226,15 +200,15 @@ const ClientsPart = {
           const app = form.client === "codexapp";
           if (!responsesOn.value) warn.push("La surface Responses est désactivée sur ce proxy "
             + "([responses] enabled = false) : Codex ne pourra pas s'y connecter.");
-          const ctx = contexts.value[form.model];
-          const cat = form.catalog;
+          if (!auth.value && !/^(https:|http:\/\/(localhost|127\.[\d.]+|\[::1\])(:|$))/.test(origin))
+            warn.push("Ce proxy est ouvert et en HTTP : Codex ne lit alors pas ses modèles "
+              + "(model_catalog_url demande une clé, HTTPS ou la boucle locale). Le modèle de départ "
+              + "reste utilisable, sans son contexte ni ses niveaux.");
           let toml = `model = ${q(model)}\n`
-            + (cat ? `# Les modèles du proxy pour /model, avec leur contexte (relatif à ~/.codex).\n`
-              + `model_catalog_json = ${q(CATALOG_FILE)}\n`
-              : ctx ? `# Contexte du modèle (catalogue du proxy) : Codex ne le connaît pas.\n`
-              + `model_context_window = ${ctx}\n` : "")
             + `model_provider = "llm-proxy"\n\n`
             + `[model_providers.llm-proxy]\nname = "llm-proxy"\nbase_url = ${q(origin + "/v1")}\n`
+            + `# Les modèles du proxy pour /model, avec leur contexte et leurs niveaux.\n`
+            + `model_catalog_url = ${q(origin + "/v1/codex/models")}\n`
             + `wire_api = "responses"\n` + (auth.value ? `env_key = ${q(env)}\n` : "");
           if (mcp) {
             toml += `\n[mcp_servers.llmproxy]\nurl = ${q(origin + "/mcp")}\n`
@@ -252,25 +226,6 @@ const ClientsPart = {
               + "config.toml.txt), en UTF-8." + (app ? " Le même fichier que Codex CLI : "
               + "l'application ne lit pas les profils (--profile), d'où model et model_provider en tête." : ""),
             content: toml });
-          if (cat) {
-            files.push({ name: `~/.codex/${CATALOG_FILE}`, download: CATALOG_FILE, lang: "json", hide: true,
-              note: `Les ${codexCatalog(form.model).models.length} modèles de conversation cochés, `
-                + "complet : à télécharger dans ~/.codex (Windows : %USERPROFILE%\\.codex). "
-                + "Re-télécharger quand les modèles du proxy changent.",
-              content: baseInstructions.value
-                ? JSON.stringify(codexCatalog(form.model), null, 1) + "\n" : "" });
-            if (!baseInstructions.value) warn.push(baseError.value
-              || "Instructions de base de Codex en cours de lecture…");
-          }
-          // Windows : une variable d'utilisateur, lue par les terminaux et
-          // les applications ouverts ensuite (le profil du shell n'existe pas).
-          const winKey = () => files.push({ name: "Windows : la variable de l'utilisateur (PowerShell)",
-            lang: "powershell", download: "llm-proxy-key.ps1",
-            note: "Saisie masquée, hors de l'historique. Variable d'environnement de l'utilisateur, "
-              + "lue par les terminaux et applications ouverts ensuite.",
-            content: `$s = Read-Host "Clé du proxy" -AsSecureString\n`
-              + `[Environment]::SetEnvironmentVariable(${q(env)}, `
-              + `[Net.NetworkCredential]::new("", $s).Password, "User")\n` });
           if (!app) {
             if (auth.value) {
               shell("~/.bashrc (ou ~/.zshrc)", exportLine + "\n", "La clé, par l'environnement (Linux, macOS).");
@@ -302,9 +257,31 @@ const ClientsPart = {
             if (auth.value) steps.push("Après un changement de clé : reposer la variable, puis quitter et "
               + "rouvrir Codex (il embarque son propre `codex app-server`). Sinon : 401 malgré la bonne clé.");
           }
-          if (cat) steps.push("Le catalogue remplace celui de Codex : /model ne propose plus que les "
-            + "modèles du proxy. Il n'est lu qu'au lancement.");
+          steps.push("`/model` propose les modèles du proxy, que Codex (0.156 et suivants) relit de lui-même. "
+            + "Retirer de config.toml une ligne model_catalog_json : elle l'emporterait sur model_catalog_url.");
           if (!mcp) steps.push("La recherche web de Codex passe déjà par le proxy, sans MCP.");
+          break;
+        }
+        case "vibe": {
+          files.push({ name: "~/.vibe/config.d/llm-proxy.toml (Windows : %USERPROFILE%\\.vibe\\config.d\\llm-proxy.toml)",
+            download: "llm-proxy.toml", lang: "toml",
+            note: "Un fichier à part, que Vibe (3.2.4 et suivants) lit en plus de ~/.vibe/config.toml : "
+              + "rien à fusionner. À reprendre ici quand les modèles du proxy changent.",
+            content: vibeConfig({ origin, model, env, auth: auth.value, mcp,
+                                  models: entries(form.catalog ? picked.value : [], model) }) });
+          if (auth.value) {
+            shell("~/.bashrc (ou ~/.zshrc)", exportLine + "\n", "La clé, par l'environnement (Linux, macOS).");
+            winKey();
+          }
+          steps.push("Poser llm-proxy.toml dans ~/.vibe/config.d/ (à créer)" + (auth.value ? ", poser la clé "
+            + "(profil du shell ou variable Windows), ouvrir un nouveau terminal" : "") + ", lancer `vibe` : "
+            + "le modèle du proxy s'affiche sous la version. Aucun compte Mistral n'est nécessaire.",
+            "Un autre modèle s'affiche : ~/.vibe/config.toml, où `/model` enregistre son choix "
+            + "(active_model), l'emporte sur ce fichier. Reprendre le modèle du proxy par `/model`.");
+          if (mcp) steps.push("`/mcp` doit lister le serveur llmproxy. L'agent n'en voit que le nom et trouve "
+            + "ses outils par une recherche : lui demander « avec llmproxy » s'il n'y pense pas.",
+            "Vibe demande l'accord avant chaque outil du proxy, et `vibe -p` les refuse. Pour en autoriser un, "
+            + "dans ~/.vibe/config.toml : [tools.llmproxy_web_search], puis permission = \"always\".");
           break;
         }
         case "pi": {
@@ -438,7 +415,7 @@ const ClientsPart = {
 
 
     return { account, clients, form, client, models, clientOut, auth, mcpOn,
-             chatIds, codexPicked, codexPick, copied, copy, download };
+             chatIds, picked, pickAll, copied, copy, download };
   },
 };
 
@@ -467,18 +444,18 @@ export default ClientsPart;
             <input type="checkbox" v-model="form.mcp">
             <template v-if="client.mcp">les outils du proxy par son serveur MCP</template>
             <template v-else>déclarer la recherche web du proxy</template></label>
-          <label class="check" v-if="['codex', 'codexapp'].includes(form.client)">
+          <label class="check" v-if="form.client === 'vibe'">
             <input type="checkbox" v-model="form.catalog">
             le catalogue des modèles du proxy (/model, contexte)</label>
-          <fieldset class="backend-models" v-if="['codex', 'codexapp'].includes(form.client) && form.catalog && chatIds.length">
+          <fieldset class="backend-models" v-if="form.client === 'vibe' && form.catalog && chatIds.length">
             <legend>Modèles du catalogue <span class="dim">(le modèle de départ y reste)</span></legend>
             <div class="item-actions">
-              <button type="button" class="btn ghost" @click="codexPick(true)">Tout cocher</button>
-              <button type="button" class="btn ghost" @click="codexPick(false)">Tout décocher</button>
-              <span class="dim">{{ codexPicked.length }} / {{ chatIds.length }}</span></div>
+              <button type="button" class="btn ghost" @click="pickAll(true)">Tout cocher</button>
+              <button type="button" class="btn ghost" @click="pickAll(false)">Tout décocher</button>
+              <span class="dim">{{ picked.length }} / {{ chatIds.length }}</span></div>
             <div class="model-picks">
               <label class="check" v-for="m in chatIds" :key="m">
-                <input type="checkbox" :value="m" v-model="codexPicked" :disabled="m === form.model">
+                <input type="checkbox" :value="m" v-model="picked" :disabled="m === form.model">
                 <code>{{ m }}</code></label></div>
           </fieldset>
           <label class="field" v-if="!client.service"><span>Variable de la clé</span>
@@ -495,7 +472,7 @@ export default ClientsPart;
           <header class="panel-head">
             <h3>{{ f.name }}</h3>
             <span class="config-actions">
-              <button type="button" class="btn ghost" v-if="!f.hide" :disabled="!f.content" @click="copy(f)">{{ copied === f.name ? "Copié" : "Copier" }}</button>
+              <button type="button" class="btn ghost" :disabled="!f.content" @click="copy(f)">{{ copied === f.name ? "Copié" : "Copier" }}</button>
               <button type="button" class="btn ghost" :disabled="!f.content" @click="download(f)">Télécharger</button>
             </span>
           </header>
@@ -504,7 +481,7 @@ export default ClientsPart;
             <summary>Afficher le fichier ({{ f.content.split("\n").length - 1 }} lignes)</summary>
             <pre>{{ f.content }}</pre>
           </details>
-          <pre v-else-if="!f.hide && !f.collapse">{{ f.content }}</pre>
+          <pre v-else-if="!f.collapse">{{ f.content }}</pre>
         </section>
         <section class="panel config-steps" v-if="clientOut.steps.length">
           <div class="panel-head"><h2>Étapes</h2></div>

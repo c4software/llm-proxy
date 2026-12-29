@@ -190,7 +190,7 @@ async def lifespan(app: FastAPI):
                  "ou false) : /v1/messages → 404")
     if responses_api.ENABLED:
         log.info("surface Responses ACTIVE : POST /v1/responses, traduit "
-                 "vers /v1/chat/completions (Codex CLI)")
+                 "vers /v1/chat/completions (Codex CLI), GET /v1/codex/models")
     else:
         log.info("surface Responses inactive ([responses].enabled absent "
                  "ou false) : /v1/responses → 404")

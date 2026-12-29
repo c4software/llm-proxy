@@ -354,25 +354,12 @@ placées sous une section existante (`[windows]`, ajoutée par Codex pour
 Windows). Dans ce dernier cas, `codex doctor` indique que `windows.model`
 est ignoré.
 
-Pour Codex (CLI ou application), la case *catalogue* ajoute
-`~/.codex/llm-proxy-models.json`, qui doit être téléchargé et n'est pas
-affiché (`model_catalog_json`). Sans ce fichier, Codex ne connaît pas les
-modèles du proxy : `/model` ne les propose pas et Codex ne tient pas
-compte de leur contexte ni de leurs niveaux de raisonnement. Le fichier
-remplace le catalogue intégré de Codex. Les modèles et leur contexte
-proviennent du proxy ; leurs capacités d'image sont incluses si elles
-sont déclarées. Les modèles de conversation y sont tous, sauf ceux que
-l'on décoche sous la case ; le navigateur retient les modèles décochés,
-un modèle que le proxy ajoute ensuite arrive coché, et le modèle de
-départ y reste toujours. Les niveaux de raisonnement de chaque modèle
-sont ceux que son backend annonce ou déclare
-([`model_efforts`](configuration.md#backendsnom)), à défaut low, medium et
-high ; ils sont proposés sans valeur par défaut, et aucun niveau n'est
-envoyé tant qu'il n'en est pas choisi un. Le fichier est complet et ne
-nécessite aucune commande. Il contient les instructions de base requises par Codex pour
-chaque modèle ; elles proviennent de Codex CLI 0.167.2 (Apache-2.0) et
-sont servies par la page (`config/codex-base-instructions.txt`). Télécharger
-de nouveau le fichier si les modèles du proxy changent.
+Codex (CLI ou application, 0.156 et suivants) lit les modèles du proxy, leur
+contexte et leurs niveaux de raisonnement à l'adresse `model_catalog_url` du
+fichier généré ([Catalogue de Codex](api-responses.md#catalogue-de-codex)).
+Rien n'est à télécharger ni à reprendre quand les modèles du proxy changent.
+Une ligne `model_catalog_json` déjà présente dans `config.toml` l'emporte sur
+cette adresse : la retirer.
 
 *Codex (application de bureau)* génère le même `~/.codex/config.toml` que
 Codex CLI. Lancée depuis le Dock ou le menu Démarrer, l'application ne lit
@@ -381,6 +368,33 @@ la variable d'environnement de la clé pour les applications :
 `launchctl setenv` sous macOS ou une variable d'utilisateur via PowerShell
 sous Windows. Après chaque changement de configuration ou de clé, quitter
 entièrement Codex puis le relancer ; sinon le proxy répond `401`.
+
+*Mistral Vibe* (3.2.4 et suivants) reçoit un fichier à part,
+`~/.vibe/config.d/llm-proxy.toml`, que Vibe lit en plus de
+`~/.vibe/config.toml` : le provider `llm-proxy`, les modèles cochés avec leur
+contexte et la lecture d'images quand le catalogue les donne, et le serveur
+MCP. Le navigateur retient les modèles décochés ; un modèle que le proxy ajoute
+ensuite arrive coché, et le modèle de départ y reste toujours. Aucun compte
+Mistral n'est nécessaire. Points à connaître :
+
+- `~/.vibe/config.toml` l'emporte sur ce fichier : si Vibe démarre sur un
+  autre modèle, choisir celui du proxy avec `/model`, qui y enregistre
+  `active_model` ;
+- les niveaux de raisonnement (`/thinking`) d'un modèle sont ceux que son
+  backend annonce ou déclare
+  ([`model_efforts`](configuration.md#backendsnom)). Vibe démarre alors sur
+  `high`, ou sur le dernier de la liste si elle ne le contient pas ; sans
+  niveaux annoncés, il n'en envoie aucun tant qu'il n'en est pas choisi un.
+  La liste `none`, `low`, `medium`, `high`, `max` est celle par défaut de
+  Vibe, qui la traite comme non annoncée : aucun niveau au départ, et `off`
+  n'envoie pas `none` ;
+- Vibe refuse un modèle dont le contexte est inférieur à 13 334 tokens ;
+- l'agent ne voit que le nom du serveur MCP, `llmproxy`, et trouve ses outils
+  par une recherche. Vibe demande l'accord avant chaque outil, et `vibe -p`
+  les refuse. Pour en autoriser un, ajouter à `~/.vibe/config.toml` la table
+  `[tools.llmproxy_web_search]` avec `permission = "always"`.
+
+Télécharger de nouveau le fichier si les modèles du proxy changent.
 
 *pi / omp* et *OpenCode* lisent le catalogue du proxy avec une extension
 TypeScript `llm-proxy.ts`, disponible par *Copier* et *Télécharger* ; son

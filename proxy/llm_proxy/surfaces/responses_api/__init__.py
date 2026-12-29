@@ -62,8 +62,10 @@ Rangé en parties :
   request.py     la requête : Responses → chat/completions
   response.py    la réponse d'un seul tenant : chat/completions → Responses
   stream.py      le flux : le robinet Translator
+  codex.py       le catalogue des modèles pour Codex (GET /v1/codex/models)
 """
 
+from .codex import models_list  # noqa: F401
 from .common import (  # noqa: F401
     Context,
     ENABLED,

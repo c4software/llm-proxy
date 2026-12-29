@@ -13,6 +13,27 @@ les requêtes par `/v1/responses` et utilisent l'`usage` du backend.
 Réglages (`enabled`, `reasoning_as_summary`) : voir
 [Configuration](configuration.md#responses).
 
+## Catalogue de Codex
+
+`GET /v1/codex/models` rend les modèles de conversation du catalogue à la forme
+que lit Codex (0.156 et suivants) par `model_catalog_url`, à déclarer sur son
+fournisseur. Sans lui, Codex ne connaît ni le contexte des modèles du proxy, ni
+leurs niveaux de raisonnement, et `/model` ne les propose pas.
+
+- Même clé et mêmes modèles que `GET /v1/models` : un compte n'y voit que ceux
+  qu'il peut employer. `404` si `[responses]` est désactivé.
+- Les niveaux d'un modèle sont ceux que son backend annonce ou déclare
+  ([`model_efforts`](configuration.md#backendsnom)), à défaut `low`, `medium` et
+  `high`. Aucun n'est donné par défaut : Codex n'en envoie pas tant qu'il n'en
+  est pas choisi un.
+- Codex n'interroge pas cette adresse sur un proxy ouvert (sans clé) en HTTP,
+  sauf en boucle locale (`localhost`, `127.0.0.1`, `::1`) : servir le proxy en
+  HTTPS ou lui donner une clé.
+- Le contexte est omis si le catalogue ne le donne pas. Les images sont
+  annoncées pour les modèles de type `image-text-to-text`.
+- Chaque modèle porte les instructions de base que Codex exige ; elles
+  proviennent de Codex CLI 0.167.2 (Apache-2.0).
+
 ## Traitement de la requête
 
 - **Outils hébergés.** Lorsque `[tools.web_search]` et `[tools.web_fetch]` sont

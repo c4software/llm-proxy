@@ -52,12 +52,12 @@ test("le Vue de la page compile un gabarit texte (la carte d'une extension)", as
 });
 
 test("les fichiers que la page sert aux clients sont dans le build", async () => {
-  // Les extensions TypeScript de pi, omp et OpenCode, les instructions de
-  // base de Codex (Configuration → Clients) : dans un script, ou en ressource.
+  // Les extensions TypeScript de pi, omp et OpenCode (Configuration →
+  // Clients) : dans un script, ou en ressource.
   const { dir, scripts } = await buildPage();
   const assets = readdirSync(join(dir, "assets"));
-  const files = readdirSync(join(STATIC, "config")).filter((f) => /\.(ts|txt)$/.test(f));
-  assert.ok(files.length >= 3, "fichiers trouvés");
+  const files = readdirSync(join(STATIC, "config")).filter((f) => f.endsWith(".ts"));
+  assert.ok(files.length >= 2, "fichiers trouvés");
   for (const f of files) {
     const head = readFileSync(join(STATIC, "config", f), "utf8").split("\n").find((l) => l.trim().length > 20);
     const stem = f.replace(/\.[^.]+$/, "");

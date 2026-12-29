@@ -18,7 +18,7 @@ from fakes import admin_and_user, bearer, chat_doc, everywhere
 from llm_proxy.access import accounts, oidc
 from llm_proxy.core import config
 from llm_proxy.storage import backends as user_backends, conversations, stats
-from llm_proxy.surfaces import omarchy
+from llm_proxy.surfaces import omarchy, responses_api
 from llm_proxy.tools import webhook as slack
 from llm_proxy.ui import dashboard, webhook_routes
 from llm_proxy.upstream import activity, backends, quotas, relaying
@@ -940,7 +940,9 @@ def test_la_vitesse_d_un_backend_de_compte_ne_vient_que_de_ses_propres_requetes(
     assert len(seen) == 2
 
 
-def test_le_catalogue_ne_montre_que_les_modeles_permis(env):
+def test_le_catalogue_ne_montre_que_les_modeles_permis(env, monkeypatch):
+    """Celui de la page, et celui que Codex lit avec la clé d'un compte :
+    ni les backends d'un autre compte, ni les modèles qu'il ne peut employer."""
     alice, bob, bob_id = admin_and_user(env)
     bob.post("/ui/backends", json={**MINE, "name": "bob"})
     alice.patch(f"/ui/users/{bob_id}", json={"models": ["essai/permis-*"]})
@@ -948,3 +950,9 @@ def test_le_catalogue_ne_montre_que_les_modeles_permis(env):
                        if m["id"].startswith(("essai/", "bob/"))}
     assert ids(bob) == {"essai/permis-1", "bob/permis-1", "bob/autre"}
     assert ids(alice) == {"essai/permis-1", "essai/autre"}
+    everywhere(monkeypatch, responses_api, "ENABLED", True)
+    for who in (alice, bob):
+        key = who.post("/ui/keys", json={"label": "codex"}).json()["key"]
+        r = env.client.get("/v1/codex/models", headers=bearer(key))
+        assert {m["slug"] for m in r.json()["models"]
+                if m["slug"].startswith(("essai/", "bob/"))} == ids(who), r.text
