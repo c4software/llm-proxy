@@ -93,7 +93,7 @@ _SIGHUPS: set[asyncio.Task] = set()
 
 
 def on_sighup() -> asyncio.Task:
-    """SIGHUP (`docker compose kill -s HUP albert-proxy`) : la
+    """SIGHUP (`docker compose exec albert-proxy sh -c 'kill -HUP 1'`) : la
     configuration relue, les réglages rechargeables appliqués à chaud —
     dans une tâche de la boucle, rendue."""
     task = asyncio.get_running_loop().create_task(_sighup())

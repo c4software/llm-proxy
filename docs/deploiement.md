@@ -107,7 +107,8 @@ doit les déclarer dans `volumes:`.
 
 Les réglages se modifient ensuite dans `data/config.toml`, dans le volume,
 ou depuis la page ([Enregistrer depuis la page](configuration.md#enregistrer-depuis-la-page)).
-Certains s'appliquent sans redémarrage (`docker compose kill -s HUP albert-proxy`
+Certains s'appliquent sans redémarrage
+(`docker compose exec albert-proxy sh -c 'kill -HUP 1'`
 ou « Recharger » dans la page) : voir [Rechargement à chaud](configuration.md#rechargement-à-chaud).
 
 Le Dockerfile seul ne livre pas :

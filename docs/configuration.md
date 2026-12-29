@@ -80,8 +80,12 @@ effet au redémarrage (l'état existant est migré).
 
 Le proxy relit `data/config.toml` sans redémarrer :
 
-- par **SIGHUP** : `docker compose kill -s HUP albert-proxy` (ou
-  `kill -HUP <pid>` hors conteneur) ;
+- par **SIGHUP** : `docker compose exec albert-proxy sh -c 'kill -HUP 1'`
+  (ou `kill -HUP <pid>` hors conteneur). Pas de `docker kill -s HUP` ni de
+  `docker compose kill -s HUP` : Docker tient alors le conteneur pour arrêté
+  à la main et, avec `restart: unless-stopped`, ne le relance plus au
+  redémarrage du démon
+  ([moby#41302](https://github.com/moby/moby/issues/41302)) ;
 - par la page : **Configuration → Proxy → Recharger**
   (`POST /ui/config/reload`, admins seulement avec OIDC), ou après
   [*Enregistrer*](#enregistrer-depuis-la-page).
