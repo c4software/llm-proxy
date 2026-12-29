@@ -107,6 +107,8 @@ async def listing(request: Request):
     for rid, e in items:
         vendor = str(e.get("owned_by") or "").lower()
         ctx, max_tokens, entries = await limits(e)
+        # Omarchy n'a pas de niveau « none » ; aucun connu : champ absent.
+        levels = [x for x in e.get("reasoning_efforts") or [] if x != "none"]
         models.append({
             "recipe": rid,
             "name": str(e["id"]),
@@ -117,6 +119,7 @@ async def listing(request: Request):
             "ctx": ctx,
             "max_tokens": max_tokens,
             "input": entries,
+            **({"reasoning_efforts": levels} if levels else {}),
             "unit": "active",
             "error": "",
             "fits": True,

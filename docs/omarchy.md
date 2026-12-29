@@ -20,9 +20,12 @@ conversation. Elle ne porte que des noms, la [vitesse de
 génération](statistiques.md#vitesse-de-génération) mesurée par le proxy
 (`decode_tok_s`, que le panneau d'Omarchy affiche ; relue au plus une fois
 par minute), le contexte, le plafond de réponse
-(`[backends.<nom>].max_tokens`, à défaut 32768, borné par le contexte) et
+(`[backends.<nom>].max_tokens`, à défaut 32768, borné par le contexte),
 les entrées acceptées (`text`, `image` pour un modèle multimodal d'un
-backend `images = true`) ; elle ne contient aucune clé. Le chat passe par
+backend `images = true`) et les niveaux de réflexion connus
+(`reasoning_efforts`, sans `none`, lus par `omarchy-local-ai` 0.24.0 et
+suivants ; voir
+[`model_efforts`](configuration.md#backendsnom)) ; elle ne contient aucune clé. Le chat passe par
 l'auth ordinaire : la clé employée garde les modèles permis de son compte
 et ses statistiques.
 
@@ -50,9 +53,9 @@ Voir [Configuration, `[omarchy]`](configuration.md#omarchy).
 ## Côté Omarchy
 
 Le proxy est pour Omarchy une passerelle : un serveur qui n'est pas une
-machine Omarchy mais publie la même liste. Il faut un `omarchy-local-ai`
-qui sait appairer une passerelle (`omarchy models pair https://…`) ; sans
-cela, Omarchy lit la liste sans clé et la trouve vide.
+machine Omarchy mais publie la même liste. Il faut `omarchy-local-ai` 0.22.0
+ou suivant, qui sait appairer une passerelle (`omarchy models pair
+https://…`) ; sans cela, Omarchy lit la liste sans clé et la trouve vide.
 
 ```bash
 omarchy models pair https://llm.exemple.fr
@@ -63,10 +66,10 @@ omarchy models pair https://llm.exemple.fr
   dans `~/.config/omarchy/agent-local/remotes/llm.{json,key}`. Une clé
   refusée ne range rien. Proxy ouvert (sans `[proxy].api_keys` ni
   comptes) : Entrée, sans clé.
-- La clé est une clé du proxy (*Configuration → Clés*). Omarchy n'accepte
-  que `[A-Za-z0-9_-]`, 16 à 128 caractères, ce que respecte une clé gérée
-  (uuid). Ses modèles permis, ses statistiques et sa révocation valent
-  pour chaque poste qui l'emploie : une clé par poste les sépare.
+- La clé est une clé du proxy (*Configuration → Clés*). Omarchy accepte
+  tout jeton porteur de 16 à 4096 caractères, dont une clé gérée (uuid). Ses
+  modèles permis, ses statistiques et sa révocation valent pour chaque poste
+  qui l'emploie : une clé par poste les sépare.
 - L'adresse est le nom seul, sans chemin ni port, servi avec un
   certificat valide ; le premier label (`llm`) nomme la passerelle et ne
   peut pas être celui d'une machine du tailnet.

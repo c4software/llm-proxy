@@ -12,6 +12,7 @@ from fakes import FakeUpstream, bearer, fake_backend
 from llm_proxy.access import auth
 from llm_proxy.storage import stats
 from llm_proxy.surfaces import omarchy
+from llm_proxy.upstream import backends
 from llm_proxy.upstream import catalog as models
 
 KEY = "0f6c2f9e-4b1a-4c7e-9d4e-2a1b3c4d5e6f"
@@ -93,6 +94,16 @@ def test_sans_plafond_du_backend_la_liste_annonce_32768_borne_par_le_contexte(
     r = proxy.client.get("/local-ai/models.json", headers=bearer(KEY))
     got = {m["recipe"]: m["max_tokens"] for m in r.json()["models"]}
     assert got == {"nu.grand": 32768, "nu.petit": 8192}, got
+
+
+def test_la_liste_porte_les_niveaux_de_reflexion_connus(shared, monkeypatch):
+    """Sans eux, pi enverrait son niveau par défaut (medium) à un modèle qui
+    ne l'a pas. « none » n'est pas un niveau d'Omarchy."""
+    monkeypatch.setattr(backends.BACKENDS["essai"], "model_efforts",
+                        {"gemma-*": ["none", "low", "high"]})
+    r = shared.client.get("/local-ai/models.json", headers=bearer(KEY))
+    assert {m["recipe"]: m.get("reasoning_efforts", "absent") for m in r.json()["models"]} == {
+        "essai.gemma-vision": ["low", "high"], "essai.mistral-small-3.2": "absent"}
 
 
 def test_la_liste_porte_la_vitesse_mesuree_relue_au_plus_une_fois_par_minute(shared, monkeypatch):

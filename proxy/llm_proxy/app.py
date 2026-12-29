@@ -6,7 +6,7 @@ d'ensemble : docs/architecture.md).
 Ce que le proxy garantit :
   * ne transmet QUE les routes nécessaires (proxy.forward_post_paths,
     /v1/chat/completions, /v1/models, /v1/codex/models,
-    GET /v1/audio/voices) — toute autre URL reçoit un 404 local, rien
+    /v1/model-catalog, GET /v1/audio/voices) — toute autre URL reçoit un 404 local, rien
     n'est relayé aveuglément aux backends ;
   * routage par le PRÉFIXE du modèle (backends.py), corps multipart
     compris (multipart.py) ;

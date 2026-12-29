@@ -42,13 +42,10 @@ test("Codex : la page prévient quand il ne lira pas les modèles (proxy ouvert,
   }
 });
 
-test("Vibe : un modèle décoché le reste, un nouveau arrive coché, celui de départ y est toujours", async () => {
-  const names = (config) => config().models.map((m) => m.name);
-  const { panel, config } = await open("vibe", chat("a/depart", "a/autre"));
-  assert.deepEqual(names(config), ["a/autre", "a/depart"]);
-  panel.pickAll(false);
-  await settle();
-  assert.deepEqual(names(config), ["a/depart"]);
-  const next = await open("vibe", chat("a/depart", "a/autre", "a/nouveau"));
-  assert.deepEqual(names(next.config), ["a/depart", "a/nouveau"]);
+test("Vibe, sur un proxy ouvert : la variable de la clé est posée à « unused », sans quoi il ne lit pas les modèles", async () => {
+  const { panel, config } = await open("vibe", chat("a/depart"), { auth_required: false });
+  assert.equal(config().active_model, "a/depart");
+  const set = panel.clientOut.value.files.filter((f) => /unused/.test(f.content)).map((f) => f.lang);
+  assert.deepEqual(set, ["sh", "powershell"]);
+  assert.ok(!panel.clientOut.value.files.some((f) => f.content.includes("Read-Host")));
 });

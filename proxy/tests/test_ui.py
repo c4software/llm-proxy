@@ -345,15 +345,9 @@ def test_models_for_chat_or_the_whole_catalogue(ui, monkeypatch):
     assert ids("?images=1") == ["essai/qwen", "essai/Qwen-Image-2.1"]
     assert [m["image"] for m in ui.client.get("/ui/models?images=1")
             .json()["data"]] == [False, True]
-    # La fenêtre de contexte, quand le catalogue la dit (Codex la reçoit).
+    # La fenêtre de contexte, quand le catalogue la dit.
     assert [m["context"] for m in ui.client.get("/ui/models?all=1")
             .json()["data"]] == [262144, None, None]
-    # Les niveaux de réflexion que déclare le backend (model_efforts), par
-    # motif, casse ignorée ; None : non dits.
-    monkeypatch.setattr(backends.BACKENDS["essai"], "model_efforts",
-                        {"qwen-image*": ["none"], "qwen*": ["none", "low", "xhigh"]})
-    assert [m["efforts"] for m in ui.client.get("/ui/models?all=1").json()["data"]] \
-        == [["none", "low", "xhigh"], None, ["none"]]
     # La vitesse de génération mesurée ; None : pas de mesure.
     monkeypatch.setattr(stats, "decode_speeds", lambda keys=None: {"essai/qwen": 45.26})
     catalog.forget()

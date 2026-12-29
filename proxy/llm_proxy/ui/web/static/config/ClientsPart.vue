@@ -5,19 +5,16 @@
   ou application, Mistral Vibe, pi / omp, OpenCode, SDK OpenAI, curl, Open WebUI, tout client OpenAI, le
   panneau d'agents d'Omarchy), le modèle du
   catalogue (/ui/models), et s'il prend aussi les outils du proxy par son
-  serveur MCP (/mcp). Pour Vibe, les modèles à déclarer se cochent
-  (les décochés restent retenus par le navigateur, un nouveau modèle du
-  proxy arrive coché). La page produit les fichiers à poser, avec leur
-  chemin, et les étapes. La CLÉ n'y figure jamais : elle vit dans un
+  serveur MCP (/mcp). Codex et Vibe lisent eux-mêmes les modèles du proxy.
+  La page produit les fichiers à poser, avec leur chemin, et les étapes.
+  La CLÉ n'y figure jamais : elle vit dans un
   fichier à part (KEYFILE, mode 600, posé une fois), que le profil du shell
   exporte dans une variable (LLM_PROXY_API_KEY par défaut).
 */
 import * as Vue from "vue";
-import * as VueUse from "@vueuse/core";
 import { useCopy, download } from "../lib/files.js";
 import { TZ } from "../lib/format.js";
 import { q, envName, KEYFILE, KEY_SETUP, useAccount, useCatalog } from "./shared.js";
-import { catalogState } from "../lib/catalog.js";
 import { vibeConfig } from "./vibe.js";
 import piExtension from "./pi-llm-proxy.ts?raw";
 import opencodeExtension from "./opencode-llm-proxy.ts?raw";
@@ -77,7 +74,7 @@ const ClientsPart = {
       { id: "omarchy", label: "Panneau d'agents d'Omarchy", service: true },
     ];
     const form = reactive({
-      client: "claude", model: "", small: "", mcp: true, env: "LLM_PROXY_API_KEY", catalog: true,
+      client: "claude", model: "", small: "", mcp: true, env: "LLM_PROXY_API_KEY",
     });
     watch(models, (ms) => {
       if (!form.model && ms.length) form.model = ms[0];
@@ -93,29 +90,6 @@ const ClientsPart = {
     // Replié : une centaine de lignes, qu'on copie ou télécharge.
     const extFile = (path, name, note) => ({ name, download: "llm-proxy.ts", lang: "typescript",
                                              collapse: true, note, content: EXTENSIONS[path] });
-
-    // ── modèles à déclarer (Vibe) ───────────────────────────────────────
-    // Les modèles de conversation, et ceux que l'on en retire : les
-    // décochés, gardés par le navigateur (un modèle nouveau arrive
-    // coché). Le modèle de départ y reste toujours.
-    const chatIds = computed(() => catalogState.data.filter((m) => m.chat).map((m) => m.id).sort());
-    const pickSkip = VueUse.useLocalStorage("llm-proxy-vibe-skip", []);
-    const skipped = () => (Array.isArray(pickSkip.value) ? pickSkip.value : []);
-    const picked = computed({
-      get: () => chatIds.value.filter((id) => id === form.model || !skipped().includes(id)),
-      set: (ids) => {
-        // Ceux d'aujourd'hui décochés (jamais le modèle de départ, dont la
-        // case est figée) ; ceux qui ne sont plus au catalogue, gardés.
-        pickSkip.value = [...skipped().filter((id) => !chatIds.value.includes(id)),
-                          ...chatIds.value.filter((id) => id !== form.model && !ids.includes(id))];
-      },
-    });
-    const pickAll = (all) => { picked.value = all ? chatIds.value : []; };
-    // Leurs entrées du catalogue ; `current`, le modèle de départ, même hors catalogue.
-    const entries = (ids, current) => {
-      const by = Object.fromEntries(catalogState.data.filter((m) => m.chat).map((m) => [m.id, m]));
-      return (current && !ids.includes(current) ? [current, ...ids] : ids).map((id) => ({ ...by[id], id }));
-    };
 
     const clientOut = computed(() => {
       const model = form.model || "<backend>/<modèle>";
@@ -155,11 +129,12 @@ const ClientsPart = {
       // les applications ouverts ensuite (le profil du shell n'existe pas).
       const winKey = () => files.push({ name: "Windows : la variable de l'utilisateur (PowerShell)",
         lang: "powershell", download: "llm-proxy-key.ps1",
-        note: "Saisie masquée, hors de l'historique. Variable d'environnement de l'utilisateur, "
+        note: (auth.value ? "Saisie masquée, hors de l'historique. " : "") + "Variable d'environnement de l'utilisateur, "
           + "lue par les terminaux et applications ouverts ensuite.",
-        content: `$s = Read-Host "Clé du proxy" -AsSecureString\n`
+        content: auth.value ? `$s = Read-Host "Clé du proxy" -AsSecureString\n`
           + `[Environment]::SetEnvironmentVariable(${q(env)}, `
-          + `[Net.NetworkCredential]::new("", $s).Password, "User")\n` });
+          + `[Net.NetworkCredential]::new("", $s).Password, "User")\n`
+          : `[Environment]::SetEnvironmentVariable(${q(env)}, "unused", "User")\n` });
       if (auth.value && form.client !== "openwebui") {
         shell(["codex", "codexapp", "vibe", "pi", "opencode"].includes(form.client) ? "Linux, macOS : la clé, une fois" : "La clé, une fois", KEY_SETUP,
           "Saisie masquée, hors de l'historique du shell.");
@@ -266,16 +241,16 @@ const ClientsPart = {
           files.push({ name: "~/.vibe/config.d/llm-proxy.toml (Windows : %USERPROFILE%\\.vibe\\config.d\\llm-proxy.toml)",
             download: "llm-proxy.toml", lang: "toml",
             note: "Un fichier à part, que Vibe (3.2.4 et suivants) lit en plus de ~/.vibe/config.toml : "
-              + "rien à fusionner. À reprendre ici quand les modèles du proxy changent.",
-            content: vibeConfig({ origin, model, env, auth: auth.value, mcp,
-                                  models: entries(form.catalog ? picked.value : [], model) }) });
-          if (auth.value) {
-            shell("~/.bashrc (ou ~/.zshrc)", exportLine + "\n", "La clé, par l'environnement (Linux, macOS).");
-            winKey();
-          }
-          steps.push("Poser llm-proxy.toml dans ~/.vibe/config.d/ (à créer)" + (auth.value ? ", poser la clé "
-            + "(profil du shell ou variable Windows), ouvrir un nouveau terminal" : "") + ", lancer `vibe` : "
+              + "rien à fusionner. Le proxy y prend la place du fournisseur « mistral » de Vibe : un compte "
+              + "Mistral direct n'y est plus utilisable en même temps.",
+            content: vibeConfig({ origin, model, env, auth: auth.value, mcp }) });
+          shell("~/.bashrc (ou ~/.zshrc)", exportLine + "\n", "La clé, par l'environnement (Linux, macOS)."
+            + (auth.value ? "" : " Proxy ouvert : Vibe demande quand même une valeur pour lire les modèles."));
+          winKey();
+          steps.push("Poser llm-proxy.toml dans ~/.vibe/config.d/ (à créer), poser la variable de la clé "
+            + "(profil du shell ou Windows), ouvrir un nouveau terminal, lancer `vibe` : "
             + "le modèle du proxy s'affiche sous la version. Aucun compte Mistral n'est nécessaire.",
+            "`/model` propose les modèles du proxy, que Vibe relit de lui-même.",
             "Un autre modèle s'affiche : ~/.vibe/config.toml, où `/model` enregistre son choix "
             + "(active_model), l'emporte sur ce fichier. Reprendre le modèle du proxy par `/model`.");
           if (mcp) steps.push("`/mcp` doit lister le serveur llmproxy. L'agent n'en voit que le nom et trouve "
@@ -415,7 +390,7 @@ const ClientsPart = {
 
 
     return { account, clients, form, client, models, clientOut, auth, mcpOn,
-             chatIds, picked, pickAll, copied, copy, download };
+             copied, copy, download };
   },
 };
 
@@ -444,20 +419,6 @@ export default ClientsPart;
             <input type="checkbox" v-model="form.mcp">
             <template v-if="client.mcp">les outils du proxy par son serveur MCP</template>
             <template v-else>déclarer la recherche web du proxy</template></label>
-          <label class="check" v-if="form.client === 'vibe'">
-            <input type="checkbox" v-model="form.catalog">
-            le catalogue des modèles du proxy (/model, contexte)</label>
-          <fieldset class="backend-models" v-if="form.client === 'vibe' && form.catalog && chatIds.length">
-            <legend>Modèles du catalogue <span class="dim">(le modèle de départ y reste)</span></legend>
-            <div class="item-actions">
-              <button type="button" class="btn ghost" @click="pickAll(true)">Tout cocher</button>
-              <button type="button" class="btn ghost" @click="pickAll(false)">Tout décocher</button>
-              <span class="dim">{{ picked.length }} / {{ chatIds.length }}</span></div>
-            <div class="model-picks">
-              <label class="check" v-for="m in chatIds" :key="m">
-                <input type="checkbox" :value="m" v-model="picked" :disabled="m === form.model">
-                <code>{{ m }}</code></label></div>
-          </fieldset>
           <label class="field" v-if="!client.service"><span>Variable de la clé</span>
             <input v-model="form.env" spellcheck="false"></label>
           <p class="note" v-if="!auth && !client.service">Le proxy est ouvert : la clé est libre, la variable vaut

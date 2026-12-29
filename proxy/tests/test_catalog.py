@@ -6,6 +6,8 @@ import asyncio
 
 import httpx
 
+from fakes import bearer
+from llm_proxy.access import auth
 from llm_proxy.upstream import backends, catalog
 
 
@@ -124,6 +126,30 @@ def test_un_catalogue_douteux_ne_rend_ni_doublon_ni_contexte_impossible():
                 {"id": "args", "status": {"args": ["--ctx-size", "0"]}, "meta": {"n_ctx": 1024}}]
         got = asyncio.run(catalog.fetch_models(serving(data, name=f"b{i}")))
         assert [e["max_context_length"] for e in got] == [None, 2048, 1024], bad
+
+
+def test_le_catalogue_de_vibe(proxy, monkeypatch):
+    """GET /v1/model-catalog : les modèles de conversation à la forme que
+    Mistral Vibe lit, qui écarte un modèle sans outils ; sans niveaux connus,
+    `reasoning` est nul (une liste le ferait partir sur l'un d'eux)."""
+    b = serving([{"id": "ocr", "type": "ocr"},
+                 {"id": "vu", "type": "image-text-to-text", "max_context_length": 131072},
+                 {"id": "org/texte", "type": "text-generation"}],
+                name="essai", model_efforts={"vu": ["none", "high"]})
+    monkeypatch.setattr(backends, "BACKENDS", {"essai": b})
+    get = lambda **kw: proxy.client.get("/v1/model-catalog?surface=vibe-code", **kw)
+    able = {"completion_chat": True, "function_calling": True}
+    assert get().json() == {"models": [
+        {"id": "essai/org/texte", "label": "essai/org/texte", "max_context_length": None,
+         "parameters": {"reasoning": None}, "capabilities": {**able, "vision": False}},
+        {"id": "essai/vu", "label": "essai/vu", "max_context_length": 131072,
+         "parameters": {"reasoning": ["none", "high"]}, "capabilities": {**able, "vision": True}}]}
+    monkeypatch.setattr(auth, "PROXY_API_KEYS", ["sk-client"])
+    assert get().status_code == 401
+    assert get(headers=bearer("sk-client")).status_code == 200
+    monkeypatch.setattr(backends, "BACKENDS", {"essai": backend([httpx.ConnectError("down")])})
+    r = get(headers=bearer("sk-client"))
+    assert r.status_code == 502 and r.json()["error"]["type"] == "proxy_error"
 
 
 def test_architecture_a_la_forme_d_openrouter():

@@ -209,11 +209,8 @@ async def ui_models(request: Request):
             b.model_types.get(plain, "text-generation") if b else "")
         if every or kind in CHAT_TYPES or (images and kind == IMAGE_TYPE):
             data.append({"id": entry["id"], "type": kind,
-                         # Pour le générateur de configuration.
+                         # Pour la jauge de la conversation.
                          "context": entry.get("max_context_length"),
-                         # Les niveaux de réflexion qu'il propose
-                         # ([backends.<nom>].model_efforts) ; None : non dits.
-                         "efforts": b.efforts_of(plain) if b else None,
                          # Tokens générés par seconde, mesurés ; None : pas encore.
                          "speed": speeds.get(entry["id"].lower()),
                          "chat": kind in CHAT_TYPES,

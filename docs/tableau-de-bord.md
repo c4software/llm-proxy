@@ -371,12 +371,22 @@ entièrement Codex puis le relancer ; sinon le proxy répond `401`.
 
 *Mistral Vibe* (3.2.4 et suivants) reçoit un fichier à part,
 `~/.vibe/config.d/llm-proxy.toml`, que Vibe lit en plus de
-`~/.vibe/config.toml` : le provider `llm-proxy`, les modèles cochés avec leur
-contexte et la lecture d'images quand le catalogue les donne, et le serveur
-MCP. Le navigateur retient les modèles décochés ; un modèle que le proxy ajoute
-ensuite arrive coché, et le modèle de départ y reste toujours. Aucun compte
-Mistral n'est nécessaire. Points à connaître :
+`~/.vibe/config.toml`. Vibe lit lui-même les modèles du proxy, leur contexte,
+leurs niveaux de raisonnement et la lecture d'images sur
+`GET /v1/model-catalog` : rien n'est à reprendre quand ils changent. Aucun
+compte Mistral n'est nécessaire. Points à connaître :
 
+- le proxy prend la place du fournisseur `mistral` de Vibe, le seul dont il
+  lise les modèles à distance : un compte Mistral direct n'est plus utilisable
+  en même temps, et une table `[[providers]]` nommée `mistral` dans
+  `~/.vibe/config.toml` est à retirer. Le second fournisseur du fichier,
+  `llm-proxy-catalog`, ne sert qu'à cette lecture ;
+- `console_base_url` et `vibe_base_url`, dirigés vers le proxy, sont à garder :
+  sans eux, Vibe envoie la clé du proxy à `console.mistral.ai` et à
+  `chat.mistral.ai`. Une valeur posée dans `~/.vibe/config.toml` l'emporte et
+  est à retirer. La télémétrie de Vibe est coupée ;
+- la variable de la clé est requise même sur un proxy ouvert (`unused`
+  suffit) : sans elle, Vibe ne lit pas le catalogue ;
 - `~/.vibe/config.toml` l'emporte sur ce fichier : si Vibe démarre sur un
   autre modèle, choisir celui du proxy avec `/model`, qui y enregistre
   `active_model` ;
@@ -386,15 +396,12 @@ Mistral n'est nécessaire. Points à connaître :
   `high`, ou sur le dernier de la liste si elle ne le contient pas ; sans
   niveaux annoncés, il n'en envoie aucun tant qu'il n'en est pas choisi un.
   La liste `none`, `low`, `medium`, `high`, `max` est celle par défaut de
-  Vibe, qui la traite comme non annoncée : aucun niveau au départ, et `off`
-  n'envoie pas `none` ;
+  Vibe, qui la traite comme non annoncée : `off` n'y envoie pas `none` ;
 - Vibe refuse un modèle dont le contexte est inférieur à 13 334 tokens ;
 - l'agent ne voit que le nom du serveur MCP, `llmproxy`, et trouve ses outils
   par une recherche. Vibe demande l'accord avant chaque outil, et `vibe -p`
   les refuse. Pour en autoriser un, ajouter à `~/.vibe/config.toml` la table
   `[tools.llmproxy_web_search]` avec `permission = "always"`.
-
-Télécharger de nouveau le fichier si les modèles du proxy changent.
 
 *pi / omp* et *OpenCode* lisent le catalogue du proxy avec une extension
 TypeScript `llm-proxy.ts`, disponible par *Copier* et *Télécharger* ; son

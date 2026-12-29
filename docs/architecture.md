@@ -204,12 +204,13 @@ remplacer aussi les copies importées dans ses sous-modules.
 
 | Fichier | Rôle |
 |---|---|
-| `surfaces/endpoints.py` | `/v1/chat/completions`, `/v1/messages` (et `count_tokens`), `/v1/responses`, `/v1/models`, `/v1/codex/models` ; `start_hosted`, `pinged_stream` |
+| `surfaces/endpoints.py` | `/v1/chat/completions`, `/v1/messages` (et `count_tokens`), `/v1/responses`, `/v1/models`, `/v1/codex/models`, `/v1/model-catalog` ; `start_hosted`, `pinged_stream` |
 | `surfaces/robinet.py` | La base commune des trois `Translator` |
 | `surfaces/chat_api/` | Outils hébergés sur `/v1/chat/completions` : une seule réponse pour plusieurs tours upstream. Paquet : `common`, `declare`, `memory` (échanges cachés ; dans un tour de tâche longue, ceux d'avant les `[tasks].full_rounds` derniers rejoués condensés), `stream` (le `Translator` ; un lien par fichier rendu, le dernier ; un tour clos sans `[DONE]` ni `finish_reason` rendu en échec, `cut_short`) |
 | `surfaces/responses_api/` | Traduction Responses ↔ chat/completions, flux compris ; outils hébergés ; `namespace` aplatis. Paquet : `common`, `request`, `response`, `stream` (le `Translator`), `codex` (le catalogue que lit Codex) |
 | `surfaces/anthropic_api/` | Traduction Messages ↔ chat/completions, flux compris ; `model_map` ; outils serveur `web_search` et `web_fetch`. Paquet : `common`, `request`, `response`, `stream` (le `Translator`) |
 | `surfaces/tool_loop.py` | La boucle des outils hébergés, commune aux trois surfaces |
+| `surfaces/vibe.py` | Le catalogue des modèles à la forme de Mistral Vibe |
 | `surfaces/omarchy.py` | Les modèles vus par `omarchy models` : la liste `/local-ai/models.json`, `/local-ai/<id>/v1/chat/completions` relayé par `endpoints.chat` (`recipe_id` : nom préfixé → identifiant de recette) |
 | `surfaces/relay_routes.py` | `GET /v1/audio/voices` et le catch-all (`forward_post_paths`, sinon `404`) ; l'audio pas à pas : [Voix](voix.md) |
 

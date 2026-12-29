@@ -28,6 +28,11 @@ réglage et outil.
   valeur parmi le plafond `max_tokens` du backend, la sortie maximale
   annoncée (Anthropic) et le contexte d'un modèle de llama.cpp, jamais
   au-delà de son contexte.
+- **Catalogue pour Codex et Vibe** : les mêmes modèles, limités à ceux de
+  conversation, à la forme que chacun lit de lui-même :
+  `GET /v1/codex/models` ([Catalogue de Codex](api-responses.md#catalogue-de-codex))
+  et `GET /v1/model-catalog`
+  ([Mistral Vibe](tableau-de-bord.md#longlet-configuration)).
 - **Limiteur de quotas** (`quotas = true`) : retarde les requêtes pour
   rester sous des limites minute et jour : celles du compte (Albert,
   `/v1/limits`), celles qu'annoncent les en-têtes des réponses (Mistral,

@@ -5,7 +5,7 @@ que porte `chat_template_kwargs` (pi, omp, la page), et la table
 backend de compte (storage/backends.py), qui ramène chaque niveau à ceux que
 le backend accepte : vérifiée ici, appliquée par upstream/relaying.py. La
 table `model_efforts` d'un backend dit les niveaux que proposent ses modèles
-(Codex par /v1/codex/models, Vibe par /ui/models) : vérifiée ici aussi.
+(Codex par /v1/codex/models, Vibe par /v1/model-catalog) : vérifiée ici aussi.
 """
 
 # Les niveaux neutres, du plus bas au plus haut ; « none » coupe la réflexion.

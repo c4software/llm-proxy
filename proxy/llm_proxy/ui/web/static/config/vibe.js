@@ -5,32 +5,30 @@
   lit sous ~/.vibe/config.toml, sans jamais y écrire. La clé n'y figure
   pas, seulement le nom de sa variable.
 */
-import { q, list } from "./shared.js";
-
-const PROVIDER = "llm-proxy";
-
-/** Les niveaux d'un modèle dans les mots de Vibe : « off » pour « none ». */
-const levels = (efforts) => efforts.map((e) => (e === "none" ? "off" : e));
+import { q } from "./shared.js";
 
 /**
- * @param {{origin: string, model: string, env: string, auth: boolean, mcp: boolean,
- *          models: {id: string, context?: number, vision?: boolean, efforts?: string[]}[]}} opts
- *   `model` : celui de départ ; `models` : les entrées du catalogue à déclarer.
+ * Deux fournisseurs pour la même adresse. Vibe ne lit un catalogue
+ * (/v1/model-catalog) que d'un fournisseur en `backend = "mistral"`, et en
+ * range les modèles sous celui qui se nomme `mistral`. Ce dernier reste
+ * « generic » : en « mistral », Vibe perd la réflexion des autres modèles.
+ *
+ * @param {{origin: string, model: string, env: string, auth: boolean, mcp: boolean}} opts
+ *   `model` : celui de départ.
  */
-export function vibeConfig({ origin, model, models, env, auth, mcp }) {
+export function vibeConfig({ origin, model, env, auth, mcp }) {
+  const provider = (name, backend) => ["[[providers]]", `name = ${q(name)}`,
+    `api_base = ${q(origin + "/v1")}`,
+    // Même sur un proxy ouvert : sans clé, Vibe ne lit pas le catalogue.
+    `api_key_env_var = ${q(env)}`, `backend = ${q(backend)}`].join("\n");
   const out = [
     `active_model = ${q(model)}`,
-    ["[[providers]]", `name = ${q(PROVIDER)}`, `api_base = ${q(origin + "/v1")}`,
-     ...(auth ? [`api_key_env_var = ${q(env)}`] : [])].join("\n"),
-    ...models.map((m) => ["[[models]]", `name = ${q(m.id)}`, `provider = ${q(PROVIDER)}`,
-      ...(m.context ? [`max_context_length = ${m.context}`] : []),
-      ...(m.vision ? ["supports_images = true"] : []),
-      // Seulement ceux que le backend annonce ou déclare : une liste écrite
-      // fait partir Vibe sur « high » ; sans elle, il n'envoie aucun niveau
-      // (ni avec off, low, medium, high, max : ses cinq par défaut, que Vibe
-      // tient pour non déclarés).
-      ...(m.efforts && m.efforts.length ? [`thinking_levels = ${list(levels(m.efforts))}`] : []),
-    ].join("\n")),
+    ["# Sans ces adresses, Vibe enverrait la clé du proxy aux serveurs de Mistral",
+     "# (compte, configuration d'organisation). Le proxy n'a pas de télémétrie à lire.",
+     `console_base_url = ${q(origin)}`, `vibe_base_url = ${q(origin)}`,
+     "enable_telemetry = false"].join("\n"),
+    "# Le fournisseur intégré « mistral », dirigé vers le proxy.\n" + provider("mistral", "generic"),
+    "# Celui-ci ne sert qu'à lire la liste des modèles du proxy.\n" + provider("llm-proxy-catalog", "mistral"),
   ];
   if (mcp) {
     out.push(["[[mcp_servers]]", `name = "llmproxy"`, `transport = "streamable-http"`,

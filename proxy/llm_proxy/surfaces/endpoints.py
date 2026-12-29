@@ -19,7 +19,7 @@ from ..storage import tasks
 from ..tools import finish_task
 from ..ui import page_tools
 from ..upstream import quotas, relaying
-from . import anthropic_api, chat_api, responses_api
+from . import anthropic_api, chat_api, responses_api, vibe
 from ..upstream.backends import (
     Backend,
     no_route,
@@ -588,14 +588,27 @@ async def list_models(request: Request):
     return {"object": "list", "data": entries}
 
 
-@router.get("/v1/codex/models")
-async def codex_models(request: Request):
-    """Les modèles de conversation du même catalogue, à la forme que Codex
-    lit par `model_catalog_url` (son `client_version` est ignoré)."""
-    if not responses_api.ENABLED:
-        return responses_disabled()
+async def client_catalog(request: Request, build):
+    """Les modèles de conversation du même catalogue, à la forme que `build`
+    donne pour un client."""
     entries = await merged_models(request)
     if entries is None:
         return error_response("openai", 502, "proxy_error",
-                              "aucun backend joignable pour /v1/codex/models")
-    return responses_api.models_list([e for e in entries if e.get("type") in CHAT_TYPES])
+                              f"aucun backend joignable pour {request.url.path}")
+    return build([e for e in entries if e.get("type") in CHAT_TYPES])
+
+
+@router.get("/v1/codex/models")
+async def codex_models(request: Request):
+    """Celle de Codex, qui la lit par `model_catalog_url` (son
+    `client_version` est ignoré)."""
+    if not responses_api.ENABLED:
+        return responses_disabled()
+    return await client_catalog(request, responses_api.models_list)
+
+
+@router.get("/v1/model-catalog")
+async def vibe_models(request: Request):
+    """Celle de Mistral Vibe, qui la lit sous l'adresse de son fournisseur
+    `mistral` (son `surface` est ignoré)."""
+    return await client_catalog(request, vibe.models_list)
