@@ -42,15 +42,12 @@
 .knowledge-node { cursor: pointer; outline: none; transition: opacity .12s; }
 .knowledge-node.dim { opacity: .48; }
 .knowledge-node.near { opacity: 1; }
-.knowledge-node circle, .knowledge-node rect, .knowledge-node path {
+.knowledge-node .node-shape {
   fill: var(--panel); stroke: var(--accent); stroke-width: 2;
 }
-.knowledge-node[data-kind="solution"] rect { fill: var(--accent-soft); stroke: var(--ok); }
-.knowledge-node[data-kind="missing"] path { stroke: var(--err); stroke-dasharray: 4 3; }
-.knowledge-node:hover circle, .knowledge-node:hover rect, .knowledge-node:hover path,
-.knowledge-node:focus circle, .knowledge-node:focus rect, .knowledge-node:focus path {
-  stroke-width: 4;
-}
+.knowledge-node[data-kind="solution"] .node-shape { fill: var(--accent-soft); stroke: var(--ok); }
+.knowledge-node[data-kind="missing"] .node-shape { stroke: var(--err); stroke-dasharray: 4 3; }
+.knowledge-node:hover .node-shape, .knowledge-node:focus .node-shape { stroke-width: 4; }
 .knowledge-node text {
   fill: var(--ink); text-anchor: middle; font-family: ui-sans-serif, system-ui, sans-serif;
   font-weight: 400; line-height: 1.2; paint-order: stroke; stroke: var(--panel);

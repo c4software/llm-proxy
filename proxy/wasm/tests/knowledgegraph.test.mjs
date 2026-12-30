@@ -2,6 +2,8 @@
 import "./setup.mjs";
 import { test } from "vitest";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as Vue from "vue";
 import { renderToString } from "vue/server-renderer";
 import { layout } from "../../llm_proxy/ui/web/static/knowledge/knowledgegraph.js";
@@ -100,20 +102,45 @@ test("vingt et un nœuds restent dans un canevas large et compact", () => {
     `canevas trop étalé : ${result.width} × ${result.height}`);
 });
 
-test("un graphe dense ne laisse aucune forme superposée", () => {
-  const nodes = Array.from({ length: 100 }, (_, i) => ({ id: `n${i}`, kind: "note", name: `n${i}` }));
-  const links = [];
-  for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
-    links.push({ source: `n${i}`, target: `n${j}`, kind: "note" });
-  }
-  const result = layout({ nodes, links });
-  for (let i = 0; i < result.nodes.length; i++) for (let j = i + 1; j < result.nodes.length; j++) {
-    const a = result.nodes[i], b = result.nodes[j];
-    if (Math.hypot(a.x - b.x, a.y - b.y) < a.clearance + b.clearance + 7.9) {
-      assert.fail(`${a.id} superpose ${b.id}`);
+test("la disposition vient des forces, quelles que soient la taille et la forme du graphe", () => {
+  const shapes = {
+    "liens croisés": (i, n) => i % 4 ? [Math.floor(i / 3)] : [Math.floor(i / 3), (i * 37) % n],
+    "arbre": (i) => i ? [Math.floor((i - 1) / 3)] : [],
+    "carrefours": (i) => [i % 10],
+    "sans lien": () => [],
+    "complet": (i, n) => Array.from({ length: n - 1 - i }, (_, k) => i + 1 + k),
+  };
+  for (const [shape, targets] of Object.entries(shapes)) {
+    for (const count of shape === "complet" ? [100] : shape === "liens croisés" ? [200, 480, 1000] : [300]) {
+      const name = `${shape}, ${count} nœuds`;
+      const graph = {
+        nodes: Array.from({ length: count }, (_, i) => ({ id: `n${i}`, kind: "note", name: `n${i}` })),
+        links: Array.from({ length: count }, (_, i) => targets(i, count)
+          .map((target) => ({ source: `n${i}`, target: `n${target}`, kind: "note" }))).flat(),
+      };
+      const { nodes, edges } = layout(graph);
+      assert.deepEqual(layout(graph).nodes, nodes, name);
+      let total = 0;
+      for (let i = 0; i < count; i++) for (let j = i + 1; j < count; j++) {
+        const a = nodes[i], b = nodes[j], distance = Math.hypot(a.x - b.x, a.y - b.y);
+        // Écrit ainsi, un NaN échoue aussi.
+        if (!(distance >= a.r + b.r)) assert.fail(`${name} : ${a.id} superpose ${b.id}`);
+        total += distance;
+      }
+      for (const axis of ["x", "y"]) {
+        const distinct = new Set(nodes.map((node) => Math.round(node[axis]))).size;
+        assert.ok(distinct > 5 * Math.sqrt(count), `${name} : grille, ${distinct} ${axis} distincts`);
+      }
+      // Sans lien, ou quand tout est lié à tout, il n'y a rien à rapprocher.
+      if (shape === "sans lien" || shape === "complet") continue;
+      const linked = edges.reduce((sum, edge) =>
+        sum + Math.hypot(edge.x1 - edge.x2, edge.y1 - edge.y2), 0) / edges.length;
+      const arbitrary = total / (count * (count - 1) / 2);
+      assert.ok(linked < arbitrary * 0.4,
+        `${name} : liens ${linked.toFixed(1)}, paires ${arbitrary.toFixed(1)}`);
     }
   }
-});
+}, 30_000);
 
 test("les liens restent plus courts que les paires quelconques", () => {
   for (const count of [300, 1000]) {
@@ -176,6 +203,23 @@ test("seuls les liens touchant le nœud actif sont mis en avant", async () => {
   assert.ok(correction);
   assert.match(correction, /dim/);
   assert.doesNotMatch(correction, /near/);
+});
+
+test("la zone de clic agrandie reste invisible et cliquable", async () => {
+  const html = await renderGraph(GRAPH);
+  const hits = html.match(/<circle[^>]*pointer-events="all"[^>]*>/g) || [];
+  assert.equal(hits.length, GRAPH.nodes.length);
+  for (const hit of hits) {
+    assert.match(hit, /fill="transparent" stroke="none"/);
+    assert.doesNotMatch(hit, /class=/);
+  }
+  assert.equal(html.match(/class="node-shape"/g)?.length, GRAPH.nodes.length);
+  // Une règle de la feuille l'emporte sur ces attributs : aucune ne doit viser
+  // les cercles par leur balise.
+  const css = readFileSync(join(import.meta.dirname,
+    "../../llm_proxy/ui/web/static/styles/knowledge.css"), "utf8");
+  assert.match(css, /\.node-shape/);
+  assert.doesNotMatch(css, /\bcircle\b/);
 });
 
 test("la recherche estompe sans recalculer et les isolés partent sans déplacer", async () => {

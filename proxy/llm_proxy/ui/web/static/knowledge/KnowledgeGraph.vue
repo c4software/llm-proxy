@@ -360,11 +360,11 @@ export default KnowledgeGraph;
                @focus="hovered = node.id" @blur="hovered = null">
               <title>{{ fullName(node) }}</title>
               <circle :r="hitRadiusFor(node)" fill="transparent" stroke="none" pointer-events="all"></circle>
-              <circle v-if="node.kind === 'note'" :r="shapeRadiusFor(node)" vector-effect="non-scaling-stroke"></circle>
-              <rect v-else-if="node.kind === 'solution'" :x="-shapeRadiusFor(node)" :y="-shapeRadiusFor(node)"
+              <circle v-if="node.kind === 'note'" class="node-shape" :r="shapeRadiusFor(node)" vector-effect="non-scaling-stroke"></circle>
+              <rect v-else-if="node.kind === 'solution'" class="node-shape" :x="-shapeRadiusFor(node)" :y="-shapeRadiusFor(node)"
                     :width="shapeRadiusFor(node) * 2" :height="shapeRadiusFor(node) * 2" rx="4"
                     vector-effect="non-scaling-stroke"></rect>
-              <path v-else :d="diamond(node, shapeRadiusFor(node))" vector-effect="non-scaling-stroke"></path>
+              <path v-else class="node-shape" :d="diamond(node, shapeRadiusFor(node))" vector-effect="non-scaling-stroke"></path>
               <text v-if="labelIds.has(node.id)" class="node-name" :y="shapeRadiusFor(node) + labelOffset"
                     :font-size="fontSize" :stroke-width="textStrokeWidth">{{ node.label }}</text>
             </g>

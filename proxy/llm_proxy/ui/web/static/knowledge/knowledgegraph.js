@@ -1,10 +1,9 @@
 // @ts-check
 /*
   La mise en page du graphe des connaissances, sans Vue et sans dépendance.
-  Les nœuds sont triés par identifiant et les forces utilisent des positions
-  initiales déterministes : les mêmes données donnent les mêmes coordonnées.
-  La simulation est bornée pour rester utilisable avec 500 notes et 500
-  solutions ; une passe de séparation garantit des nœuds non superposés.
+  Les nœuds sont triés par identifiant et partent de positions déterministes :
+  les mêmes données donnent les mêmes coordonnées. Les forces refroidissent
+  jusqu'à l'arrêt ; une séparation finale garantit des nœuds non superposés.
 */
 
 /** @typedef {{id: string, kind: string, name: string, path?: string,
@@ -15,7 +14,14 @@
 
 const BASE_RADIUS = 14;
 const LINK_DISTANCE = 92;
-const MAX_ITERATIONS = 60;
+const MARGIN = 8; // espace minimal entre deux réserves (`clearance`)
+const REPULSION = 500;
+const GRAVITY = 0.12;
+const DAMPING = 0.6;
+const MIN_STEPS = 60;
+const MAX_STEPS = 300;
+const PAIR_BUDGET = 6e7; // paires visitées par les forces, hors MIN_STEPS
+const SEPARATION_PASSES = 100;
 
 const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const byId = (a, b) => compareText(a.id, b.id);
@@ -26,6 +32,32 @@ function labelOf(node) {
   const basename = value.split("/").pop() || value;
   const label = node.kind === "note" ? basename.replace(/\.md$/i, "") : String(node.name || value);
   return label.length > 28 ? label.slice(0, 27) + "…" : label;
+}
+
+/** Écarte d'une passe les nœuds trop proches ; dit s'il y en avait. */
+function separate(x, y, room) {
+  let moved = false;
+  for (let i = 0; i < x.length; i++) for (let j = i + 1; j < x.length; j++) {
+    // 0.01 : deux nœuds confondus s'écartent aussi.
+    const dx = x[j] - x[i] || 0.01, dy = y[j] - y[i], minimum = room[i] + room[j];
+    const square = dx * dx + dy * dy;
+    if (square >= minimum * minimum) continue;
+    const push = (minimum / Math.sqrt(square) - 1) / 2;
+    x[i] -= dx * push; y[i] -= dy * push;
+    x[j] += dx * push; y[j] += dy * push;
+    moved = true;
+  }
+  return moved;
+}
+
+/** Le facteur, d'au moins 1, dont dilater le dessin pour que rien ne se touche. */
+function dilation(x, y, room) {
+  let factor = 1;
+  for (let i = 0; i < x.length; i++) for (let j = i + 1; j < x.length; j++) {
+    const dx = x[j] - x[i], dy = y[j] - y[i], minimum = room[i] + room[j];
+    factor = Math.max(factor, minimum * minimum / (dx * dx + dy * dy));
+  }
+  return Math.sqrt(factor);
 }
 
 /**
@@ -60,13 +92,13 @@ export function layout(graph) {
     // masqués quand ils se gênent, sont traités à l'écran par graphview.js.
     const clearance = radius + 8;
     return { ...node, degree: degree.get(node.id) || 0, r: radius, label,
-      labelWidth, clearance, x: 0, y: 0, vx: 0, vy: 0 };
+      labelWidth, clearance, x: 0, y: 0 };
   });
   const at = new Map(points.map((point) => [point.id, point]));
   const index = new Map(points.map((point, i) => [point.id, i]));
 
-  // Une initialisation en largeur d'abord place d'abord les voisins dans
-  // chaque composante. Les forces les affinent sans repartir d'une grille.
+  // Ordre de départ : chaque composante en largeur, pour que les voisins
+  // partent proches les uns des autres.
   const adjacency = new Map(points.map((point) => [point.id, []]));
   for (const link of links) {
     adjacency.get(link.source)?.push(link.target);
@@ -79,127 +111,71 @@ export function layout(graph) {
     bfsSeen.add(point.id);
     for (let head = 0; head < queue.length; head++) {
       const id = queue[head];
-      ordered.push(at.get(id));
+      ordered.push(index.get(id));
       for (const next of adjacency.get(id) || []) {
         if (!bfsSeen.has(next)) { bfsSeen.add(next); queue.push(next); }
       }
     }
   }
-  const spacing = Math.max(120, ...points.map((point) => point.clearance * 2 + 24));
-  const initialColumns = Math.min(32, Math.max(1, Math.ceil(Math.sqrt(count))));
-  ordered.forEach((point, i) => {
-    point.x = (i % initialColumns) * spacing;
-    point.y = Math.floor(i / initialColumns) * spacing;
+  // Départ en spirale de tournesol : un disque régulier, sans axe privilégié.
+  const x = new Float64Array(count), y = new Float64Array(count);
+  const vx = new Float64Array(count), vy = new Float64Array(count);
+  const room = Float64Array.from(points, (point) => point.clearance + MARGIN / 2);
+  const spacing = 2 * Math.max(...room);
+  ordered.forEach((i, rank) => {
+    const distance = spacing * Math.sqrt(rank + 0.5) / 2;
+    const angle = rank * Math.PI * (3 - Math.sqrt(5));
+    x[i] = distance * Math.cos(angle);
+    y[i] = distance * Math.sin(angle);
   });
-  const iterations = count > 500 ? 35 : count > 200 ? 60 : MAX_ITERATIONS;
 
-  for (let step = 0; step < iterations; step++) {
-    const forces = points.map(() => ({ x: 0, y: 0 }));
-    // Répulsion : les paires sont bornées par le nombre de nœuds, et le
-    // nombre d'itérations diminue quand le graphe devient grand.
+  // La raideur d'un lien est partagée entre les liens de son bout le moins
+  // relié, et le bout le plus relié bouge le moins : un carrefour ne s'emballe
+  // pas sous la somme de ses liens. Ses liens s'allongent aussi avec la place
+  // que demande le disque de ses voisins.
+  const springs = links.map((link) => {
+    const a = index.get(link.source) ?? 0, b = index.get(link.target) ?? 0;
+    const da = points[a].degree, db = points[b].degree;
+    return { a, b, strength: 1 / Math.min(da, db), share: da / (da + db),
+      length: Math.max(LINK_DISTANCE, room[a] + room[b] + 12,
+        BASE_RADIUS * 2 * Math.sqrt(Math.max(da, db))) };
+  });
+  const steps = Math.max(MIN_STEPS,
+    Math.min(MAX_STEPS, Math.ceil(PAIR_BUDGET / (count * count / 2))));
+  for (let step = 0; step < steps; step++) {
+    // Le refroidissement (de 1 à 0,001) amène la simulation à l'arrêt.
+    const heat = 0.001 ** (step / steps);
+    for (const { a, b, strength, share, length } of springs) {
+      const dx = x[b] + vx[b] - x[a] - vx[a], dy = y[b] + vy[b] - y[a] - vy[a];
+      const distance = Math.sqrt(dx * dx + dy * dy) || 1;
+      const pull = (distance - length) / distance * strength * heat;
+      vx[a] += dx * pull * (1 - share); vy[a] += dy * pull * (1 - share);
+      vx[b] -= dx * pull * share; vy[b] -= dy * pull * share;
+    }
     for (let i = 0; i < count; i++) {
-      const a = points[i];
       for (let j = i + 1; j < count; j++) {
-        const b = points[j];
-        let dx = a.x - b.x, dy = a.y - b.y;
-        let distance = Math.hypot(dx, dy);
-        if (distance < 0.001) {
-          const angle = ((i + 1) * 2.399963 + (j + 1) * 0.731) % (Math.PI * 2);
-          dx = Math.cos(angle) * 0.01;
-          dy = Math.sin(angle) * 0.01;
-          distance = 0.01;
-        }
-        const minimum = a.clearance + b.clearance + 12;
-        const force = 4200 / Math.max(distance * distance, 100)
-          + Math.max(0, minimum - distance) * 20;
-        const fx = dx / distance * force, fy = dy / distance * force;
-        forces[i].x += fx; forces[i].y += fy;
-        forces[j].x -= fx; forces[j].y -= fy;
+        const dx = x[i] - x[j], dy = y[i] - y[j];
+        const square = dx * dx + dy * dy;
+        const push = REPULSION * heat / Math.max(square, 100);
+        vx[i] += dx * push; vy[i] += dy * push;
+        vx[j] -= dx * push; vy[j] -= dy * push;
       }
-    }
-    for (const link of links) {
-      const a = at.get(link.source), b = at.get(link.target);
-      const ai = index.get(link.source), bi = index.get(link.target);
-      if (!a || !b || ai === undefined || bi === undefined) continue;
-      const dx = b.x - a.x, dy = b.y - a.y;
-      const distance = Math.max(0.001, Math.hypot(dx, dy));
-      const desired = Math.max(LINK_DISTANCE, a.clearance + b.clearance + 20);
-      const force = (distance - desired) * 0.15;
-      const fx = dx / distance * force, fy = dy / distance * force;
-      forces[ai].x += fx; forces[ai].y += fy;
-      forces[bi].x -= fx; forces[bi].y -= fy;
+      // Une attraction vers le centre évite que les groupes s'éloignent.
+      vx[i] -= x[i] * GRAVITY * heat;
+      vy[i] -= y[i] * GRAVITY * heat;
     }
     for (let i = 0; i < count; i++) {
-      const point = points[i];
-      // Une attraction vers le centre évite que les groupes s'éloignent.
-      forces[i].x -= point.x * 0.002;
-      forces[i].y -= point.y * 0.002;
-      point.vx = finite((point.vx + forces[i].x) * 0.82, 0);
-      point.vy = finite((point.vy + forces[i].y) * 0.82, 0);
-      point.vx = Math.max(-35, Math.min(35, point.vx));
-      point.vy = Math.max(-35, Math.min(35, point.vy));
-      point.x = finite(point.x + point.vx, 0);
-      point.y = finite(point.y + point.vy, 0);
+      x[i] += vx[i] *= DAMPING;
+      y[i] += vy[i] *= DAMPING;
     }
+    separate(x, y, room);
   }
 
-  // Séparation déterministe par grille spatiale : deux formes ne se
-  // recouvrent pas, même dans une densité élevée.
-  const separate = (passes) => {
-    const cellSize = Math.max(1, ...points.map((point) => point.clearance * 2 + 16));
-    for (let pass = 0; pass < passes; pass++) {
-      let moved = false;
-      const cells = new Map();
-      const resolve = (i, j) => {
-        const a = points[i], b = points[j];
-        let dx = b.x - a.x, dy = b.y - a.y;
-        let distance = Math.hypot(dx, dy);
-        const minimum = a.clearance + b.clearance + 8;
-        if (distance >= minimum) return;
-        if (distance < 0.001) {
-          const angle = (i * 1.7 + j * 2.3) % (Math.PI * 2);
-          dx = Math.cos(angle); dy = Math.sin(angle); distance = 1;
-        }
-        const push = (minimum - distance) / 2 + 0.02;
-        const px = dx / distance * push, py = dy / distance * push;
-        a.x -= px; a.y -= py; b.x += px; b.y += py;
-        moved = true;
-      };
-      for (let i = 0; i < count; i++) {
-        const point = points[i];
-        const cx = Math.floor(point.x / cellSize), cy = Math.floor(point.y / cellSize);
-        // La taille de cellule couvre le plus grand rayon : seuls les
-        // voisinages 3×3 peuvent contenir une paire en chevauchement.
-        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
-          for (const j of cells.get(`${cx + ox},${cy + oy}`) || []) resolve(j, i);
-        }
-        const key = `${cx},${cy}`;
-        if (!cells.has(key)) cells.set(key, []);
-        cells.get(key).push(i);
-      }
-      if (!moved) break;
-    }
-  };
-  separate(count > 200 ? 180 : 60);
-  const overlaps = () => {
-    for (let i = 0; i < count; i++) for (let j = i + 1; j < count; j++) {
-      const a = points[i], b = points[j];
-      if (Math.hypot(a.x - b.x, a.y - b.y) < a.clearance + b.clearance + 7.9) return true;
-    }
-    return false;
-  };
-  // Secours réservé aux graphes très denses où la séparation ne suffit pas.
-  // Les graphes usuels (1,2 lien en moyenne par nœud) ne l'atteignent pas
-  // dans les cas testés.
-  if (overlaps()) {
-    const radius = Math.max(...points.map((point) => point.clearance));
-    const spacing = radius * 2 + 16;
-    const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
-    points.forEach((point, index) => {
-      point.x = (index % cols) * spacing;
-      point.y = Math.floor(index / cols) * spacing;
-    });
-  }
+  // Quelques passes écartent les dernières formes qui se touchent ; dilater
+  // l'ensemble du peu qui manque encore garantit l'écart sans déformer.
+  for (let pass = 0; pass < SEPARATION_PASSES && separate(x, y, room); pass++);
+  const factor = dilation(x, y, room);
+  points.forEach((point, i) => { point.x = x[i] * factor; point.y = y[i] * factor; });
 
   // Si le graphe est plus haut que large, le tourner préserve les distances
   // et les non-recouvrements tout en donnant un canevas plus large que haut.
@@ -224,7 +200,7 @@ export function layout(graph) {
     + Math.max(point.r + 38, point.clearance)));
   const offsetX = 72 - minX, offsetY = 42 - minY;
   for (const point of points) { point.x += offsetX; point.y += offsetY; }
-  const publicNodes = points.map(({ vx, vy, ...point }) => ({
+  const publicNodes = points.map((point) => ({
     ...point, x: finite(point.x), y: finite(point.y),
   }));
   return {
