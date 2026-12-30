@@ -4,7 +4,7 @@ sous `/memories`, rangés par client (voir memories.py). C'est la forme de
 l'outil `memory` d'Anthropic — mêmes commandes, mêmes arguments :
 
   view         {path, view_range?}   un répertoire : ses fichiers ; un
-                                     fichier : son contenu, lignes numérotées
+                                     fichier : son contenu numéroté, puis ses liens
   create       {path, file_text}     crée ou remplace un fichier
   str_replace  {path, old_str, new_str}   remplace UNE occurrence exacte
   insert       {path, insert_line, insert_text}   insère après la ligne N
@@ -40,6 +40,7 @@ import time
 from .. import prompts
 from ..core import config
 from ..storage import memories
+from . import knowledge
 from .contract import Call, Result, Tool, ToolError, ToolName
 
 ENABLED = config.flag("tools.memory.enabled", False)
@@ -117,7 +118,11 @@ def _view(owner: str, args: dict) -> str:
     out = _numbered("\n".join(lines[first - 1:last]), first)
     note = (f"\n[lines {first}-{last} of {len(lines)}; pass view_range for more]"
             if last < len(lines) or first > 1 else "")
-    return f"{path}{_lifetime(entry['expires'])}:\n{out}{note}"
+    # Les liens sont lus dans tout le fichier, y compris hors de view_range ;
+    # ils restent après le contenu numéroté et ne changent pas sa numérotation.
+    from . import solution as solution_tool
+    links = knowledge.view_links(owner, path, solution_tool.ENABLED, entry["content"])
+    return f"{path}{_lifetime(entry['expires'])}:\n{out}{note}{links}"
 
 
 def _existing(owner: str, args: dict) -> tuple[str, str]:

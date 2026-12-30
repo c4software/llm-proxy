@@ -32,7 +32,7 @@ import { num, stamp as when } from "../lib/format.js";
 
 const MemoryPanel = {
   props: { compact: { type: Boolean, default: false },
-           stamp: { type: Number, default: 0 } },
+           stamp: { type: Number, default: 0 }, target: { type: Object, default: null } },
   emits: ["close", "unauthorized"],
   setup(props, { emit }) {
     const { ref, computed, onMounted, watch } = Vue;
@@ -49,6 +49,10 @@ const MemoryPanel = {
     const error = ref(false);
     const confirming = ref(false);
     const busy = ref(false);
+    const handledTarget = ref(null);
+    let opening = 0;
+    let targetStamp = -1;
+    let targetPending = false;
 
     const dirty = computed(() => content.value !== original.value
       || until.value !== originalUntil.value
@@ -98,23 +102,49 @@ const MemoryPanel = {
     // `again` : une relecture du fichier déjà ouvert, que l'on n'a pas
     // demandée. Elle s'efface devant ce qui s'est fait en l'attendant.
     async function open(p, again = false) {
-      if (busy.value) return;
+      if (busy.value) return false;
+      const mine = ++opening;
+      // Une ouverture demandée par le graphe ne doit jamais effacer une
+      // frappe ou un nouveau fichier non enregistré.
+      if (dirty.value && !again) {
+        say("Enregistrez ou annulez la modification en cours avant d'ouvrir une autre note.", true);
+        return false;
+      }
       try {
         const j = await call("GET", "/ui/memory/file?path=" + encodeURIComponent(p));
-        if (again && (dirty.value || selected.value !== p)) return;
+        if (mine !== opening) return false;
+        if (again && (dirty.value || selected.value !== p)) return false;
+        if (!again && dirty.value) {
+          say("Enregistrez ou annulez la modification en cours avant d'ouvrir une autre note.", true);
+          return false;
+        }
         selected.value = j.path;
         path.value = j.path;
         content.value = original.value = j.content;
         until.value = originalUntil.value = local(j.expires);
         confirming.value = false;
         say("");
+        return true;
       } catch (e) {
         say(`Ouverture impossible : ${e.message}`, true);
         load();
+        return false;
       }
     }
 
+    function prepare(p) {
+      if (dirty.value) {
+        say("Enregistrez ou annulez la modification en cours avant de créer une note.", true);
+        return false;
+      }
+      fresh();
+      path.value = p;
+      say("Nouvelle note prête à être écrite.");
+      return true;
+    }
+
     function fresh() {
+      opening++;
       selected.value = null;
       path.value = "/memories/";
       content.value = original.value = "";
@@ -167,12 +197,28 @@ const MemoryPanel = {
     const short = (p) => p.replace(/^\/memories\//, "");
 
     onMounted(load);
-    watch(() => props.stamp, async () => {
+    watch(() => props.stamp, async (stamp) => {
       await load();
-      if (selected.value !== null && !dirty.value) open(selected.value, true);
+      // Seule une cible arrivée avec ce stamp prioritaire saute la
+      // réouverture. Une cible du premier montage ne bloque pas le suivant.
+      const skipReopen = targetPending || targetStamp === stamp;
+      if (targetStamp === stamp) targetStamp = -1;
+      if (!skipReopen && selected.value !== null && !dirty.value) open(selected.value, true);
     });
+    watch(() => props.target, async (target) => {
+      if (!target || target.part !== "memory" || target === handledTarget.value) return;
+      handledTarget.value = target;
+      targetStamp = props.stamp;
+      targetPending = true;
+      try {
+        if (target.create) prepare(target.path);
+        else await open(target.path);
+      } finally {
+        targetPending = false;
+      }
+    }, { immediate: true });
     return { enabled, files, usage, selected, path, content, until, lifetime,
-             status, error, confirming, busy, dirty, renaming, open, fresh,
+             status, error, confirming, busy, dirty, renaming, open, fresh, prepare,
              save, remove, load, num, when, short };
   },
 };

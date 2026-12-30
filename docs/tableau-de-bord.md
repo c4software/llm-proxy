@@ -114,18 +114,30 @@ de la page. La page ne consomme des tokens que lorsque le chat est ouvert
 ## La vue Connaissances
 
 La vue <kbd>#knowledge</kbd> réunit ce que les modèles gardent d'une
-conversation à l'autre pour le compte connecté (ou la clé), une partie par
-outil actif :
+conversation à l'autre pour le compte connecté (ou la clé), avec les parties
+*Mémoire* et *Solutions*, puis le *Graphe* :
 
 - *Mémoire* (`[tools.memory]`) : les fichiers de l'outil `memory`, à lire,
   corriger, renommer ou supprimer. Voir
   [Mémoire persistante](outils-heberges.md#mémoire-persistante-memory) ;
 - *Solutions* (`[tools.solution]`) : les solutions de l'outil `solution`, à
   chercher, lire en graphe ou supprimer ; elles ne se modifient pas. Voir
-  [Solutions gardées](outils-heberges.md#solutions-gardées-solution).
+  [Solutions gardées](outils-heberges.md#solutions-gardées-solution) ;
+- *Graphe* : les notes, les notes manquantes et les solutions reliées, dès
+  que la mémoire ou les solutions sont actives. Le graphe SVG se dispose par
+  forces, avec zoom, déplacement, recherche et mise en avant des voisins.
+  La recherche estompe les autres nœuds sans recalculer la disposition ;
+  masquer les isolés les retire sans déplacer les autres. Les noms gardent
+  une taille lisible à l'écran ; ceux qui se chevauchent sont masqués selon
+  la priorité, et le zoom en révèle d'autres. Le canevas est resserré et
+  orienté plus large que haut. Une légende des trois formes accompagne le
+  dessin. Choisir un nœud donne ses liens et rétroliens cliquables, et permet
+  d'ouvrir la note ou la solution correspondante.
 
-La liste de la partie ouverte est relue à chaque retour sur elle ; un
-fichier de mémoire en cours de modification est gardé tel quel.
+Les [liens entre notes](outils-heberges.md#liens-entre-notes) sont lus dans
+leur contenu, sans table supplémentaire. La liste de la partie ouverte est
+relue à chaque retour sur elle ; un fichier de mémoire en cours de
+modification est gardé tel quel, même quand le graphe demande son ouverture.
 
 ## Connexion par clé
 

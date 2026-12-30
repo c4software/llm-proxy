@@ -19,7 +19,7 @@ Fonctions disponibles autour du relais :
 - Catalogue de modèles unifié (`/v1/models`).
 - Outils hébergés exécutés par le proxy : recherche et lecture web
   (SearXNG), OCR, transcription, génération d'images, mémoire persistante,
-  solutions gardées, exécution de code
+  solutions gardées et graphe des connaissances, exécution de code
   ([Exécution de code](docs/execution-de-code.md)), lecture de dépôts
   ([Dépôts](docs/depots.md)), envoi vers un webhook et serveurs MCP.
 - Webhooks par compte : réception de messages au format Slack, réponse par

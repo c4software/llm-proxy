@@ -112,6 +112,9 @@ réglage et outil.
   modèle a résolu un problème, relu d'un autre client ou d'une autre
   conversation, affiché en graphe, jamais modifié.
   [Solutions gardées](outils-heberges.md#solutions-gardées-solution)
+- **Graphe des connaissances** : les notes reliées par `[[cible]]`, les notes
+  manquantes et les solutions, explorables dans la vue *Connaissances*.
+  [La vue Connaissances](tableau-de-bord.md#la-vue-connaissances)
 - **Serveurs MCP** : leurs outils deviennent des outils hébergés. Partagés
   (`[tools.mcp.<serveur>]`), avec une clé commune ou le jeton de chaque
   compte ; ou personnels (`[user_mcp]`), ajoutés par un compte pour lui

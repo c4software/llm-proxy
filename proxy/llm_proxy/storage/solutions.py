@@ -201,6 +201,19 @@ def search(owner: str, query: str, limit: int | None = None,
     return [_summary(s) for s in found[:limit]], len(found)
 
 
+def graph_entries(owner: str) -> list[dict]:
+    """Les métadonnées du graphe : id, titre et solution corrigée.
+
+    La requête est bornée au propriétaire ; le texte des solutions n'en
+    fait pas partie et n'est jamais copié dans le graphe des connaissances.
+    """
+    rows = _run(lambda c: c.execute(
+        "SELECT id, title, replaces FROM solutions WHERE owner = ? "
+        "ORDER BY id", (owner,)).fetchall())
+    return [{"id": sid, "title": title, "replaces": replaces}
+            for sid, title, replaces in rows]
+
+
 def get(owner: str, sid) -> dict | None:
     sid = _check_id(sid)
 

@@ -47,6 +47,7 @@ from . import (  # noqa: F401
     finish_task,
     code_execution,
     image_generation,
+    knowledge,
     mcp,
     memory,
     net,

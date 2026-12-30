@@ -3,12 +3,13 @@
 /*
   La vue « Connaissances » (#knowledge) : ce que les modèles gardent d'une
   conversation à l'autre, que le compte relit. Un sélecteur de parties
-  (parts.js), chacune un composant :
+  (parts.js), chacune un composant (le Graphe regroupe les deux outils) :
 
     ../memory/MemoryPanel.vue  les fichiers de l'outil `memory`, à lire et
                                corriger (aussi le panneau latéral du chat)
     SolutionsPart.vue          les solutions de l'outil `solution`, en
                                lecture ; SolutionGraph.vue, leur graphe
+    KnowledgeGraph.vue         le graphe des notes, manquants et solutions
 
   La vue reste montée quand on la quitte, et une partie quand on passe à
   l'autre (<keep-alive>) : une modification en cours les attend. Au retour,
@@ -29,8 +30,13 @@ const KnowledgeView = {
     const stored = VueUse.useLocalStorage("llm-proxy-knowledge-part", "");
     const part = computed(() => (parts.value.find((p) => p.id === stored.value) || parts.value[0]));
     const stamp = ref(0);
+    const target = ref(/** @type {any} */ (null));
     watch([() => props.active, part], ([on]) => { if (on) stamp.value++; });
-    return { parts, part, stored, stamp, PARTS };
+    function openFromGraph(requested) {
+      target.value = { ...requested };
+      stored.value = requested.part;
+    }
+    return { parts, part, stored, stamp, target, openFromGraph, PARTS };
   },
 };
 export default KnowledgeView;
@@ -45,11 +51,13 @@ export default KnowledgeView;
     </div>
     <div class="config-keys" v-if="part">
       <keep-alive>
-        <component :is="part.component" :stamp="stamp" @unauthorized="$emit('unauthorized')"></component>
+        <component :is="part.component" :stamp="stamp"
+                   :target="part.id === 'graph' ? null : target"
+                   @unauthorized="$emit('unauthorized')" @open="openFromGraph"></component>
       </keep-alive>
     </div>
     <div class="panel login" v-else>
       <p>Aucun outil qui garde des connaissances n'est actif sur ce proxy
-        (<template v-for="(p, i) in PARTS" :key="p.id">{{ i ? ", " : "" }}<code>[tools.{{ p.tool }}]</code></template>).</p></div>
+        (<template v-for="(p, i) in PARTS.filter((p) => p.tool)" :key="p.id">{{ i ? ", " : "" }}<code>[tools.{{ p.tool }}]</code></template>).</p></div>
   </div>
 </template>

@@ -26,7 +26,14 @@ export function mount(component, props = {}) {
   let panel;
   const spied = { ...component, render: () => null,
                   setup: (p, ctx) => (panel = component.setup(p, ctx)) };
-  const app = createApp({ render: () => Vue.h(spied, { ...given, onUnauthorized: () => events.push("unauthorized") }) });
+  const app = createApp({ render: () => Vue.h(spied, {
+    ...given,
+    onUnauthorized: () => events.push("unauthorized"),
+    onOpen: (request) => {
+      if (given.onOpen) given.onOpen(request);
+      else events.push({ open: request });
+    },
+  }) });
   app.mount({});
   apps.push(app);
   return { panel, props: given, events };

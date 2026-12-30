@@ -138,6 +138,36 @@ def read(owner: str, path: str) -> str | None:
     return entry["content"] if entry else None
 
 
+def contents(owner: str) -> list[dict]:
+    """Les chemins et contenus de tous les fichiers du client.
+
+    Le graphe des connaissances lit cet instantané en une requête ; il ne
+    garde aucune copie de liens et ne voit jamais les autres clients.
+    """
+    rows = _run(lambda c: c.execute(
+        "SELECT path, content FROM files WHERE owner = ? ORDER BY path",
+        (owner,)).fetchall())
+    return [{"path": path, "content": content} for path, content in rows]
+
+
+def contents_for_graph(owner: str) -> tuple[list[str], list[dict]]:
+    """Les chemins de tous les fichiers et les contenus qui peuvent citer.
+
+    Une même transaction efface les échus, puis ne transfère le contenu que
+    des fichiers contenant `[[`. `memory view` peut ainsi chercher les
+    rétroliens sans relire les notes sans lien.
+    """
+    def go(c):
+        paths = [row[0] for row in c.execute(
+            "SELECT path FROM files WHERE owner = ? ORDER BY path", (owner,))]
+        rows = c.execute(
+            "SELECT path, content FROM files WHERE owner = ? "
+            "AND instr(content, '[[') > 0 ORDER BY path", (owner,)).fetchall()
+        return paths, rows
+    paths, rows = _run(go)
+    return paths, [{"path": path, "content": content} for path, content in rows]
+
+
 def stat(owner: str, path: str) -> dict | None:
     """Le fichier et son échéance : {content, created, updated, expires},
     ou None."""

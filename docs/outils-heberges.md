@@ -630,6 +630,32 @@ fichier échu devient invisible aussitôt et est effacé à l'opération suivant
 Une base d'avant reçoit la colonne à sa première ouverture, tous ses fichiers
 persistants.
 
+### Liens entre notes
+
+Dans le contenu d'un fichier, `[[cible]]` ou `[[cible|texte affiché]]` cite
+une autre note. La cible est un chemin (`/memories/projets/alpha.md` ou
+`projets/alpha.md`) ou un nom seul (`alpha`), avec extension facultative et
+sans tenir compte de la casse. Le nom exact puis le nom sans sa dernière
+extension sont comparés (`v1.2` trouve `v1.2.md`, mais `notes` ne trouve pas
+`notes.2026.md`). `[[solution:<identifiant>]]` cite une
+solution gardée. Les blocs de code clôturés et le code en ligne ne produisent
+pas de lien ; un code en ligne ne traverse pas une ligne vide. Un nom seul
+qui désigne plusieurs fichiers est ambigu : aucun fichier n'est choisi au
+hasard. Une cible absente devient un nœud manquant, une seule fois par cible
+(`zeta`, `zeta.md` et `/memories/zeta.md` partagent ce nœud) ; une note qui se
+cite elle-même ou répète un lien ne crée ni boucle ni doublon. Depuis un nœud
+manquant, la création ajoute `.md`, sauf si la cible finit par `.md` ou `.txt`.
+Les liens sont recalculés à la lecture, sans table ni appel de modèle, et un
+fichier échu n'existe plus.
+
+`memory view` ajoute après le contenu les liens sortants résolus en chemins,
+les manquants et ambiguïtés signalés, puis les rétroliens, en 40 lignes au
+plus. Les entrées sont indentées et libellées régulièrement (`missing:`,
+`solution:`, `ambiguous:`). Pour chercher les rétroliens, seuls les contenus
+contenant `[[` sont transférés ; les autres chemins restent résolus depuis les
+métadonnées. La numérotation et `view_range` ne changent pas ; sans lien ni
+rétrolien, la sortie est inchangée.
+
 **Cloisonnée par clé** :
 
 - Un fichier appartient à la clé qui l'a écrit (`call.client`, condensé de
@@ -654,7 +680,10 @@ connectée à `/ui` (lecture, édition, renommage, suppression), jamais ceux d'u
 autre clé, avec leur échéance (« expire le … » dans la liste ; *Durée de vie* :
 *Persistant* ou *Jusqu'au* une date, dans l'éditeur). Routes, même cookie :
 `GET /ui/memory`, `GET|PUT|DELETE /ui/memory/file` (`expires` : horodatage ou
-`null` ; absent du `PUT`, inchangé), `POST /ui/memory/rename`.
+`null` ; absent du `PUT`, inchangé), `POST /ui/memory/rename`. Le graphe de
+toutes les connaissances est servi par `GET /ui/knowledge/graph` : il rend
+les nœuds et liens du compte, sans contenu de fichier. Un outil désactivé ne
+fournit ni nœud ni lien ; si les deux sont désactivés, la route répond 404.
 
 > Ce qu'un modèle range ici revient dans les conversations suivantes : une page
 > web lue par un agent peut lui faire écrire une consigne durable. Relisez-la
@@ -714,6 +743,10 @@ est refusé ; `search` et `read` restent permis.
 
 Présenté sur `/v1/chat/completions` (`{"type": "solution"}` ou
 `[chat].always`), `/v1/tools` et le [serveur MCP](#serveur-mcp--mcp).
+
+Une note peut citer une solution avec `[[solution:<identifiant>]]` ; les
+corrections relient aussi les solutions entre elles dans le
+[graphe des connaissances](tableau-de-bord.md#la-vue-connaissances).
 
 **Tableau de bord** : *Connaissances → Solutions* cherche, lit et supprime
 les solutions du compte connecté. Une solution s'affiche en **graphe** : un

@@ -19,7 +19,7 @@ const { nextTick, onMounted, ref, watch } = Vue;
 
 const SolutionsPart = {
   components: { SolutionGraph },
-  props: { stamp: { type: Number, default: 0 } },
+  props: { stamp: { type: Number, default: 0 }, target: { type: Object, default: null } },
   emits: ["unauthorized"],
   setup(props, { emit }) {
     const list = ref(/** @type {any[] | null} */ (null));    // null : pas encore lue
@@ -34,6 +34,7 @@ const SolutionsPart = {
     let asked = "";                     // la dernière solution demandée
     let wanted = "";                    // les derniers mots demandés
     let turn = 0;                       // la dernière lecture de la liste
+    const handledTarget = ref(null);
 
     /** @param {any} e */
     function fail(e) {
@@ -90,6 +91,11 @@ const SolutionsPart = {
     const reads = (n) => (n ? `relue ${num(n)} fois` : "jamais relue");
     onMounted(load);
     watch(() => props.stamp, load);
+    watch(() => props.target, (target) => {
+      if (!target || target.part !== "solutions" || target === handledTarget.value) return;
+      handledTarget.value = target;
+      read(target.id);
+    }, { immediate: true });
     // Le champ vidé, à la main ou par sa croix : la liste entière revient.
     watch(query, (q) => { if (!q.trim() && wanted) load(); });
     return { list, max, query, searched, open, error, armed, busy, article, load, read, remove, reads, num, when };

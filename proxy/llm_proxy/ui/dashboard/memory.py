@@ -1,12 +1,13 @@
 """
 La MÉMOIRE des modèles, sous /ui : lire, écrire, renommer, effacer les
-fichiers de l'outil `memory` du compte.
+fichiers de l'outil `memory` du compte et le graphe de ses connaissances.
 """
 
 import asyncio
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from ... import tools
+from ...tools import knowledge
 from ...storage import memories
 from ...access.auth import ui_client
 from ...core.httputil import error_response, json_only, parse_json
@@ -46,6 +47,18 @@ async def ui_memory_list(request: Request):
     files = await asyncio.to_thread(memories.list_files, owner)
     return {"object": "list", "data": files,
             "usage": await asyncio.to_thread(memories.usage, owner)}
+
+
+@router.get("/ui/knowledge/graph")
+async def ui_knowledge_graph(request: Request):
+    """Le graphe du compte, sans contenu de fichier, avec le cookie /ui."""
+    memory_on = tools.memory.ENABLED
+    solutions_on = tools.solution.TOOL.enabled
+    if not memory_on and not solutions_on:
+        return error_response("openai", 404, "unknown_route",
+                              "connaissances désactivées ([tools.memory] et [tools.solution])")
+    return await asyncio.to_thread(knowledge.graph, ui_client(request),
+                                   memory_on, solutions_on)
 
 
 @router.get("/ui/memory/file")

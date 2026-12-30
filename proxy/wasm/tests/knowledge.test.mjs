@@ -50,6 +50,74 @@ test("la relecture au retour sur la vue n'efface ni une frappe, ni le fichier ch
   assert.equal(panel.selected.value, null);
 });
 
+test("l'ouverture demandée par le graphe ne perd pas une note modifiée", async () => {
+  const { panel, props } = mount(MemoryPanel, { target: null });
+  await reply("GET", "/ui/memory", { data: [{ path: NOTE }] });
+  panel.open(NOTE);
+  await reply("GET", FILE, { path: NOTE, content: "abc" });
+  panel.content.value = "brouillon non enregistré";
+  props.target = { part: "memory", n: 1, path: "/memories/autre.md" };
+  await settle();
+  assert.equal(panel.content.value, "brouillon non enregistré");
+  assert.equal(panel.selected.value, NOTE);
+  assert.equal(pending.filter((request) => request.url.includes("autre")).length, 0);
+});
+
+test("une ouverture demandée avant le montage de Mémoire aboutit", async () => {
+  const { panel } = mount(MemoryPanel, { target: { part: "memory", n: 1, path: NOTE } });
+  await reply("GET", FILE, { path: NOTE, content: "abc" });
+  await reply("GET", "/ui/memory", { data: [{ path: NOTE }] });
+  assert.equal(panel.selected.value, NOTE);
+  assert.equal(panel.content.value, "abc");
+});
+
+test("la relecture de stamp ne concurrence pas la note demandée par le graphe", async () => {
+  const requested = "/memories/demande.md";
+  const requestedFile = "/ui/memory/file?path=" + encodeURIComponent(requested);
+  const { panel, props } = mount(MemoryPanel, { stamp: 0, target: null });
+  await reply("GET", "/ui/memory", { data: [{ path: NOTE }, { path: requested }] });
+  panel.open(NOTE);
+  await reply("GET", FILE, { path: NOTE, content: "ancien" });
+
+  props.target = { part: "memory", path: requested };
+  props.stamp++;
+  await settle();
+  await reply("GET", "/ui/memory", { data: [{ path: NOTE }, { path: requested }] });
+  const oldReopened = pending.some((request) => request.url === FILE);
+  await reply("GET", requestedFile, { path: requested, content: "demandée" });
+  if (oldReopened) await reply("GET", FILE, { path: NOTE, content: "ancien" });
+  assert.equal(oldReopened, false);
+  assert.equal(panel.selected.value, requested);
+  assert.equal(panel.content.value, "demandée");
+});
+
+test("la cible du premier montage ne bloque pas la relecture suivante", async () => {
+  const requested = "/memories/demande.md";
+  const requestedFile = "/ui/memory/file?path=" + encodeURIComponent(requested);
+  const { panel, props } = mount(MemoryPanel, {
+    stamp: 0, target: { part: "memory", path: requested },
+  });
+  await reply("GET", requestedFile, { path: requested, content: "initiale" });
+  await reply("GET", "/ui/memory", { data: [{ path: requested }] });
+  assert.equal(panel.selected.value, requested);
+
+  props.stamp++;
+  await settle();
+  await reply("GET", "/ui/memory", { data: [{ path: requested }] });
+  await reply("GET", requestedFile, { path: requested, content: "relue" });
+  assert.equal(panel.content.value, "relue");
+});
+
+test("une frappe pendant l'ouverture demandée par le graphe est gardée", async () => {
+  const { panel } = mount(MemoryPanel);
+  await reply("GET", "/ui/memory", { data: [{ path: NOTE }] });
+  panel.open(NOTE);
+  panel.content.value = "frappe pendant la lecture";
+  await reply("GET", FILE, { path: NOTE, content: "abc" });
+  assert.equal(panel.content.value, "frappe pendant la lecture");
+  assert.equal(panel.selected.value, null);
+});
+
 // ── solutions ───────────────────────────────────────────────────────────
 
 const A = { id: "a", title: "A", steps: [] }, B = { id: "b", title: "B", steps: [] };
