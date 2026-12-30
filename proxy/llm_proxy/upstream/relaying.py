@@ -322,6 +322,7 @@ async def gate(call: Call, request: Request, payload, cost: int) -> Response | N
     if not await share_gate(call, lambda: wait_disconnect(request)):
         return Response(status_code=CLIENT_CLOSED)
     b = call.backend
+    b.touch()
     if not b.quotas or is_exempt(call.endpoint):
         return None
     limiter = b.quota_state.get_limiter(payload)  # model dé-préfixé

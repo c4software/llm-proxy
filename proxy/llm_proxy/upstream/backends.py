@@ -162,6 +162,12 @@ class Backend:
         # personne. Vide : tous.
         self.exposed = model_patterns(cfg.get("models"), name)
 
+    def touch(self) -> None:
+        """Une requête lui est destinée, y compris par une route exemptée du
+        limiteur ou refusée ensuite par ses quotas."""
+        if self.quota_state is not None:
+            self.quota_state.asked_at = time.monotonic()
+
     def exposes(self, model: str) -> bool:
         """Le modèle (préfixé par son nom, ou nu) est-il exposé ? Un alias
         du catalogue lu l'est avec son modèle."""

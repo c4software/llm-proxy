@@ -356,6 +356,7 @@ async def pinged_stream(call: Call, request: Request, payload: dict,
     `body(robinet, upstream)` : le générateur qui rend la réponse une
     fois le premier upstream ouvert, à la place du relais ordinaire — la
     boucle des outils hébergés (messages())."""
+    call.backend.touch()
     limiter = call.backend.quota_state.get_limiter(payload)
     waiter = None
     acquired = False

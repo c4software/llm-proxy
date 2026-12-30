@@ -389,6 +389,7 @@ async def transcribe(images) -> tuple[str, bool]:
         "max_tokens": min(MAX_TOKENS, backend.max_tokens or MAX_TOKENS),
         "stream": False,
     }
+    backend.touch()
     if backend.quotas:
         cost = len(prompt) // quotas.CHARS_PER_TOKEN + IMAGE_TOKENS * len(images)
         try:

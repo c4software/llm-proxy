@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 
-from fakes import admin_and_user, bearer, chat_doc, everywhere
+from fakes import FakeUpstream, admin_and_user, bearer, chat_doc, everywhere
 
 from llm_proxy.access import accounts, oidc
 from llm_proxy.core import config
@@ -558,13 +558,18 @@ def test_le_forfait_figure_dans_l_usage_de_son_proprietaire_seul(env, stats_db, 
     forfait avec sa réinitialisation, et une jauge par bucket aux
     plafonds connus (en-têtes, règle ; jamais le générique par défaut)
     servi dans la fenêtre d'En direct, sa fenêtre la plus remplie ; pas
-    ceux du backend d'un autre compte, même partagé ni pour l'admin."""
+    ceux du backend d'un autre compte, même partagé ni pour l'admin. En
+    direct ne montre rien d'un backend au repos."""
     alice, bob, _ = admin_and_user(env)
     alice.post("/ui/backends", json={**MINE, "shared": True, "quotas": True})
     bid = bob.post("/ui/backends", json={**MINE, "name": "abob"}).json()["backend"]["id"]
     r = alice.put(f"/ui/backends/{bid}?all=1", json={**MINE, "name": "abob", "quotas": True})
     assert r.status_code == 200, r.text
-    limits = lambda who: who.get("/ui/usage/agent").json()["limits"]
+    keys = {who: who.post("/ui/keys", json={"label": "omarchy"}).json()["key"]
+            for who in (alice, bob)}
+    limits = lambda who: env.client.get("/v1/usage/agent",
+                                        headers=bearer(keys[who])).json()["limits"]
+    live = lambda who: who.get("/ui/usage/agent").json()["limits"]
     meter = lambda name, kind, used: {"label": f"{name} {kind}", "title": "Monthly",
                                       "percent": used, "resetsAt": "2026-12-01T00:00:00Z"}
     assert limits(alice) == [meter("perso", "API", 0.0), meter("perso", "Vibe", 0.0048 / 100)]
@@ -575,7 +580,14 @@ def test_le_forfait_figure_dans_l_usage_de_son_proprietaire_seul(env, stats_db, 
     states = {x.name: x.quota_state for x in backends.ACCOUNTS.values()}
     st = states["perso"]
     st.set_rules([{"models": ["regle-*"], "rpm": 100, "tpm": 0, "rpd": 10, "tpd": 0}])
+    assert live(alice) == []
     asyncio.run(st.get_limiter({"model": "vu"}).acquire(10))   # générique par défaut : rien
+    # Une route exemptée du limiteur suffit à montrer le forfait.
+    env.replies = [FakeUpstream(b'{"data": []}')]
+    r = env.client.post("/v1/embeddings", json={"model": "perso/vu", "input": "x"},
+                        headers=bearer(keys[alice]))
+    assert r.status_code == 200, r.text
+    assert live(alice) == limits(alice) and len(live(alice)) == 2 and live(bob) == []
     rule = st.get_limiter({"model": "regle-a"})
     lim = st.get_limiter({"model": "gpt-x"})
     st.observe(lim, told, time.monotonic())
@@ -599,6 +611,7 @@ def test_le_forfait_figure_dans_l_usage_de_son_proprietaire_seul(env, stats_db, 
                                  gauge("gpt-x", "Minute", 0.0)]
     offset[0] = activity.WINDOW + 1
     assert (limits(alice)[2:], limits(bob)[2:]) == ([], [])
+    assert len(limits(alice)) == 2 and (live(alice), live(bob)) == ([], [])
 
 
 def test_relire_les_limites_ne_martele_pas_l_amont(env):

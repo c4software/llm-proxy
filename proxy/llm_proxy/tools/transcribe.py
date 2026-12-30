@@ -359,6 +359,7 @@ async def _transcribe(name: str, content_type: str, body: bytes,
     backend, model = _backend()
     # Porte de quota, si le chemin n'est pas exempté (il l'est par défaut).
     # Une requête, coût 1 : des octets d'audio ne sont pas des tokens.
+    backend.touch()
     if backend.quotas and not is_exempt(PATH):
         try:
             await backend.quota_state.get_limiter({"model": model}).acquire(1)

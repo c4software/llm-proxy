@@ -445,7 +445,11 @@ class QuotaState:
         self.learned: dict[str, dict[str, int]] = {}
         self.on_learn = None
         self.limiters: dict[str, Limiter] = {}
+        self.asked_at: float | None = None                  # dernière demande (Backend.touch)
         _states.append(self)
+
+    def asked_within(self, seconds: float) -> bool:
+        return self.asked_at is not None and time.monotonic() - self.asked_at < seconds
 
     def close(self) -> None:
         """Le backend est retiré : son état quitte le cartouche, et une

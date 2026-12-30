@@ -2,8 +2,8 @@
 L'USAGE D'UN COMPTE au format des enregistrements du panneau d'agents
 d'Omarchy (schemaVersion 1) : GET /v1/usage/agent avec une clé du proxy,
 déposé tel quel dans ~/.local/state/omarchy/agents/usage/ (le service que
-propose Configuration → Clients) ; la même chose sous /ui pour les limites de
-l'onglet En direct.
+propose Configuration → Clients) ; sous /ui, les limites de l'onglet En
+direct.
 
 Ce que voit le client de la requête : son compte (toutes ses clés et sa
 page), sa clé seule pour une clé du TOML non rattachée, tout pour un
@@ -14,7 +14,8 @@ proxy ouvert.
           aussi pour un admin), et leurs buckets aux plafonds connus
           (compte, règle, famille, en-têtes ; pas le générique par
           défaut) servis depuis moins de activity.WINDOW s, la fenêtre la
-          plus remplie ;
+          plus remplie ; sous /ui, le forfait aussi n'y est que si son
+          backend a été demandé depuis ;
   stats   ses tokens par jour et par modèle, tout ce que la base garde
           ([stats].retention_days) : une requête vaut un « prompt », sans
           notion de session.
@@ -52,7 +53,7 @@ async def _admin() -> bool:
     return bool(user) and user["role"] == "admin"
 
 
-async def _limits() -> list[dict]:
+async def _limits(live: bool) -> list[dict]:
     out = []
     client = fairshare.CLIENT.get()
     share = await relaying.share_of() if client is not None else None
@@ -62,6 +63,8 @@ async def _limits() -> list[dict]:
     me, admin = fairshare.CLIENT.get() or "", await _admin()
     mine = [b for b in backends.quota_backends()
             if b.owner == me or (b.owner is None and admin)]
+    if live:
+        mine = [b for b in mine if b.quota_state.asked_within(activity.WINDOW)]
     await asyncio.gather(*(backends.read_for_page(b) for b in mine))
     for b in mine:
         for f in b.quota_state.budget or []:
@@ -128,9 +131,10 @@ def _stats(rows, tz) -> dict:
     return out
 
 
-async def record(request: Request):
+async def record(request: Request, live: bool = False):
     """L'enregistrement du client de la requête ; `?tz=Europe/Paris` date
-    les jours dans ce fuseau (défaut : celui du proxy)."""
+    les jours dans ce fuseau (défaut : celui du proxy). `live` : sans les
+    limites des backends au repos."""
     name = request.query_params.get("tz")
     try:
         tz = ZoneInfo(name) if name else None
@@ -139,7 +143,7 @@ async def record(request: Request):
                                        "type": "invalid_request_error", "param": "tz"}},
                             status_code=400)
     rows = await run_in_threadpool(stats.slots, await client_keys())
-    limits = await _limits()
+    limits = await _limits(live)
     block = _stats(rows, tz)
     return {
         "schemaVersion": 1, "id": RECORD_ID, "name": RECORD_NAME,
@@ -161,5 +165,5 @@ async def agent_usage(request: Request):
 
 @router.get("/ui/usage/agent")
 async def ui_agent_usage(request: Request):
-    """La même chose sous /ui, pour le cookie de la page."""
-    return await record(request)
+    """Pour l'onglet En direct, au cookie de la page."""
+    return await record(request, live=True)

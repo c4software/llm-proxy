@@ -114,7 +114,8 @@ Rend l'usage et les limites du client de la clé au format des
 enregistrements du panneau d'agents d'Omarchy (`schemaVersion: 1`) : le
 corps se dépose tel quel dans `~/.local/state/omarchy/agents/usage/` sous
 le nom `llm-proxy.json`, que le panneau affiche. La [vue En
-direct](tableau-de-bord.md#la-vue-en-direct) en montre les limites ;
+direct](tableau-de-bord.md#la-vue-en-direct) en montre les limites, sans celles
+des backends au repos ;
 *Configuration → Clients* donne un service et un minuteur systemd de
 l'utilisateur qui le déposent toutes les 2 minutes.
 

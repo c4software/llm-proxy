@@ -240,6 +240,7 @@ async def _ask(path: str, fields: dict, image=None) -> dict:
     statistiques, quelle que soit l'issue. Le corps d'une erreur du
     backend va au journal, pas au modèle."""
     backend, model = _backend()
+    backend.touch()
     if backend.quotas and not is_exempt(path):
         try:    # une requête, coût 1 : une image n'est pas des tokens
             await backend.quota_state.get_limiter({"model": model}).acquire(1)

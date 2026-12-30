@@ -340,6 +340,7 @@ async def _ask(backend, model: str, fields: dict, seen=None) -> bytes:
     statut et le champ refusé."""
     started = time.monotonic()
     elapsed = lambda: int(time.monotonic() - started)  # noqa: E731
+    backend.touch()
     if backend.quotas and not is_exempt(PATH):
         try:    # une requête, coût 1 : un morceau n'est pas des tokens
             await backend.quota_state.get_limiter({"model": model}).acquire(1)
