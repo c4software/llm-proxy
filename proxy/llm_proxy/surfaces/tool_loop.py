@@ -8,6 +8,7 @@ gardent le flux du client ouvert.
 """
 
 import asyncio
+import time
 
 import httpx2
 
@@ -19,7 +20,7 @@ from ..access.auth import request_owner
 from ..core.httputil import parse_json
 from ..core import settings
 from ..core.settings import log
-from ..upstream import quotas, relaying
+from ..upstream import activity, quotas, relaying
 from ..upstream.backends import strip_backend_prefix
 from . import responses_api
 from ..upstream.relaying import (
@@ -234,8 +235,10 @@ async def hosted_loop(call: Call, request: Request, hosted, robinet, upstream,
     task: asyncio.Future | None = None
     try:
         while True:
+            pace = activity.Pace(call)
             try:
                 async for chunk in upstream.aiter_raw():
+                    pace.feed(chunk)
                     out = robinet.feed(chunk)
                     if out:
                         yield out
@@ -249,6 +252,7 @@ async def hosted_loop(call: Call, request: Request, hosted, robinet, upstream,
                 yield robinet.fail(f"upstream stream interrupted: {exc}",
                                    status)
                 return
+            pace.end(time.monotonic())
             out = robinet.finish()
             # Clos sans fin (chat_api), ou fini sur une erreur que
             # l'adaptateur a traduite (responses.Upstream.failed).

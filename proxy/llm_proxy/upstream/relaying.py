@@ -104,17 +104,18 @@ TEMPLATE_MESSAGE_FIELDS = ("reasoning_content", "reasoning")
 
 def fit_fields(payload: dict, b: Backend) -> None:
     """Le corps d'une requête de chat ajusté à ce que le backend accepte.
-    Sans [backends.<nom>].chat_template : `chat_template_kwargs` et `store`
-    retirés, et TEMPLATE_MESSAGE_FIELDS des messages de l'historique ; le niveau de
-    réflexion du gabarit devient `reasoning_effort` si le client n'en a pas
+    Sans [backends.<nom>].chat_template : `chat_template_kwargs`, `store` et
+    `reasoning_budget_tokens` retirés, et TEMPLATE_MESSAGE_FIELDS des messages
+    de l'historique ; le niveau de réflexion du gabarit devient `reasoning_effort` si le client n'en a pas
     mis (« sans réflexion » n'a pas d'équivalent sûr, refusé par les
     modèles qui ne raisonnent pas : le défaut du backend). Puis
     `reasoning_effort`, et celui de `chat_template_kwargs` qui reste vers
     un backend à gabarit, passent par [backends.<nom>].effort_map. D'un
-    backend Anthropic, seule la réflexion de l'historique est retirée (son
-    adaptateur ne la lit pas, le limiteur la compterait) : il lit les autres
+    backend Anthropic, seules la limite et la réflexion de l'historique sont
+    retirées (son adaptateur ne les lit pas, le limiteur les compterait) : il lit les autres
     champs et bâtit son propre corps."""
     if b.api == "anthropic" or not b.chat_template:
+        payload.pop("reasoning_budget_tokens", None)
         messages = payload.get("messages")
         if isinstance(messages, list):
             # Des copies : la mémoire des échanges cachés (chat_api) garde
@@ -597,6 +598,7 @@ async def relay(call: Call, upstream: httpx2.Response, robinet,
     # premier token ne la fait pas commencer.
     first: float | None = None
     last = 0.0
+    pace = activity.Pace(call)
     try:
         try:
             async for chunk in upstream.aiter_raw():
@@ -608,6 +610,7 @@ async def relay(call: Call, upstream: httpx2.Response, robinet,
                     if first is None:
                         first = now
                     last = now
+                pace.feed(chunk)
                 if failed and len(excerpt) < ERROR_EXCERPT:
                     excerpt += chunk[:ERROR_EXCERPT - len(excerpt)]
                 out = robinet.feed(chunk)
@@ -651,9 +654,12 @@ async def relay(call: Call, upstream: httpx2.Response, robinet,
                 excerpt.decode("utf-8", "replace").replace("\n", " "),
             )
         prompt, completion, exact = robinet.tokens(prompt_estimate)
+        generation = last - first if robinet.sse and first is not None else 0.0
+        if status < 400:
+            pace.end(last, completion if exact else 0, generation)
         call.done(status, prompt, completion, exact,
                   robinet.sse, robinet.cached(), partial=partial,
-                  generation=last - first if robinet.sse and first is not None else 0.0)
+                  generation=generation)
         await upstream.aclose()
 
 

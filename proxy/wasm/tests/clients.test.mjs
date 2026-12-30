@@ -1,5 +1,5 @@
 // Configuration → Clients (config/ClientsPart.vue) : les fichiers que la page
-// produit pour Codex et Mistral Vibe, d'après le catalogue du proxy.
+// produit pour Claude Code, Codex et Mistral Vibe, d'après le catalogue du proxy.
 import "./setup.mjs";
 import { test, vi } from "vitest";
 import assert from "node:assert/strict";
@@ -40,6 +40,17 @@ test("Codex : la page prévient quand il ne lira pas les modèles (proxy ouvert,
     const { panel } = await open("codex", chat("a/depart"), { origin, auth_required });
     assert.equal(panel.clientOut.value.warn.some((w) => w.includes("model_catalog_url")), expected, `${origin} ${auth_required}`);
   }
+});
+
+test("Claude Code reçoit le contexte du modèle, quand le catalogue le donne", async () => {
+  const models = chat("a/depart", "a/autre");
+  models.data[0].context = 262144;
+  const { panel } = await open("claude", models);
+  const env = () => JSON.parse(panel.clientOut.value.files.find((f) => f.lang === "json").content).env;
+  assert.equal(env().CLAUDE_CODE_MAX_CONTEXT_TOKENS, "262144");
+  panel.form.model = "a/autre";
+  await settle();
+  assert.equal(env().CLAUDE_CODE_MAX_CONTEXT_TOKENS, undefined);
 });
 
 test("Vibe, sur un proxy ouvert : la variable de la clé est posée à « unused », sans quoi il ne lit pas les modèles", async () => {

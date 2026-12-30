@@ -64,7 +64,9 @@ def test_un_compte_voit_ses_requetes_par_source_et_du_proxy_des_nombres(ui):
 def test_un_admin_voit_chaque_compte_nomme_et_ses_taches_sans_consigne(idp, monkeypatch):
     everywhere(monkeypatch, dashboard, "UI_CHAT", True)
     alice, bob, bob_id = admin_and_user(idp)
-    idp.replies = answers(1)
+    idp.replies = [FakeUpstream(json.dumps({
+        **json.loads(chat_doc(ANSWER, "stop", 10, 2)),
+        "timings": {"predicted_n": 100, "predicted_ms": 2000}}).encode())]
     r = bob.post("/ui/chat/completions", json={**API_BODY, "stream": False})
     assert r.status_code == 200, r.text
     tasks.create(account_owner(bob_id), {"conversation": "c" * 16, "prompt": "Consigne secrète",
@@ -84,6 +86,7 @@ def test_un_admin_voit_chaque_compte_nomme_et_ses_taches_sans_consigne(idp, monk
     carol_id = carol.get("/ui/session").json()["account"]["id"]
     assert alice.patch(f"/ui/users/{carol_id}", json={"role": "user"}).status_code == 200
     other = carol.get("/ui/activity").json()
+    assert [len(x["speeds"]) for x in (seen, own, other)] == [1, 1, 0]
     assert other["recent"] == [] and other["tasks"] == [] and other["totals"]["requests"] == 1
 
 
@@ -96,6 +99,73 @@ def test_sur_un_proxy_ouvert_tout_est_montre_erreurs_comprises(proxy):
     assert [(r["account"], r["source"], r["requests"], r["errors"]) for r in got["recent"]] == \
         [("proxy ouvert", "api", 2, 1)]
     assert (got["totals"]["requests"], got["totals"]["errors"]) == (2, 1)
+
+
+def test_les_vitesses_par_modele_et_par_minute(proxy):
+    """Les mesures du backend (`timings`), à défaut la durée du flux ; un
+    tour trop court ne compte pas, un client ne voit que les siennes."""
+    timings = {"prompt_n": 3000, "prompt_ms": 1500.0, "predicted_n": 100, "predicted_ms": 2000.0}
+    doc = {**json.loads(chat_doc(ANSWER, "stop", 3000, 100)), "timings": timings}
+    raw = json.dumps(doc).encode()
+    proxy.replies = [FakeUpstream(raw), FakeUpstream(chat_doc(ANSWER, "stop", 10, 100)),
+                     FakeUpstream(json.dumps({**doc, "timings": {**timings, "prompt_n": 20,
+                                                                 "predicted_n": 3}}).encode())]
+    for _ in range(3):
+        assert proxy.client.post("/v1/chat/completions", json=API_BODY).status_code == 200
+    [got] = proxy.client.get("/ui/activity").json()["speeds"]
+    assert got["model"] == "essai/qwen" and len(got["prefill"]) == len(got["generation"]) == 15
+    assert {v for v in got["prefill"] if v} == {2000.0}
+    assert {v for v in got["generation"] if v} == {50.0}
+
+
+def test_une_vitesse_couvre_les_minutes_de_sa_reponse():
+    class Call:
+        pass
+    call = Call()
+    activity.begin(call, "essai/m", "essai")
+    now = 100_000 * 60 + 30.0
+    pace = activity.Pace(call)
+    raw = b'data: {"choices": [], "timings": {"predicted_n": 3600, "predicted_ms": 90000}}\n\n'
+    for i in range(0, len(raw), 5):
+        pace.feed(raw[i:i + 5])
+    pace.end(now)
+    slow = activity.Pace(call)              # sans mesures : la durée du flux
+    slow.end(now, 200, 10.0)
+    short = activity.Pace(call)
+    short.end(now, 200, 0.1)
+    # 40 tok/s sur 90 s ; la dernière minute, 30 s à 40 et 10 s à 20.
+    assert activity.speeds(now) == {"essai/m": {"generation": [None] * 13 + [40.0, 35.0]}}
+    assert activity.speeds(now, "autre") == {}
+    assert activity.speeds(now + activity.WINDOW + 60) == {}
+
+
+def test_des_mesures_a_chaque_morceau_ou_aberrantes():
+    class Call:
+        pass
+    call = Call()
+    activity.begin(call, "essai/m", "essai")
+    now = 100_000 * 60 + 30.0
+
+    def turn(*objs, tail=b""):
+        activity._phases.clear()
+        pace = activity.Pace(call)
+        pace.feed(b"".join(b'data: {"timings": %s}\n\n' % o for o in objs) + tail)
+        pace.end(now)
+        return activity.speeds(now).get("essai/m", {}).get("generation", [None])[-1]
+
+    good = b'{"predicted_n": 100, "predicted_ms": 2000}'
+    assert turn(b'{"predicted_n": 1, "predicted_ms": 5000}', good) == 50.0
+    assert turn(good, tail=b'data: {"timings": {"predicted_n": 1') == 50.0
+    for n, ms in ((b"100", b"9" * 400), (b"100", b"Infinity"), (b"100", b"NaN"),
+                  (b"9" * 400, b"2000"), (b"100", b"1e-12"), (b'"x"', b"null")):
+        assert turn(b'{"predicted_n": %s, "predicted_ms": %s}' % (n, ms)) is None
+    assert turn(b'{"a":' * 20_000) is None
+    # Un objet à cheval sur deux gros morceaux d'une réponse non streamée.
+    pace = activity.Pace(call)
+    raw = b"x" * 65_500 + b'"timings": ' + good
+    pace.feed(raw[:65_536])
+    pace.feed(raw[65_536:])
+    assert pace.timings["predicted_n"] == 100
 
 
 def test_en_cours_puis_dans_la_fenetre_puis_oubliee():

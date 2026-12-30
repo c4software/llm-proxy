@@ -10,23 +10,22 @@ parcourues dans le test, une entrée par classe (plus celles qui ont déjà
 révélé un défaut), et l'assertion nomme l'entrée fautive."""
 
 import asyncio
+import base64
 import inspect
-import io
 import os
-import threading
 
 import conftest
 import httpx2
 import pytest
 
-from fakes import (FOUND, PUBLIC, RESULTS, SEARCHED, Echo, FakeUpstream,
+from fakes import (FOUND, PUBLIC, RESULTS, SEARCHED, Echo, FakeUpstream, pdf_bytes,
                    FakeWeb, chat_doc, everywhere, fake_dns, go, hosted_chat,
                    outil, page, pdf, rendu)
 from llm_proxy.core import identity
 from llm_proxy.access import auth
 from llm_proxy.upstream import catalog
 from llm_proxy.storage import stats
-from llm_proxy.surfaces import chat_api, tool_loop
+from llm_proxy.surfaces import chat_api, documents, tool_loop
 from llm_proxy import tools
 from llm_proxy.ui import dashboard, page_tools
 from llm_proxy.tools import clock, html_text, net, web_fetch, web_grep, web_search, webcache
@@ -482,15 +481,15 @@ def test_fetch_pdf_texte_extrait_decoupe_et_garde_en_cache(monkeypatch):
     # Chiffré sans mot de passe d'ouverture (droits restreints) : lisible.
     assert Web(default=page(pdf("Ouvert", password=""))).fetch(
         "http://site.test/").endswith("\n---\nOuvert")
-    # Morceaux : une seule requête, une seule extraction, dans un autre fil.
+    # Morceaux : une seule requête, une seule extraction.
     monkeypatch.setattr(webcache.CACHE, "ttl", 600)
     monkeypatch.setattr(web_fetch, "MAX_CHARS", 12)
-    fils, extrait = [], web_fetch.pdf_text
+    lus, lire = [], web_fetch.pdf.read
 
-    def espion(body):
-        fils.append(threading.current_thread())
-        return extrait(body)
-    monkeypatch.setattr(web_fetch, "pdf_text", espion)
+    async def espion(*args):
+        lus.append(1)
+        return await lire(*args)
+    monkeypatch.setattr(web_fetch.pdf, "read", espion)
     u, n = "http://site.test/a.pdf", len(web.requests)
     debut = web.fetch(u)
     assert debut.endswith("Characters: 0-12 of 30 (truncated: pass offset=12 to "
@@ -498,8 +497,7 @@ def test_fetch_pdf_texte_extrait_decoupe_et_garde_en_cache(monkeypatch):
     assert web_fetch.TOOL.summary({"url": u}, web.last)["url"] == u + " [0, 12]"
     assert web.fetch(u, offset=12).endswith("\n---\ne deux\n\nPage")
     assert web.fetch(u, offset=24).endswith("Characters: 24-30 of 30\n\n---\n trois")
-    assert len(web.requests) == n + 1 and len(fils) == 1
-    assert fils[0] is not threading.main_thread()
+    assert len(web.requests) == n + 1 and len(lus) == 1
     # Au-delà de PDF_MAX_PAGES : le début, et un mot qui le dit.
     monkeypatch.setattr(web_fetch, "PDF_MAX_PAGES", 2)
     monkeypatch.setattr(web_fetch, "MAX_CHARS", 20_000)
@@ -531,7 +529,7 @@ def test_fetch_pdf_illisible_rendu_en_erreur_jamais_garde(monkeypatch):
     # Plus gros que sa borne : refusé sans tenter l'extraction (la fin d'un
     # PDF porte sa table des objets), et le flux n'est pas lu jusqu'au bout.
     monkeypatch.setattr(web_fetch, "PDF_MAX_BYTES", 300)
-    monkeypatch.setattr(web_fetch, "pdf_text", lambda body: pytest.fail("extrait"))
+    monkeypatch.setattr(web_fetch.pdf, "read", lambda *a: pytest.fail("extrait"))
     servis = []
 
     async def sans_fin():
@@ -545,6 +543,49 @@ def test_fetch_pdf_illisible_rendu_en_erreur_jamais_garde(monkeypatch):
         "Error: http://site.test/f is a PDF larger than 300 bytes, which this "
         "tool does not download.")
     assert len(servis) == 3 and len(webcache.CACHE) == 0
+
+
+def test_un_pdf_trop_long_rend_ses_premieres_pages():
+    assert web_fetch.pdf.extract(pdf("Un", "Deux", "Trois"), 500, 0) == (
+        "Un\n\n[only the first 1 of 3 pages were extracted]", "", True)
+
+
+def test_un_pdf_coupe_faute_de_temps_n_est_garde_que_s_il_en_a_eu_assez(monkeypatch):
+    monkeypatch.setattr(webcache.CACHE, "ttl", 600)
+    for seconds, kept in ((3.0, 0), (web_fetch.TIMEOUT, 1)):
+        async def read(*args):
+            return web_fetch.pdf.Read("Début", "", seconds)
+        monkeypatch.setattr(web_fetch.pdf, "read", read)
+        assert Web(default=page(pdf("x"))).fetch("http://site.test/").endswith("Début")
+        body = {"messages": [{"role": "user", "content": [{"type": "document", "source": {
+            "type": "base64", "data": base64.b64encode(pdf("x")).decode()}}]}]}
+        asyncio.run(documents.read(body))
+        assert "Début" in body["messages"][0]["content"][0]["text"]
+        assert len(webcache.CACHE) == 2 * kept, seconds
+
+
+def test_un_pdf_au_calcul_sans_fin_est_arrete(monkeypatch):
+    """Une seule page, de quoi occuper pypdf bien au-delà du délai : le
+    processus qui la lit est tué, et rien n'est gardé."""
+    import zlib
+    flux = zlib.compress(b"BT /F1 12 Tf " + b"(AAAAAAAA) Tj " * 2_000_000 + b"ET")
+    doc = pdf_bytes([
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Count 1 /Kids [4 0 R] >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R "
+        b"/Resources << /Font << /F1 3 0 R >> >> >>",
+        b"<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream" % (len(flux), flux)])
+    procs, lancer = [], asyncio.create_subprocess_exec
+
+    async def espion(*args, **kw):
+        procs.append(await lancer(*args, **kw))
+        return procs[-1]
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", espion)
+    monkeypatch.setattr(webcache.CACHE, "ttl", 600)
+    monkeypatch.setattr(web_fetch, "TIMEOUT", 0.5)
+    assert "takes too long" in Web(default=page(doc, ct="application/pdf")).fetch("http://site.test/")
+    assert procs[0].returncode < 0 and len(webcache.CACHE) == 0
 
 
 def test_fetch_echec_http_ou_reseau_rendu_en_texte():

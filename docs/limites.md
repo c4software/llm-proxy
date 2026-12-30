@@ -13,7 +13,9 @@ spécifications détaillées.
   Anthropic reçoit `cache_read_input_tokens`, exclu d'`input_tokens`.
   Albert facture à chaque tour le prompt système d'un client agent
   (~20 k tokens pour Claude Code).
-- **PDF** (`document` base64) : remplacé par un texte.
+- **Fichiers joints** (`document`, `input_file`) : le texte seul d'un PDF, sans
+  images ni OCR ; un autre fichier s'il est en UTF-8. Ceux désignés par une
+  adresse ou un identifiant ne sont pas téléchargés.
 - **Images** : seul le catalogue du backend décide. Un modèle vision
   servi sans `--mmproj` est un modèle texte.
 - **Hors périmètre, volontairement** : Batches, Files, outils serveur

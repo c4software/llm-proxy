@@ -209,6 +209,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `surfaces/chat_api/` | Outils hébergés sur `/v1/chat/completions` : une seule réponse pour plusieurs tours upstream. Paquet : `common`, `declare`, `memory` (échanges cachés ; dans un tour de tâche longue, ceux d'avant les `[tasks].full_rounds` derniers rejoués condensés), `stream` (le `Translator` ; un lien par fichier rendu, le dernier ; un tour clos sans `[DONE]` ni `finish_reason` rendu en échec, `cut_short`) |
 | `surfaces/responses_api/` | Traduction Responses ↔ chat/completions, flux compris ; outils hébergés ; `namespace` aplatis. Paquet : `common`, `request`, `response`, `stream` (le `Translator`), `codex` (le catalogue que lit Codex) |
 | `surfaces/anthropic_api/` | Traduction Messages ↔ chat/completions, flux compris ; `model_map` ; outils serveur `web_search` et `web_fetch`. Paquet : `common`, `request`, `response`, `stream` (le `Translator`) |
+| `surfaces/documents.py` | Les fichiers joints (`document`, `input_file`) remplacés par leur texte, gardé dans le cache web |
 | `surfaces/tool_loop.py` | La boucle des outils hébergés, commune aux trois surfaces |
 | `surfaces/vibe.py` | Le catalogue des modèles à la forme de Mistral Vibe |
 | `surfaces/omarchy.py` | Les modèles vus par `omarchy models` : la liste `/local-ai/models.json`, `/local-ai/<id>/v1/chat/completions` relayé par `endpoints.chat` (`recipe_id` : nom préfixé → identifiant de recette) |
@@ -224,6 +225,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `tools/webcache.py` | Cache web en mémoire vive, quelques minutes, borné |
 | `tools/html_text.py` | HTML → texte lisible par un modèle |
 | `tools/web_search.py` | `web_search` : requête à SearXNG, résultats numérotés, filtre par domaines |
+| `tools/pdf.py` | Le texte d'un PDF, extrait dans un processus à part |
 | `tools/web_fetch.py` | `web_fetch` : lecture d'une page ou du texte d'un PDF, tailles bornées |
 | `tools/web_grep.py` | `web_grep` : expression régulière dans une page lue, avec contexte et offset |
 | `tools/pattern.py` | Une expression régulière écrite par le modèle, lue dans le proxy (`web_grep`) : bibliothèque `regex`, délai et longueur bornés ; l'extrait autour d'une correspondance |

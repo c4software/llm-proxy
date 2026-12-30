@@ -2,7 +2,8 @@
 L'ACTIVITÉ EN DIRECT, pour l'onglet En direct de la page (Activité) :
 
   GET /ui/activity   ce qui tourne maintenant et ce qui a tourné depuis
-                     activity.WINDOW secondes (upstream/activity.py), et les
+                     activity.WINDOW secondes (upstream/activity.py), les
+                     vitesses des modèles minute par minute, et les
                      tâches longues en cours
 
 Ce que voit la page : tout, compte par compte, pour un admin (ou sans
@@ -76,6 +77,8 @@ def _view(admin: bool, me: str, now: float) -> dict:
         "recent": sorted(({**who(c, a), "source": s, "model": m, "backend": b, **g}
                           for (c, a, s, m, b), g in groups.items()),
                          key=lambda r: -r["requests"]),
+        "speeds": [{"model": m, **kinds} for m, kinds in
+                   sorted(activity.speeds(now, None if admin else me).items())],
         "tasks": [{**who(t["owner"], t["account"]), "model": t["model"],
                    "rounds": t["rounds"], "deadline": t["deadline"]} for t in found],
     }

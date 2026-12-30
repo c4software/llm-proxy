@@ -120,3 +120,20 @@
 }
 .panel.tools .scroll + .webcache { border-top: 1px solid var(--line); }
 
+
+/* ── Vitesse des modèles (En direct) ─────────────────────────────────── */
+.speeds { display: flex; flex-direction: column; gap: 20px; padding: 14px 18px 18px; }
+.speed-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; }
+.speed-row > code { grid-column: 1 / -1; justify-self: start; overflow-wrap: anywhere; }
+.speed-row > figure { margin: 0; }
+.speed-row > .prefill { grid-column: 1; }
+.speed-row > .generation { grid-column: 2; }
+.speed-row figcaption { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+.speed-row figcaption b { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+.speed-row .bars { height: 52px; margin-top: 6px; }
+.speed-row .bars > i { justify-content: center; font-style: normal; }
+.speed-row .bars > i > b { background: var(--accent); min-height: 2px; max-width: 24px; }
+@media (max-width: 560px) {
+  .speed-row { grid-template-columns: minmax(0, 1fr); }
+  .speed-row > .generation { grid-column: 1; }
+}

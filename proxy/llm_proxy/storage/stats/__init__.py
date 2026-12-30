@@ -74,6 +74,8 @@ from .usage import (  # noqa: F401
     DEFAULT_LIMITS,
     GROUP_FIELDS,
     MAX_LIMIT,
+    SPEED_MIN_SECONDS,
+    SPEED_MIN_TOKENS,
     TOOL_GROUP_FIELDS,
     decode_speeds,
     default_limit,

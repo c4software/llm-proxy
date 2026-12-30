@@ -19,7 +19,7 @@ from ..storage import tasks
 from ..tools import finish_task
 from ..ui import page_tools
 from ..upstream import quotas, relaying
-from . import anthropic_api, chat_api, responses_api, vibe
+from . import anthropic_api, chat_api, documents, responses_api, vibe
 from ..upstream.backends import (
     Backend,
     no_route,
@@ -272,6 +272,7 @@ async def messages(request: Request):
     if requested and requested != resolved:
         log.info("anthropic : modèle %r → %r", requested, resolved)
 
+    await documents.read(payload)
     images = False
     if backend.images and anthropic_api.has_images(payload):
         images = await accepts_images(backend, resolved[len(backend.name) + 1:])
@@ -437,6 +438,7 @@ async def count_tokens(request: Request):
     if not isinstance(payload, dict):
         return error_response("anthropic", 400, "invalid_request_error",
                               "corps JSON attendu")
+    await documents.read(payload)
     resolved = anthropic_api.resolve_model(
         str(payload.get("model", "") or ""), visible())
     backend = route_backend({"model": resolved})
@@ -495,6 +497,7 @@ async def responses(request: Request):
     if backend is None:
         return no_route("openai", model_key)
 
+    await documents.read(payload)
     images = False
     if backend.images and responses_api.has_images(payload):
         images = await accepts_images(backend, model_key[len(backend.name) + 1:])

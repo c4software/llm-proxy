@@ -954,7 +954,8 @@ max_per_user = 10
 #   tokenize_path — count_tokens exact (llama.cpp : "/tokenize") ; absent =
 #     estimation à 4 caractères/token ;
 #   chat_template — serveur à gabarit (llama.cpp, vLLM) : reçoit
-#     chat_template_kwargs, store et le reasoning_content / reasoning des messages
+#     chat_template_kwargs, store, reasoning_budget_tokens et le
+#     reasoning_content / reasoning des messages
 #     (false : retirés, une API stricte comme Mistral les refuse ; le
 #     reasoning_effort du gabarit passe en reasoning_effort) ;
 #   effort_map — niveau de réflexion demandé → niveau envoyé, ceux que le

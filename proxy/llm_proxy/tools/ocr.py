@@ -301,7 +301,7 @@ def pdf_images(body: bytes, wanted, deadline: float):
         reader = PdfReader(io.BytesIO(body))
         if reader.is_encrypted:
             # Souvent chiffré SANS mot de passe (droits restreints) : il
-            # s'ouvre. Voir web_fetch.pdf_text.
+            # s'ouvre. Voir pdf.extract.
             try:
                 opened = reader.decrypt("")
             except Exception:

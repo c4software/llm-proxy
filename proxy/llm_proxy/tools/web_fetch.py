@@ -8,7 +8,7 @@ gardé (net.download). Le corps est lu jusqu'à `max_bytes`, rendu en texte (HTM
 texte, JSON et texte tels quels) et coupé à `max_chars`.
 
 Un PDF est lu aussi : téléchargé jusqu'à `pdf_max_bytes`, son texte est
-extrait par pypdf, hors de la boucle asyncio, puis rendu comme celui d'une
+extrait par pypdf (tools/pdf.py), puis rendu comme celui d'une
 page — mêmes morceaux, même cache. Pas d'OCR : un scan n'a pas de texte.
 
 La lecture (load) et le texte d'une page (page_text) servent aussi à
@@ -16,14 +16,9 @@ La lecture (load) et le texte d'une page (page_text) servent aussi à
 garde-fous, même cache.
 """
 
-import asyncio
-import io
-import logging
-import time
-
 from .. import prompts
 from ..core import config
-from . import net, provenance, webcache
+from . import net, pdf, provenance, webcache
 from .contract import (Anthropic, Call, Responses, Result, Source, Tool,
                        ToolError, ToolName)
 from .html_text import html_to_text
@@ -37,7 +32,7 @@ MAX_CHARS = config.integer("tools.web_fetch.max_chars", 20_000)
 # et un PDF coupé ne se lit pas — sa table des objets est à la fin.
 PDF_MAX_BYTES = config.integer("tools.web_fetch.pdf_max_bytes", 20_000_000)
 # Pages d'un PDF dont le texte est extrait (du CPU, quelques dizaines de
-# millisecondes par page) ; l'extraction s'arrête aussi passé TIMEOUT.
+# millisecondes par page) ; au-delà de TIMEOUT, le PDF n'est pas lu.
 PDF_MAX_PAGES = 500
 PDF_TYPE = "application/pdf"
 USER_AGENT = "llm-proxy web_fetch (+https://github.com/c4software/llm-proxy)"
@@ -62,58 +57,6 @@ def is_pdf(content_type: str, body: bytes) -> bool:
     des serveurs le servent en `application/octet-stream`, voire en texte."""
     return (content_type or "").split(";")[0].strip().lower() == PDF_TYPE \
         or body.startswith(b"%PDF-")
-
-
-def pdf_text(body: bytes) -> tuple[str, str]:
-    """(texte, «»), ou («», pourquoi il n'y en a pas : la suite d'une phrase
-    « Error: <url> … »). Ne lève pas : un PDF tordu fait lever n'importe
-    quoi à pypdf. BLOQUANT (du CPU) : à appeler dans un fil, voir run().
-    Borné en pages et en durée — passé le délai de l'outil, wait_for
-    abandonne l'attente mais n'arrête pas un fil : c'est ici qu'il s'arrête,
-    entre deux pages. Un texte incomplet le dit, à la fin."""
-    try:
-        # Importé ici : le proxy démarre sans pypdf.
-        from pypdf import PdfReader
-    except ImportError:
-        return "", ("is a PDF, which this proxy cannot read (pypdf is not "
-                    "installed)")
-    # pypdf signale chaque défaut d'un fichier par un avertissement.
-    logging.getLogger("pypdf").setLevel(logging.ERROR)
-    deadline = time.monotonic() + TIMEOUT
-    try:
-        reader = PdfReader(io.BytesIO(body))
-        if reader.is_encrypted:
-            # Souvent chiffré SANS mot de passe (seules l'impression ou la
-            # copie sont restreintes) : celui-là s'ouvre. Un algorithme que
-            # pypdf ne déchiffre pas seul (AES) lève : même réponse.
-            try:
-                opened = reader.decrypt("")
-            except Exception:
-                opened = 0
-            if not opened:
-                return "", ("is an encrypted PDF (a password is required), "
-                            "which this tool cannot read")
-        total = len(reader.pages)
-    except Exception:
-        return "", "is not a readable PDF (damaged or truncated file)"
-    parts, read = [], 0
-    for n in range(min(total, PDF_MAX_PAGES)):
-        if n and time.monotonic() > deadline:
-            break
-        try:
-            text = (reader.pages[n].extract_text() or "").strip()
-        except Exception:
-            text = ""  # page illisible : les autres restent lues
-        read += 1
-        if text:
-            parts.append(text)
-    if not parts:
-        return "", (f"is a PDF with no extractable text ({read} of {total} "
-                    f"pages read, probably scanned images): this tool does "
-                    f"no OCR")
-    if read < total:
-        parts.append(f"[only the first {read} of {total} pages were extracted]")
-    return "\n\n".join(parts), ""
 
 
 def readable(url: str, content_type: str) -> str:
@@ -273,22 +216,27 @@ async def load(url: str, settings, transport=None) -> tuple:
         user_agent=USER_AGENT, accept=ACCEPT, transport=transport)
     content_type = r.headers.get("content-type", "")
     page = (url, content_type, body, r.charset_encoding)
+    lasting = True
     if is_pdf(content_type, body):
         if len(body) >= PDF_MAX_BYTES:
             raise ToolError("unsupported", (
                 f"{url} is a PDF larger than {PDF_MAX_BYTES} "
                 f"bytes, which this tool does not download."))
-        text, why = await asyncio.to_thread(pdf_text, body)
-        if why:
-            raise ToolError("unsupported", f"{url} {why}.")
+        try:
+            got = await pdf.read(body, TIMEOUT, PDF_MAX_PAGES)
+        except OSError:
+            got = pdf.Read("", "is a PDF that could not be read this time")
+        if got.why:
+            raise ToolError("unsupported", f"{url} {got.why}.")
+        lasting = got.lasting(TIMEOUT)
         # C'est le TEXTE qui est rendu et gardé en cache : chaque
         # morceau (`offset`) en sort sans refaire l'extraction.
-        page = (url, PDF_TYPE, text, None)
+        page = (url, PDF_TYPE, got.text, None)
     else:
         # Un type non lisible lève ici, avant le cache : rien à garder.
         readable(url, content_type)
     # Seule une page lue avec succès est gardée.
-    if r.status_code == 200:
+    if r.status_code == 200 and lasting:
         webcache.CACHE.put(key, page, len(page[2]))
     return page
 

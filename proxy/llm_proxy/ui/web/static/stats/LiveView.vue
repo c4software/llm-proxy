@@ -17,7 +17,7 @@
 */
 import * as Vue from "vue";
 import { call } from "../lib/http.js";
-import { num, dur, timeLeft, TZ, sourceLabel } from "../lib/format.js";
+import { num, dur, speed, timeLeft, TZ, sourceLabel } from "../lib/format.js";
 
 const { ref, computed, watch, onMounted, onUnmounted } = Vue;
 
@@ -31,6 +31,19 @@ const PERIODS = { Minute: " · sur la minute", Daily: " · sur la journée" };
 function percent(p) {
   if (p > 0 && p < 0.0001) return "< 0,01 %";
   return p.toLocaleString("fr-FR", { style: "percent", maximumFractionDigits: p < 0.01 ? 2 : 0 });
+}
+
+const KINDS = [{ id: "prefill", label: "Prefill" }, { id: "generation", label: "Génération" }];
+
+/** Les graphiques d'un modèle, une barre par minute (activity.speeds) ; une
+ *  mesure a la même échelle pour tous les modèles, `peaks`. */
+function speedCharts(entry, peaks) {
+  return KINDS.filter((k) => entry[k.id]).map((k) => {
+    const values = entry[k.id];
+    return { ...k, last: values.findLast((v) => v != null),
+             bars: values.map((v, i) => ({ value: v, ago: values.length - 1 - i,
+                                           height: v == null ? 0 : (v / peaks[k.id]) * 100 })) };
+  });
 }
 
 const LiveView = {
@@ -83,12 +96,18 @@ const LiveView = {
 
     const admin = computed(() => !!(live.value && live.value.admin));
     const minutes = computed(() => live.value ? Math.round(live.value.window_seconds / 60) : 0);
+    const speeds = computed(() => {
+      const list = (live.value && live.value.speeds) || [];
+      const peaks = Object.fromEntries(KINDS.map((k) => [k.id,
+        Math.max(...list.flatMap((m) => m[k.id] || []), 1)]));
+      return list.map((m) => ({ model: m.model, charts: speedCharts(m, peaks) }));
+    });
     const resets = (iso) => {
       const d = iso ? new Date(iso) : null;
       return d && !isNaN(d.getTime()) ? ` · réinitialisation le ${d.toLocaleDateString("fr-FR")}` : "";
     };
     const left = (deadline) => timeLeft(deadline - now.value);
-    return { live, limits, error, admin, minutes, resets, left, percent, num, dur, sourceLabel, PERIODS };
+    return { live, limits, error, admin, minutes, speeds, resets, left, percent, num, dur, speed, sourceLabel, PERIODS };
   },
 };
 
@@ -133,6 +152,26 @@ export default LiveView;
             <td><code>{{ r.model }}</code></td><td>{{ r.backend }}</td><td>{{ dur(r.seconds) }}</td></tr></tbody>
         </table></div>
         <p class="note" v-else>Aucune requête en cours.</p>
+      </section>
+
+      <section class="panel" v-if="speeds.length">
+        <div class="panel-head"><h2>Vitesse des modèles</h2>
+          <span class="dim">{{ minutes }} dernières minutes · tok/s, moyenne par minute</span></div>
+        <div class="speeds">
+          <div class="speed-row" v-for="m in speeds" :key="m.model">
+            <code>{{ m.model }}</code>
+            <figure v-for="c in m.charts" :key="c.id" :class="c.id">
+              <figcaption><span>{{ c.label }}</span><b>{{ speed(c.last) }}</b></figcaption>
+              <div class="bars">
+                <i v-for="b in c.bars" :key="b.ago" :class="{ left: b.ago >= 8, right: b.ago < 8 }">
+                  <b v-if="b.value != null" :style="{ height: b.height.toFixed(1) + '%' }"></b>
+                  <span class="tip"><span class="when">{{ b.ago ? "il y a " + b.ago + " min" : "cette minute" }}</span>
+                    {{ b.value == null ? "aucune mesure" : speed(b.value) }}</span>
+                </i>
+              </div>
+            </figure>
+          </div>
+        </div>
       </section>
 
       <section class="panel" v-if="live && live.tasks.length">

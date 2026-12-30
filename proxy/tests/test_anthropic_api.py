@@ -6,6 +6,7 @@ de Starlette ; la boucle de tool_loop.py, commune aux deux surfaces
 traduites, est déroulée scénario par scénario dans test_responses_api.py."""
 
 import asyncio
+import base64
 import json
 import re
 import types
@@ -18,7 +19,7 @@ from fakes import (ANSWER_DOC, ANSWER_TURN, FOUND, QUERY, SEARCH_DOC,
                    SEARCH_TURN, SEARCHED, FakeUpstream, chat_doc, chunk,
                    failed, feed, hosted_tools, search_then_answer, sse, stream,
                    tool_call, usage,
-    thinking_search_then_answer, thoughts,
+    pdf, thinking_search_then_answer, thoughts,
 )
 from fakes import sse_events as events
 from llm_proxy.core import settings
@@ -81,6 +82,44 @@ def test_to_openai_resultats_d_outil_sans_texte():
         {"type": "tool_result", "tool_use_id": "b", "is_error": True}]}]})
     assert [m["content"] for m in out["messages"]] == [
         "Tool loaded: Lire\nTool loaded: Écrire\n", "Error"]
+
+
+def test_app_un_pdf_joint_est_lu(proxy):
+    """Tel que l'outil Read de Claude Code le joint, dans un résultat
+    d'outil ; relu du cache au tour suivant. Ce qui ne se lit pas le dit."""
+    def sent(raw, media="application/pdf", **extra):
+        proxy.replies = [FakeUpstream(ANSWER_DOC)]
+        r = proxy.client.post("/v1/messages", json={"model": "essai/qwen", "messages": [
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": [
+                {"type": "text", "text": "Lu. "},
+                {"type": "document", **extra, "source": {
+                    "type": "base64", "media_type": media,
+                    "data": base64.b64encode(raw).decode()}}]}]}]})
+        assert r.status_code == 200, r.text
+        return proxy.sent[-1]["messages"][0]["content"]
+
+    body = pdf("Bonjour", "Fin")
+    want = 'Lu. <file name="a.pdf">\nBonjour\n\nFin\n</file>\n'
+    assert sent(body, title="a.pdf") == want == sent(body, title="a.pdf")
+    assert sent("été".encode(), "text/plain") == 'Lu. <file name="document">\nété\n</file>\n'
+    assert "no extractable text" in sent(pdf(""))
+    assert "neither a PDF nor a text file" in sent(b"\x00\xff", "application/zip")
+    count = proxy.client.post("/v1/messages/count_tokens", json={"messages": [
+        {"role": "user", "content": [{"type": "document", "source": {
+            "type": "base64", "media_type": "application/pdf",
+            "data": base64.b64encode(body + b"%" * 90_000).decode()}}]}]})
+    assert count.json()["input_tokens"] < 100, "le texte est compté, pas les octets"
+
+
+def test_app_la_limite_de_reflexion_va_aux_seuls_backends_a_gabarit(proxy, monkeypatch):
+    for template, budget in ((True, 2048), (False, None)):
+        monkeypatch.setitem(backends.BACKENDS, "essai", backends.Backend("essai", {
+            "url": "http://backend.invalid", "chat_template": template}))
+        proxy.replies = [FakeUpstream(ANSWER_DOC)]
+        assert proxy.client.post("/v1/messages", json={
+            "model": "essai/qwen", "messages": [{"role": "user", "content": "x"}],
+            "thinking": {"type": "enabled", "budget_tokens": 2048}}).status_code == 200
+        assert proxy.sent[-1].get("reasoning_budget_tokens") == budget
 
 
 def test_to_openai_sortie_structuree():

@@ -7,6 +7,7 @@ deux surfaces traduites : c'est ICI qu'elle est déroulée, scénario par scéna
 test_anthropic_api.py n'en garde que ce qui est propre à la sienne."""
 
 import asyncio
+import base64
 import json
 
 import httpx2
@@ -17,7 +18,7 @@ from fakes import (ANSWER_TURN, FOUND, QUERY, SEARCH_DOC,
                    SEARCH_TURN, SEARCHED, FakeUpstream, chat_doc, chunk, feed,
                    hosted_tools, search_then_answer, sse, sse_events, stream,
                    tool_call, usage,
-    thinking_search_then_answer, thoughts,
+    pdf, thinking_search_then_answer, thoughts,
 )
 from llm_proxy.core import settings
 from llm_proxy.core import identity
@@ -999,6 +1000,22 @@ def test_app_loop_runs_hosted_calls_until_the_answer(proxy):
     assert line[:5] == ("essai/qwen", "essai", "qwen", "/v1/responses", 200)
     assert line[6:] == (250, 15, True, True, 140, 0.0)
     assert all(u.closed for u in ups) and not proxy.replies
+
+
+def test_app_un_fichier_joint_est_lu(proxy):
+    def sent(**part):
+        proxy.replies = [FakeUpstream(stream(*ANSWER_TURN))]
+        r = post(proxy, input=[{"type": "message", "role": "user", "content": [
+            {"type": "input_file", **part}]}])
+        assert r.status_code == 200
+        return proxy.sent[-1]["messages"][-1]["content"]
+
+    data = base64.b64encode(pdf("Bonjour")).decode()
+    want = '<file name="a.pdf">\nBonjour\n</file>\n'
+    assert sent(filename="a.pdf", file_data="data:application/pdf;base64," + data) == want
+    assert sent(filename="a.pdf", file_data=data) == want
+    assert "not valid base64" in sent(file_data="data:text/plain;base64,é")
+    assert sent(file_url="https://exemple.fr/a.pdf") == "[fichier ignoré]"
 
 
 def test_app_la_reflexion_suit_ses_tours(proxy, monkeypatch):

@@ -29,12 +29,16 @@ L'exemple associe tous les noms reconnus à
   Claude Code peut envoyer plusieurs milliers de tokens. `cache_control` est
   ignoré. Ces requêtes consomment rapidement le quota journalier d'Albert.
   `model_map` peut router les tâches d'arrière-plan vers un backend local.
+- **Contexte.** Claude Code suppose un million de tokens à un modèle qu'il ne
+  connaît pas. `CLAUDE_CODE_MAX_CONTEXT_TOKENS` lui donne le vrai contexte, avec
+  un nom sans suffixe `[1m]` ; *Configuration → Clients* l'écrit d'après le
+  catalogue.
 - **Outils serveur `web_search_…` et `web_fetch_…`** : le proxy exécute
   chaque outil si sa table est active (`[tools.web_search]` pour
   `web_search_…`, `[tools.web_fetch]` pour `web_fetch_…`). Sinon, il l'ignore.
   Voir [L'outil serveur `web_search`](outils-heberges.md#loutil-serveur-web_search)
   et [L'outil serveur `web_fetch`](outils-heberges.md#loutil-serveur-web_fetch).
-- **Hors périmètre** : Batches, Files, PDF et outils serveur autres que la
+- **Hors périmètre** : Batches, Files et outils serveur autres que la
   recherche et la lecture de pages (`code_execution`…).
 
 ## Routes et comportement
@@ -86,7 +90,7 @@ modèle ne propose pas est ramené comme ci-dessus.
 | `system` en cours de conversation (rappels) | fondu en tête du `user` suivant (Qwen / Mistral refusent un `system` ailleurs : 500) |
 | bloc `text` | texte |
 | bloc `image` | `image_url` (data URI) si autorisé ; sinon `[image ignorée : image/png, 12 Ko]` |
-| bloc `document` | son texte ; un PDF → `[document ignoré : …]` |
+| bloc `document` | son texte ; un PDF joint (base64) est lu par pypdf, sans OCR, et rendu en `<file name="…">` ; une adresse n'est pas téléchargée : `[document ignoré]` |
 | `tool_use` (assistant) | `tool_calls[]`, arguments sérialisés |
 | `tool_result` (user) | un message `tool` par résultat, avant le reste ; une image du résultat suit en message `user` |
 | `thinking` (assistant) | `reasoning_content` du message, vers un backend `chat_template = true` seulement ; retiré sinon |
@@ -100,6 +104,7 @@ modèle ne propose pas est ramené comme ci-dessus.
 | `tool_choice` `auto` / `any` / `tool` / `none`, `disable_parallel_tool_use` | `auto` / `required` / `{function}` / `none`, `parallel_tool_calls: false` |
 | `stop_sequences`, `metadata.user_id`, `temperature`, `top_p`, `max_tokens` | `stop`, `user`, idem (plafond `max_tokens` du backend) |
 | `output_config.effort` ; `thinking: {type: disabled}` (`none`) | `reasoning_effort`, ramené aux niveaux du modèle ([Effort de réflexion](#effort-de-réflexion)) |
+| `thinking: {type: enabled, budget_tokens}` | `reasoning_budget_tokens`, vers un backend `chat_template = true` seulement (gufo, llama.cpp). Claude Code ne l'envoie pas à un modèle qu'il ne connaît pas |
 | `output_config.format` (`json_schema`) | `response_format` |
 | `top_k`, `cache_control`, le reste de `thinking` et d'`output_config`, `context_management`, `?beta=true` | ignorés |
 | `stop_reason` `end_turn` / `max_tokens` / `tool_use` | `finish_reason` `stop` / `length` / `tool_calls` |

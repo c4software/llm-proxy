@@ -57,6 +57,11 @@ statistiques. La vue montre :
   fenêtre, comptes actifs, tous comptes confondus ;
 - **En cours** : chaque requête relayée en cours, avec sa source, son
   modèle, son backend et sa durée ;
+- **Vitesse des modèles** : tokens par seconde de chaque minute, lecture de
+  l'invite (*prefill*, hors tokens servis du cache) et génération, réponses
+  finies seulement. Mesures du backend s'il les joint à ses réponses
+  (`timings` : gufo, llama.cpp) ; sinon la génération seule, d'après la durée
+  du flux, sauf pour une réponse qui peut appeler des outils hébergés ;
 - **Tâches longues en cours** : modèle, tours menés, temps restant
   ([Tâches longues](taches.md)) ;
 - **15 dernières minutes** : requêtes, tokens et erreurs par source,

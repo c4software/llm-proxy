@@ -428,6 +428,10 @@ def to_openai(p: dict, images: bool = False, hosted=None,
             out[dst] = p[src]
     if effort:
         out["reasoning_effort"] = effort
+    thinking = p.get("thinking")
+    if isinstance(thinking, dict) and thinking.get("type") == "enabled" \
+            and type(budget := thinking.get("budget_tokens")) is int and budget > 0:
+        out["reasoning_budget_tokens"] = budget
     config = p.get("output_config")
     fmt = config.get("format") if isinstance(config, dict) else None
     if isinstance(fmt, dict) and fmt.get("type") == "json_schema" \

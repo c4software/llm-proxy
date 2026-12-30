@@ -57,6 +57,9 @@ leurs niveaux de raisonnement, et `/model` ne les propose pas.
   par le client, l'élément redevient le `reasoning_content` de son tour, vers un
   backend `chat_template = true` seulement. `reasoning.effort` devient
   `reasoning_effort`.
+- **Fichiers joints.** Un `input_file` en base64 (`file_data`) est remplacé par
+  son texte : PDF (pypdf, sans OCR) ou fichier texte. `file_url` et `file_id` ne
+  sont pas lus.
 - **Champs sans effet tolérés** : `include`, `reasoning.summary`,
   `text.verbosity`, `prompt_cache_key`, `client_metadata`, `store`… Le
   corps envoyé au backend est reconstruit : rien d'inconnu ne part.

@@ -13,6 +13,7 @@
 */
 import * as Vue from "vue";
 import { useCopy, download } from "../lib/files.js";
+import { catalogState } from "../lib/catalog.js";
 import { TZ } from "../lib/format.js";
 import { q, envName, KEYFILE, KEY_SETUP, useAccount, useCatalog } from "./shared.js";
 import { vibeConfig } from "./vibe.js";
@@ -144,6 +145,9 @@ const ClientsPart = {
         case "claude": {
           if (!anthropicOn.value) warn.push("La surface Anthropic est désactivée sur ce proxy "
             + "([anthropic] enabled = false) : Claude Code ne pourra pas s'y connecter.");
+          // Claude Code ne connaît pas le modèle : il lui suppose un million
+          // de tokens, et ne résumerait pas la conversation à temps.
+          const { context } = catalogState.data.find((m) => m.id === model) || {};
           files.push({
             name: "~/.claude/settings.json", download: "settings.json", lang: "json",
             note: "Les réglages de Claude Code (à fusionner si le fichier existe). "
@@ -152,6 +156,7 @@ const ClientsPart = {
               ANTHROPIC_BASE_URL: origin,
               ANTHROPIC_MODEL: model,
               ...(form.small ? { ANTHROPIC_SMALL_FAST_MODEL: form.small } : {}),
+              ...(context ? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(context) } : {}),
             } }, null, 2) + "\n",
           });
           shell("~/.bashrc (ou ~/.zshrc)",
