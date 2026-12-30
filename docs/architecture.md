@@ -167,7 +167,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `core/httputil.py` | Forme des erreurs (OpenAI ou Anthropic), lecture des corps JSON, en-têtes propres d'un backend (`backend_headers`, `merge_headers`) |
 | `core/identity.py` | Le client : condensé stable de sa clé (`owner`), secret `data/client.secret` |
 | `core/limits.py` | La forme des règles `limits` d'un backend à quotas, du TOML comme d'un compte |
-| `core/efforts.py` | Les niveaux de réflexion : celui de `chat_template_kwargs` (`template_effort`), la table `effort_map` d'un backend (`effort_map`, `remap`), celle de ses `model_efforts` (`model_efforts`) |
+| `core/efforts.py` | Les niveaux de réflexion : celui de `chat_template_kwargs` (`template_effort`), la table `effort_map` d'un backend (`effort_map`, `remap`), celle de ses `model_efforts` (`model_efforts`), le niveau d'une requête Messages (`messages_effort`) et son plus proche parmi ceux d'un modèle (`closest`) |
 | `core/reload.py` | Le rechargement à chaud : réglages rechargeables (`SAFE`), réévalués et propagés à leurs copies, tout ou rien |
 | `core/config_file.py` | L'écriture de `data/config.toml` par la page : `diff` (le fichier de la page contre le fichier brut, secrets masqués et défauts écartés), `update` (tomlkit, valeur par valeur, sous verrou, empreinte `base`, copie dans `config-history/`), `restore`, `migrate` (les anciens `prompts.json` et `extensions.json`, une fois) |
 | `core/atomic.py` | Écrire un fichier d'un coup (temporaire, puis `os.replace`) |
@@ -198,7 +198,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `upstream/openai.py` | La réponse de chat d'un backend `openai` dont le `content` est une liste de morceaux (Mistral) ramenée à une chaîne et à `reasoning_content` (`normalize`, `Upstream`) ; l'enveloppe des adaptateurs de réponse (`Adapted`) |
 | `upstream/activity.py` | L'activité en direct, en mémoire : les requêtes relayées en cours (`begin` à la création d'un `Call`, `end` à son `done` ; un `Call` disparu sans fin en sort seul) et celles finies dans la fenêtre glissante (`WINDOW`), avec client, compte, source (`stats.SOURCE`), modèle et backend |
 | `upstream/relaying.py` | Le relais : `Call`, porte (`gate`, `share_gate`), le corps ajusté au backend (`inject_tool_choice`, `cap_max_tokens`, `fit_fields`), `forward`, `relay` (et la durée d'un flux, `generation` des statistiques), `drain` |
-| `upstream/catalog.py` | Catalogue fusionné et préfixé (servi par `/v1/models`), type, contexte et niveaux de réflexion annoncés (`_announced_efforts`) de chaque modèle ; leurs vitesses de génération (`speeds`), relues au plus une fois par `SPEEDS_TTL` |
+| `upstream/catalog.py` | Catalogue fusionné et préfixé (servi par `/v1/models`), type, contexte et niveaux de réflexion annoncés (`_announced_efforts`) de chaque modèle, celui à transmettre pour un client Anthropic (`accepted_effort`) ; leurs vitesses de génération (`speeds`), relues au plus une fois par `SPEEDS_TTL` |
 
 ### `surfaces/` : les API de conversation
 

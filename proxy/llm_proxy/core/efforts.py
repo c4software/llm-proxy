@@ -6,6 +6,8 @@ backend de compte (storage/backends.py), qui ramène chaque niveau à ceux que
 le backend accepte : vérifiée ici, appliquée par upstream/relaying.py. La
 table `model_efforts` d'un backend dit les niveaux que proposent ses modèles
 (Codex par /v1/codex/models, Vibe par /v1/model-catalog) : vérifiée ici aussi.
+Le niveau que demande un client Anthropic (`messages_effort`) y est ramené
+(`closest`).
 """
 
 # Les niveaux neutres, du plus bas au plus haut ; « none » coupe la réflexion.
@@ -91,3 +93,28 @@ def remap(payload: dict, table: dict) -> None:
             holder.pop("reasoning_effort")
         elif sent is not None:
             holder["reasoning_effort"] = sent
+
+
+def messages_effort(p: dict) -> str:
+    """Le niveau que demande une requête Messages (Claude Code) : « none »
+    quand `thinking` est coupé, sinon `output_config.effort` ; «» si elle
+    n'en dit rien de connu."""
+    thinking, config = p.get("thinking"), p.get("output_config")
+    if isinstance(thinking, dict) and thinking.get("type") == "disabled":
+        return "none"
+    effort = config.get("effort") if isinstance(config, dict) else None
+    effort = effort.strip().lower() if isinstance(effort, str) else ""
+    return effort if effort in LEVELS else ""
+
+
+def closest(effort: str, levels) -> str:
+    """`effort` ramené à `levels`, ceux que le modèle propose : lui-même,
+    sinon le plus haut en dessous, sinon le plus bas au-dessus. « none » ne
+    remplace aucun niveau et aucun ne le remplace : «»."""
+    if effort in levels:
+        return effort
+    if effort not in LEVELS or effort == "none":
+        return ""
+    known = [x for x in LEVELS[1:] if x in levels]
+    below = [x for x in known if LEVELS.index(x) < LEVELS.index(effort)]
+    return below[-1] if below else known[0] if known else ""

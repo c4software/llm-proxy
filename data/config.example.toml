@@ -966,8 +966,9 @@ max_per_user = 10
 #   xhigh = "high"
 #   none = ""
 #   model_efforts — les niveaux de réflexion que proposent ses modèles
-#     (configuration de Codex et de Vibe), par motif sans préfixe (jokers, casse
-#     ignorée), le premier qui vise un modèle l'emporte ; absent : ceux que
+#     (configuration de Codex et de Vibe, effort de Claude Code), par motif
+#     sans préfixe (jokers, casse ignorée), le premier qui vise un modèle
+#     l'emporte ; absent : ceux que
 #     le catalogue annonce (metadata.reasoning_efforts de llama-swap, efforts
 #     acceptés d'un modèle Anthropic), sinon low, medium, high (Codex) :
 #   [backends.bigchuck.model_efforts]

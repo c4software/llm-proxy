@@ -355,11 +355,12 @@ def _tool_choice(value, payload: dict) -> None:
 
 
 def to_openai(p: dict, images: bool = False, hosted=None,
-              results: dict | None = None) -> dict:
+              results: dict | None = None, effort: str = "") -> dict:
     """Corps /v1/messages → corps /v1/chat/completions. `model` est déjà
-    résolu (resolve_model). Ce qui n'a pas d'équivalent (thinking, top_k,
-    cache_control, output_config…) est ignoré plutôt que relayé à un
-    backend qui le refuserait.
+    résolu (resolve_model). Ce qui n'a pas d'équivalent (top_k,
+    cache_control…) est ignoré plutôt que relayé à un backend qui le
+    refuserait. `effort` : le niveau de réflexion que le modèle accepte
+    (catalog.accepted_effort), «» = aucun.
     `images` : le backend accepte les `image_url`. `hosted` : l'annuaire
     des outils exécutés par le proxy (tools.Hosted), ou None. `results` :
     voir _assistant_messages."""
@@ -413,6 +414,8 @@ def to_openai(p: dict, images: bool = False, hosted=None,
                      ("stop_sequences", "stop")):
         if p.get(src) is not None:
             out[dst] = p[src]
+    if effort:
+        out["reasoning_effort"] = effort
     if p.get("stream"):
         out["stream"] = True
         # Sans lui, un flux SSE OpenAI ne porte aucun `usage` : les stats

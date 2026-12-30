@@ -66,6 +66,18 @@ L'exemple associe tous les noms reconnus à
   d'`architecture.input_modalities`). Le catalogue est lu à la première
   image.
 
+## Effort de réflexion
+
+L'effort choisi dans Claude Code (`/effort`, `--effort`) est transmis en
+`reasoning_effort`, une réflexion coupée (`thinking: {type: disabled}`) en
+`none`. Claude Code envoie un effort à chaque requête, quel que soit le modèle :
+il n'est transmis qu'à un modèle dont les niveaux sont connus, par le catalogue
+de son backend ou par [`model_efforts`](configuration.md#backendsnom). Un niveau
+que le modèle ne propose pas est remplacé par le plus haut en dessous, à défaut
+par le plus bas au-dessus ; `none` n'est transmis que si le modèle le propose.
+`effort_map` s'applique ensuite ; un niveau qu'elle mène à un niveau que le
+modèle ne propose pas est ramené comme ci-dessus.
+
 ## Référence : traduction Anthropic ↔ OpenAI
 
 | Anthropic | OpenAI |
@@ -85,7 +97,8 @@ L'exemple associe tous les noms reconnus à
 | `server_tool_use` + `web_search_tool_result` / `web_fetch_tool_result` rejoués | appel et message `tool`, si l'outil est encore déclaré ; ignorés sinon |
 | `tool_choice` `auto` / `any` / `tool` / `none`, `disable_parallel_tool_use` | `auto` / `required` / `{function}` / `none`, `parallel_tool_calls: false` |
 | `stop_sequences`, `metadata.user_id`, `temperature`, `top_p`, `max_tokens` | `stop`, `user`, idem (plafond `max_tokens` du backend) |
-| `top_k`, `cache_control`, `thinking`, `output_config`, `context_management`, `?beta=true` | ignorés |
+| `output_config.effort` ; `thinking: {type: disabled}` (`none`) | `reasoning_effort`, ramené aux niveaux du modèle ([Effort de réflexion](#effort-de-réflexion)) |
+| `top_k`, `cache_control`, le reste de `thinking` et d'`output_config`, `context_management`, `?beta=true` | ignorés |
 | `stop_reason` `end_turn` / `max_tokens` / `tool_use` | `finish_reason` `stop` / `length` / `tool_calls` |
 | bloc `thinking` (`reasoning_as_thinking`) | `reasoning_content` du backend |
 | `{"type": "error", "error": {type, message}}` | `{"error": {…}}`, type déduit du statut |

@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .. import tools
-from ..core import multipart
+from ..core import efforts, multipart
 from ..core import settings
 from ..storage import tasks
 from ..tools import finish_task
@@ -36,7 +36,13 @@ from ..core.httputil import (
     responses_disabled,
 )
 from ..core.settings import INCOGNITO, log
-from ..upstream.catalog import CHAT_TYPES, accepts_images, converses, merged_models
+from ..upstream.catalog import (
+    CHAT_TYPES,
+    accepted_effort,
+    accepts_images,
+    converses,
+    merged_models,
+)
 from ..upstream.relaying import (
     CLIENT_CLOSED,
     Call,
@@ -274,8 +280,10 @@ async def messages(request: Request):
     # de ceux que la requête DÉCLARE.
     hosted = tools.Hosted() or None
     ctx = anthropic_api.Context(payload, hosted)
+    effort = await accepted_effort(backend, resolved[len(backend.name) + 1:],
+                                   efforts.messages_effort(payload), request)
     openai_payload = anthropic_api.to_openai(payload, images=images,
-                                             hosted=hosted)
+                                             hosted=hosted, effort=effort)
     if inject_tool_choice(openai_payload, backend):
         log.info(
             "tool_choice=%s injecté (backend=%s, model=%s, %d tools)",
@@ -300,7 +308,8 @@ async def messages(request: Request):
             return anthropic_api.to_openai(
                 {**payload, "messages": base + [
                     {"role": "assistant", "content": robinet.content}]},
-                images=images, hosted=hosted, results=robinet.results)
+                images=images, hosted=hosted, results=robinet.results,
+                effort=effort)
 
         def body(robinet, upstream, estimate=cost):
             # En flux, des `ping` pendant les attentes de la boucle

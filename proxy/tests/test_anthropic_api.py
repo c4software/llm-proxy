@@ -1225,6 +1225,77 @@ def test_app_runs_the_search_claude_code_asks_for(proxy):
     assert len(proxy.hosted.memory) == 0
 
 
+def test_app_l_effort_de_claude_code_suit_les_niveaux_du_modele(proxy, monkeypatch):
+    """`output_config.effort` part au backend, ramené aux niveaux que le
+    modèle propose ; `thinking` coupé vaut « none ». `effort_map` s'applique
+    si elle mène à l'un d'eux. Un modèle dont les niveaux ne sont pas connus ne
+    reçoit rien : Claude Code envoie toujours un effort, qu'une API stricte
+    refuserait."""
+    def sent(cfg, **extra):
+        b = backends.Backend("essai", {"url": "http://backend.invalid", **cfg})
+        b.model_types = {"qwen": "text-generation"}     # catalogue déjà lu
+        monkeypatch.setitem(backends.BACKENDS, "essai", b)
+        proxy.replies = [FakeUpstream(chat_doc({"content": "Salut"}, "stop", 5, 1))]
+        r = proxy.client.post("/v1/messages", json={
+            "model": "essai/qwen", "max_tokens": 10,
+            "messages": [{"role": "user", "content": "x"}], **extra})
+        assert r.status_code == 200, r.text
+        assert "output_config" not in proxy.sent[-1] and "thinking" not in proxy.sent[-1]
+        return proxy.sent[-1].get("reasoning_effort")
+
+    def effort(level):
+        return {"thinking": {"type": "adaptive"}, "output_config": {"effort": level}}
+    off = {"thinking": {"type": "disabled"}, "output_config": {"effort": "high"}}
+
+    levels = {"model_efforts": {"qwen*": ["none", "low", "high", "xhigh"]}}
+    assert [sent(levels, **effort(x)) for x in ("low", "medium", "high", "xhigh", "max")] \
+        == ["low", "low", "high", "xhigh", "xhigh"]
+    assert sent(levels, **off) == "none"
+    assert sent(levels) is None
+    assert sent(levels, **effort("inconnu")) is None
+    assert sent({"model_efforts": {"qwen": ["high"]}}, **effort("low")) == "high"
+    assert sent({"model_efforts": {"qwen": ["low"]}}, **off) is None
+    assert sent({**levels, "effort_map": {"medium": "high"}}, **effort("medium")) == "high"
+    assert sent({**levels, "effort_map": {"max": ""}}, **effort("max")) is None
+    assert sent({"model_efforts": {"qwen": ["low"]}, "effort_map": {"medium": "high"}},
+                **effort("medium")) == "low"
+    assert sent({}, **effort("high")) is None
+    assert sent({"effort_map": {"medium": "high"}}, **effort("medium")) is None
+
+
+def test_app_l_effort_lit_les_niveaux_annonces_par_le_catalogue(proxy, monkeypatch):
+    """Sans `model_efforts`, les niveaux viennent du catalogue du backend, lu
+    à la première requête, avec la clé du client si le backend n'en a pas ;
+    un alias suit son modèle."""
+    seen = []
+
+    def catalog(request):
+        seen.append((request.url.path, request.headers.get("authorization")))
+        return httpx2.Response(200, json={"data": [{
+            "id": "qwen", "aliases": ["rapide"],
+            "meta": {"llamaswap": {"reasoning_efforts": ["none", "low", "high"]}}}]})
+    b = backends.Backend("essai", {"url": "http://backend.invalid"})
+    b.client = httpx2.AsyncClient(base_url="http://backend.invalid",
+                                  transport=httpx2.MockTransport(catalog))
+    monkeypatch.setitem(backends.BACKENDS, "essai", b)
+    proxy.replies = [FakeUpstream(chat_doc({"content": "Salut"}, "stop", 5, 1))]
+    r = proxy.client.post("/v1/messages", headers={"authorization": "Bearer cle-client"}, json={
+        "model": "essai/rapide", "max_tokens": 10, "output_config": {"effort": "max"},
+        "messages": [{"role": "user", "content": "x"}]})
+    assert r.status_code == 200, r.text
+    assert proxy.sent[-1]["reasoning_effort"] == "high"
+    assert seen[0] == ("/v1/models", "Bearer cle-client")
+
+
+def test_app_l_effort_reste_le_meme_apres_un_outil_heberge(proxy, monkeypatch):
+    """Les tours que le proxy relance après une recherche gardent l'effort."""
+    monkeypatch.setitem(backends.BACKENDS, "essai", backends.Backend("essai", {
+        "url": "http://backend.invalid", "model_efforts": {"qwen": ["low", "high"]}}))
+    searching(proxy)
+    assert post(proxy, output_config={"effort": "high"}).status_code == 200
+    assert [body["reasoning_effort"] for body in proxy.sent] == ["high", "high"]
+
+
 def test_app_json_mode_and_client_domains(proxy):
     searching(proxy, streamed=False)
     r = post(proxy, stream=False, tools=[{

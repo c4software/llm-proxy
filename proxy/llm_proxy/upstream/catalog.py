@@ -414,6 +414,23 @@ async def accepts_images(b: Backend, plain_model: str) -> bool:
     return kind is None or kind == "image-text-to-text"
 
 
+async def accepted_effort(b: Backend, plain_model: str, effort: str,
+                          request: Request | None = None) -> str:
+    """Le niveau de réflexion à transmettre au modèle pour `effort`, que
+    son client envoie sans savoir ce qu'il accepte (Claude Code) : «» quand
+    les niveaux du modèle ne sont pas connus (catalogue chargé à la
+    demande), sinon ramené à eux. Un niveau qu'`effort_map` retire ou mène à
+    l'un d'eux est rendu tel quel : relaying.fit_fields applique la table."""
+    if not effort:
+        return ""
+    if b.efforts_of(plain_model) is None and not b.model_types:
+        await fetch_models(b, request)
+    levels = b.efforts_of(plain_model) or ()
+    if levels and b.api != "anthropic" and b.effort_map.get(effort) in ("", *levels):
+        return effort
+    return efforts.closest(effort, levels)
+
+
 async def merged_models(request: Request) -> list[dict] | None:
     """Catalogue unifié : chaque backend que voit le client est interrogé,
     ses modèles exposés préfixés par son nom («albert/…», «bigchuck/…») —
