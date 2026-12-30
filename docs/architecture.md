@@ -164,7 +164,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `core/cron.py` | Cron à cinq champs et fuseau IANA : prochaine occurrence, changements d'heure |
 | `core/config.py` | Lecture de `data/config.toml` : `${VAR}`, accès typés ; absent, le mode installation (`SETUP`) |
 | `core/settings.py` | La table `[proxy]` en constantes typées |
-| `core/httputil.py` | Forme des erreurs (OpenAI ou Anthropic), lecture des corps JSON, en-têtes propres d'un backend (`backend_headers`, `merge_headers`) |
+| `core/httputil.py` | Forme des erreurs (OpenAI ou Anthropic), reconnaissance d'un contexte plein (`context_full`), lecture des corps JSON, en-têtes propres d'un backend (`backend_headers`, `merge_headers`) |
 | `core/identity.py` | Le client : condensé stable de sa clé (`owner`), secret `data/client.secret` |
 | `core/limits.py` | La forme des règles `limits` d'un backend à quotas, du TOML comme d'un compte |
 | `core/efforts.py` | Les niveaux de réflexion : celui de `chat_template_kwargs` (`template_effort`), la table `effort_map` d'un backend (`effort_map`, `remap`), celle de ses `model_efforts` (`model_efforts`), le niveau d'une requête Messages (`messages_effort`) et son plus proche parmi ceux d'un modèle (`closest`) |

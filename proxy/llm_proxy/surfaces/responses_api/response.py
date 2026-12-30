@@ -6,6 +6,7 @@ usage, statut, erreurs).
 import json
 import time
 
+from ...core.httputil import CONTEXT_FULL, context_full
 from .common import (
     INCOMPLETE_REASONS,
     REASONING_AS_SUMMARY,
@@ -195,10 +196,18 @@ def from_chat(doc: dict, ctx: Context) -> dict:
                      finish)
 
 
+def _code(error: dict) -> str:
+    """Le code d'une réponse `failed`."""
+    return CONTEXT_FULL if error.get("code") == CONTEXT_FULL else "server_error"
+
+
 def error_body(doc, status: int) -> dict:
     """Erreur upstream → {"error": {message, type}}, la forme qu'un client
-    OpenAI attend. Un corps déjà à cette forme passe tel quel."""
+    OpenAI attend. Un corps déjà à cette forme passe tel quel ; un contexte
+    plein prend le code auquel Codex le reconnaît."""
     if isinstance(doc, dict) and isinstance(doc.get("error"), dict):
+        if context_full(doc["error"], status):
+            return {**doc, "error": {**doc["error"], "code": CONTEXT_FULL}}
         return doc
     message = ""
     if isinstance(doc, dict):
@@ -208,4 +217,5 @@ def error_body(doc, status: int) -> dict:
     elif isinstance(doc, str):
         message = doc
     return {"error": {"message": message or f"upstream HTTP {status}",
-                      "type": "upstream_error"}}
+                      "type": "upstream_error",
+                      **({"code": CONTEXT_FULL} if context_full(message, status) else {})}}

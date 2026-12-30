@@ -244,6 +244,22 @@ def search_then_answer(streamed=True) -> list:
     return [FakeUpstream(SEARCH_DOC), FakeUpstream(ANSWER_DOC)]
 
 
+def thinking_search_then_answer(streamed=True) -> list:
+    """Le même décor, le modèle réfléchissant à chaque tour : « A » puis « B »."""
+    if streamed:
+        return [FakeUpstream(stream(chunk({"reasoning_content": thought}), *turn))
+                for thought, turn in (("A", SEARCH_TURN), ("B", ANSWER_TURN))]
+    docs = [json.loads(doc) for doc in (SEARCH_DOC, ANSWER_DOC)]
+    for thought, doc in zip("AB", docs):
+        doc["choices"][0]["message"]["reasoning_content"] = thought
+    return [FakeUpstream(json.dumps(doc).encode()) for doc in docs]
+
+
+def thoughts(body: dict) -> list:
+    """La réflexion de chaque message assistant envoyé au backend."""
+    return [m.get("reasoning_content") for m in body["messages"] if m["role"] == "assistant"]
+
+
 def hosted_chat(monkeypatch):
     """[chat].hosted_tools actif, avec une mémoire des échanges cachés
     neuve — rendue, pour qui veut la lire."""

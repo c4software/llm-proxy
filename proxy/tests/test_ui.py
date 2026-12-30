@@ -473,11 +473,13 @@ def test_chat_compact_builds_the_summary_request_and_calls_nothing(ui):
     long = "a" * 3000 + "b" * 4000 + "c" * 3000
     heavy = [{"role": "user", "content": "vois",
               "attachments": [{"kind": "image", "data": "data:image/png;base64,AA"}]},
-             {"role": "assistant", "content": "", "final": long, "steps": [{"content": "", "calls": [
-                 {"id": "c1", "name": "run_js", "arguments": "{}", "result": long}]}]},
+             {"role": "assistant", "content": "", "final": long, "reasoning": long,
+              "steps": [{"content": "", "reasoningEnd": 9, "calls": [
+                  {"id": "c1", "name": "run_js", "arguments": "{}", "result": long}]}]},
              {"role": "user", "content": "q"}]
     light = ui.client.post("/ui/chat/compact", json={"history": page_history(heavy, system=long),
                                                      "light": True}).json()["messages"]
+    assert not any("reasoning_content" in m for m in light)
     assert light[1]["content"] == "vois " + prompts.text("compact.image_removed")
     # Gardés : 6 000 caractères du prompt système, 600 d'un résultat
     # d'outil, 2 500 d'un message — 60 % au début, 40 % à la fin.

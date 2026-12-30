@@ -15,6 +15,7 @@ from .response import (
     _call_item,
     _chat_items,
     _client_call,
+    _code,
     _final_status,
     _hosted_item,
     _message_item,
@@ -174,16 +175,16 @@ class Translator(Robinet):
     def fail(self, message: str, status: int = 500) -> bytes:
         """Échec d'un tour ULTÉRIEUR : la réponse HTTP est déjà partie, il
         ne reste que `response.failed` en flux, ou un objet Response
-        `failed` en JSON. `status` est ignoré ici (l'interface est commune
-        aux robinets)."""
+        `failed` en JSON. `status` ne sert qu'à reconnaître un contexte
+        plein."""
         if self._finished:
             return b""
         if self.sse:
-            return self._fail({"message": message})
+            return self._fail(error_body(message, status)["error"])
         self._finished = True
         self.pending = []
         return json.dumps(self._snapshot("failed", {
-            "code": "server_error", "message": message}),
+            "code": _code(error_body(message, status)["error"]), "message": message}),
             ensure_ascii=False).encode()
 
     def _total(self) -> dict | None:
@@ -422,7 +423,7 @@ class Translator(Robinet):
         self._finished = True
         self.pending = []
         out += self._event("response.failed", {"response": self._snapshot(
-            "failed", {"code": "server_error",
+            "failed", {"code": _code(error),
                        "message": str(error.get("message") or "")})})
         return bytes(out)
 

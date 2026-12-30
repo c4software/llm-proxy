@@ -52,9 +52,10 @@ leurs niveaux de raisonnement, et `/model` ne les propose pas.
   `developer` initiaux dans le message `system` placé en tête. Cette forme est
   requise par les gabarits qui n'acceptent qu'un seul message `system` et
   stabilise le préfixe pour le cache du backend.
-- **`reasoning`.** Les éléments `reasoning` rejoués sont supprimés. Le proxy
-  convertit le `reasoning_content` du backend en élément `reasoning` (résumé)
-  lorsque `reasoning_as_summary` est actif. `reasoning.effort` devient
+- **`reasoning`.** Le proxy convertit le `reasoning_content` du backend en
+  élément `reasoning` (résumé) lorsque `reasoning_as_summary` est actif. Rejoué
+  par le client, l'élément redevient le `reasoning_content` de son tour, vers un
+  backend `chat_template = true` seulement. `reasoning.effort` devient
   `reasoning_effort`.
 - **Champs sans effet tolérés** : `include`, `reasoning.summary`,
   `text.verbosity`, `prompt_cache_key`, `client_metadata`, `store`… Le

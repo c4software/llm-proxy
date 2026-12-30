@@ -394,8 +394,8 @@ Le modèle appelle dans un même tour un outil hébergé et un outil du client. 
 
 Le client renvoie son historique **sans** les appels hébergés. Le proxy les
 **retrouve tant que sa mémoire les garde** (`[chat].memory`, actif par
-défaut) : l'échange caché (messages `tool_calls` et `tool` tels que reçus par
-le backend) est réinséré juste avant la réponse qu'il a produite. Le modèle
+défaut) : l'échange caché (réflexion, messages `tool_calls` et `tool` tels que
+reçus par le backend) est réinséré juste avant la réponse qu'il a produite. Le modèle
 relit ce qu'il avait lu ; le cache de préfixe du backend sert. Dans une
 [tâche longue](taches.md#un-tour), les échanges anciens sont réinsérés
 condensés.

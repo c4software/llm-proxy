@@ -33,7 +33,7 @@ ENABLED = config.flag("anthropic.enabled", False)
 
 
 # `reasoning_content` d'un backend → bloc `thinking` pour le client, sans
-# signature (rejoué par le client, il est jeté à la traduction).
+# signature ; rejoué par le client, il redevient `reasoning_content`.
 REASONING_AS_THINKING = config.flag("anthropic.reasoning_as_thinking", True)
 
 

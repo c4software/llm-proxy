@@ -32,8 +32,11 @@ const sent = (a) => (a.kind === "file" ? { kind: a.kind, name: a.name, size: a.s
  * lit ; `guidance` : les consignes des outils cochés.
  * @param {any} conv @param {number} upto @param {string} [guidance] */
 export function history(conv, upto, guidance = "") {
+  // La réflexion : celle des seules réponses à outils, dont le modèle a besoin
+  // pour continuer à réfléchir d'un appel à l'autre.
   const messages = conv.messages.slice(0, upto + 1).map((/** @type {any} */ m) =>
-    Object.fromEntries(SENT.filter((k) => m[k] !== undefined)
+    Object.fromEntries([...SENT, ...((m.steps || []).length ? ["reasoning"] : [])]
+      .filter((k) => m[k] !== undefined)
       .map((k) => [k, k === "attachments" && m[k] ? m[k].map(sent) : m[k]])));
   return { conversation: { system: conv.system || "", temperature: conv.temperature,
                            reasoning: conv.reasoning, messages },

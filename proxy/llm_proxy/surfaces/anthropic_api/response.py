@@ -8,6 +8,7 @@ import json
 import time
 import uuid
 
+from ...core.httputil import context_full
 from .common import REASONING_AS_THINKING, STOP_REASONS, error_body, error_type, _iso
 
 
@@ -168,10 +169,15 @@ _CONTENT = {"web_search_tool_result": _search_content,
             "web_fetch_tool_result": _fetch_content}
 
 
+TOO_LONG = "prompt is too long"
+
+
 def from_openai_error(doc, status: int) -> dict:
     """Erreur OpenAI {"error": {"message", "type"}} → erreur Anthropic.
-    Un corps qui n'est pas de cette forme est relayé en message."""
-    message = ""
+    Un corps qui n'est pas de cette forme est relayé en message. Un prompt
+    trop long est dit dans les mots d'Anthropic : c'est à eux que Claude Code
+    reconnaît qu'il doit résumer la conversation, il s'arrête sinon."""
+    message, err = "", None
     if isinstance(doc, dict):
         err = doc.get("error")
         if isinstance(err, dict):
@@ -182,6 +188,10 @@ def from_openai_error(doc, status: int) -> dict:
             message = str(doc.get("message") or doc.get("detail") or "")
     elif isinstance(doc, str):
         message = doc
+    if context_full(err if isinstance(err, dict) else message, status):
+        if TOO_LONG not in message.lower():
+            message = f"{TOO_LONG}: {message}"
+        return error_body(message, error_type(400))
     return error_body(message or f"upstream HTTP {status}", error_type(status))
 
 

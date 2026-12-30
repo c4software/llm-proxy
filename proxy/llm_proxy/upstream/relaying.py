@@ -110,19 +110,23 @@ def fit_fields(payload: dict, b: Backend) -> None:
     mis (« sans réflexion » n'a pas d'équivalent sûr, refusé par les
     modèles qui ne raisonnent pas : le défaut du backend). Puis
     `reasoning_effort`, et celui de `chat_template_kwargs` qui reste vers
-    un backend à gabarit, passent par [backends.<nom>].effort_map. Un backend
-    Anthropic n'est pas concerné : son adaptateur lit ces champs et bâtit
-    son propre corps."""
+    un backend à gabarit, passent par [backends.<nom>].effort_map. D'un
+    backend Anthropic, seule la réflexion de l'historique est retirée (son
+    adaptateur ne la lit pas, le limiteur la compterait) : il lit les autres
+    champs et bâtit son propre corps."""
+    if b.api == "anthropic" or not b.chat_template:
+        messages = payload.get("messages")
+        if isinstance(messages, list):
+            # Des copies : la mémoire des échanges cachés (chat_api) garde
+            # ces mêmes messages, pour un autre backend.
+            payload["messages"] = [
+                {k: v for k, v in msg.items() if k not in TEMPLATE_MESSAGE_FIELDS}
+                if isinstance(msg, dict) else msg for msg in messages]
     if b.api == "anthropic":
         return
     if not b.chat_template:
         kwargs = payload.pop("chat_template_kwargs", None)
         payload.pop("store", None)
-        messages = payload.get("messages")
-        for msg in messages if isinstance(messages, list) else ():
-            if isinstance(msg, dict):
-                for k in TEMPLATE_MESSAGE_FIELDS:
-                    msg.pop(k, None)
         effort = efforts.template_effort(kwargs)
         if effort not in ("", "none", "off") and payload.get("reasoning_effort") is None:
             payload["reasoning_effort"] = effort

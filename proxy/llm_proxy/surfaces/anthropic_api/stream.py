@@ -10,7 +10,6 @@ from .common import (
     ERROR_CODES,
     REASONING_AS_THINKING,
     error_body,
-    error_type,
 )
 from .request import Context
 from .response import (
@@ -228,7 +227,7 @@ class Translator(Robinet):
         out = (self._start({}) + self._close()) if self.sse else b""
         self._finished = True
         self.pending, self._held = [], {}
-        body = error_body(message, error_type(status))
+        body = from_openai_error(message, status)
         if self.sse:
             return out + _sse("error", body)
         return json.dumps(body, ensure_ascii=False).encode()

@@ -17,11 +17,13 @@ from fakes import everywhere
 from fakes import (ANSWER_DOC, ANSWER_TURN, FOUND, QUERY, SEARCH_DOC,
                    SEARCH_TURN, SEARCHED, FakeUpstream, chat_doc, chunk,
                    failed, feed, hosted_tools, search_then_answer, sse, stream,
-                   tool_call, usage)
+                   tool_call, usage,
+    thinking_search_then_answer, thoughts,
+)
 from fakes import sse_events as events
 from llm_proxy.core import settings
 from llm_proxy.surfaces import anthropic_api as A
-from llm_proxy.upstream import backends
+from llm_proxy.upstream import backends, relaying
 from llm_proxy.storage import stats
 from llm_proxy import tools
 from llm_proxy.tools import web_fetch, web_search
@@ -67,6 +69,28 @@ def test_to_openai_system_and_text():
     assert out["max_tokens"] == 100 and out["temperature"] == 0.2
     assert out["stop"] == ["END"] and out["user"] == "u1"
     assert "top_k" not in out and "thinking" not in out and "stream" not in out
+
+
+def test_to_openai_resultats_d_outil_sans_texte():
+    """Un outil trouvé par une recherche d'outils est nommé, un échec sans
+    texte reste un échec."""
+    out = A.to_openai({"model": "m", "messages": [{"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "a", "content": [
+            {"type": "tool_reference", "tool_name": "Lire"},
+            {"type": "tool_reference", "tool_name": "Écrire"}]},
+        {"type": "tool_result", "tool_use_id": "b", "is_error": True}]}]})
+    assert [m["content"] for m in out["messages"]] == [
+        "Tool loaded: Lire\nTool loaded: Écrire\n", "Error"]
+
+
+def test_to_openai_sortie_structuree():
+    schema = {"type": "object", "properties": {"t": {"type": "string"}}}
+    out = A.to_openai({"model": "m", "messages": [], "output_config": {
+        "effort": "high", "format": {"type": "json_schema", "schema": schema}}})
+    assert out["response_format"] == {"type": "json_schema", "json_schema": {
+        "name": "response", "schema": schema}}
+    assert "response_format" not in A.to_openai(
+        {"model": "m", "messages": [], "output_config": {"effort": "high"}})
 
 
 def test_to_openai_stream_asks_for_usage():
@@ -121,12 +145,38 @@ def test_to_openai_tool_round_trip():
     msgs = out["messages"]
     assert msgs[1]["role"] == "assistant"
     assert msgs[1]["content"] == "Je regarde."
+    assert msgs[1]["reasoning_content"] == "…"
     assert [tc["id"] for tc in msgs[1]["tool_calls"]] == ["toolu_1", "toolu_2"]
     assert json.loads(msgs[1]["tool_calls"][0]["function"]["arguments"]) == {"c": "Paris"}
     assert msgs[2] == {"role": "tool", "tool_call_id": "toolu_1", "content": "20°C"}
     assert msgs[3] == {"role": "tool", "tool_call_id": "toolu_2", "content": "Error: timeout"}
     assert msgs[4] == {"role": "user", "content": "Merci, et demain ?"}
     assert "thinking" not in json.dumps(out)
+
+
+def test_to_openai_la_reflexion_reste_avec_son_tour():
+    """Chaque tour du backend garde la sienne, blocs mis bout à bout ; un bloc
+    chiffré ou vide n'en est pas une."""
+    def sent(*blocks):
+        return A.to_openai({**claude_code_search(), "messages": [
+            {"role": "assistant", "content": list(blocks)}]},
+            hosted=hosted_tools())["messages"][1:]     # sans le system
+
+    def thinking(text):
+        return {"type": "thinking", "thinking": text, "signature": ""}
+    search = ({"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search",
+               "input": {"query": "x"}},
+              {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1",
+               "content": []})
+    first, tool, last = sent(thinking("A"), *search, thinking("B"),
+                             {"type": "text", "text": "Fini."})
+    assert (first["reasoning_content"], first["content"]) == ("A", None)
+    assert first["tool_calls"][0]["id"] == tool["tool_call_id"] == "srvtoolu_1"
+    assert last == {"role": "assistant", "content": "Fini.", "reasoning_content": "B"}
+    assert sent(thinking("A\n"), thinking("B"), {"type": "text", "text": "x"}) == [
+        {"role": "assistant", "content": "x", "reasoning_content": "A\nB"}]
+    assert sent({"type": "redacted_thinking", "data": "zz"}, thinking(""),
+                {"type": "text", "text": "x"}) == [{"role": "assistant", "content": "x"}]
 
 
 def test_to_openai_mid_conversation_system_folds_into_next_user():
@@ -295,6 +345,37 @@ def test_translator_error_mode():
     t = A.Translator(503, "text/html", "m")
     t.feed(b"<h1>gateway</h1>")
     assert json.loads(t.finish())["error"]["type"] == "api_error"
+    # Statut 200 au corps illisible.
+    t = A.Translator(200, "application/json", "m")
+    t.feed(b"<h1>?</h1>")
+    assert json.loads(t.finish())["error"]["type"] == "api_error"
+
+
+@pytest.mark.parametrize("status, error, said", [
+    # gufo (code), llama.cpp, vLLM : leurs mots suivent.
+    (400, {"message": "prompt exceeds the 8-token context", "code": "context_length_exceeded"},
+     "prompt is too long: prompt exceeds the 8-token context"),
+    (400, {"message": "the request exceeds the available context size, try increasing it"},
+     "prompt is too long: the request exceeds the available context size, try increasing it"),
+    (400, {"message": "This model's maximum context length is 8 tokens."},
+     "prompt is too long: This model's maximum context length is 8 tokens."),
+    (400, {"message": "Prompt is too long: 9 tokens > 8 maximum"},
+     "Prompt is too long: 9 tokens > 8 maximum"),
+    (400, {"message": "The decoder prompt (length 9) is longer than the maximum model length of 8"},
+     "prompt is too long: The decoder prompt (length 9) is longer than the maximum model length of 8"),
+    # Autre chose : la réponse demandée, une image, un quota, un champ refusé.
+    (400, {"message": "max_tokens is too large: 9. This model's maximum context length is 8"}, None),
+    (400, {"message": "Input image is too large"}, None),
+    (429, {"message": "Rate limit exceeded: tokens per minute, context window"}, None),
+    (400, {"message": "bad model"}, None)])
+def test_un_contexte_plein_est_dit_dans_les_mots_d_anthropic(status, error, said):
+    """Claude Code résume la conversation à « prompt is too long », et
+    s'arrête sur toute autre erreur 400."""
+    t = A.Translator(status, "application/json", "m")
+    t.feed(json.dumps({"error": error}).encode())
+    got = json.loads(t.finish())["error"]
+    assert got["message"] == (said or error["message"])
+    assert (got["type"] == "invalid_request_error") == (status == 400)
 
 
 def test_translator_stream_text():
@@ -827,7 +908,8 @@ def test_to_openai_replays_search_blocks_without_memory():
         "name": "web_search", "arguments": args}}
     out = A.to_openai(request, hosted=hosted)
     assert out["messages"][2:] == [
-        {"role": "assistant", "content": "Je cherche.", "tool_calls": [call(
+        {"role": "assistant", "content": "Je cherche.", "reasoning_content": "…",
+         "tool_calls": [call(
             "srvtoolu_1", "{\"query\": \" llama.cpp latest release \", \"limit\": 2}")]},
         # Le texte que le modèle avait lu, reconstruit du bloc seul.
         {"role": "tool", "tool_call_id": "srvtoolu_1", "content": FOUND},
@@ -845,7 +927,7 @@ def test_to_openai_replays_search_blocks_without_memory():
     assert len(hosted.memory) == 0
     # Sans recherche hébergée — ou si la requête ne déclare plus l'outil —,
     # les blocs sont ignorés : un seul message assistant.
-    plain = [{"role": "assistant", "content": "Je cherche.b6789."},
+    plain = [{"role": "assistant", "content": "Je cherche.b6789.", "reasoning_content": "…"},
              {"role": "user", "content": "Merci. Et la précédente ?"}]
     assert A.to_openai(request)["messages"][2:] == plain
     assert A.to_openai({**request, "tools": []}, hosted=hosted)["messages"][2:] \
@@ -1287,6 +1369,54 @@ def test_app_l_effort_lit_les_niveaux_annonces_par_le_catalogue(proxy, monkeypat
     assert seen[0] == ("/v1/models", "Bearer cle-client")
 
 
+def test_app_la_reflexion_rejouee_va_aux_seuls_backends_a_gabarit(proxy, monkeypatch):
+    """La réflexion que le proxy a rendue revient mot pour mot au backend à
+    gabarit ; une API stricte ne la voit pas."""
+    question = {"role": "user", "content": "x"}
+
+    def replayed(cfg):
+        monkeypatch.setitem(backends.BACKENDS, "essai", backends.Backend(
+            "essai", {"url": "http://backend.invalid", **cfg}))
+        proxy.replies = [
+            FakeUpstream(chat_doc({"content": "Salut", "reasoning_content": "Hum.\n"},
+                                  "stop", 5, 1)),
+            FakeUpstream(chat_doc({"content": "Oui"}, "stop", 5, 1))]
+        messages = [question]
+        for _ in range(2):
+            r = proxy.client.post("/v1/messages", json={
+                "model": "essai/qwen", "max_tokens": 10, "messages": messages})
+            assert r.status_code == 200, r.text
+            messages = [question, {"role": "assistant", "content": r.json()["content"]},
+                        question]
+        return proxy.sent[-1]["messages"][1]
+
+    assert replayed({"chat_template": True}) == {
+        "role": "assistant", "content": "Salut", "reasoning_content": "Hum.\n"}
+    assert replayed({}) == {"role": "assistant", "content": "Salut"}
+
+
+def test_app_la_reflexion_suit_ses_tours_apres_un_outil_heberge(proxy, monkeypatch):
+    """Au tour que le proxy relance comme au rejeu du client ; jamais vers une
+    API stricte ni un backend Anthropic (le limiteur la compterait)."""
+    for cfg, looped, later in (({"chat_template": True}, ["A"], ["A", "B"]),
+                               ({}, [None], [None, None])):
+        monkeypatch.setitem(backends.BACKENDS, "essai", backends.Backend(
+            "essai", {"url": "http://backend.invalid", **cfg}))
+        proxy.replies = thinking_search_then_answer(False)
+        request = claude_code_search(model="essai/qwen")
+        r = proxy.client.post("/v1/messages", json=request)
+        assert thoughts(proxy.sent[-1]) == looped
+        request["messages"] += [{"role": "assistant", "content": r.json()["content"]},
+                                {"role": "user", "content": "Et ?"}]
+        proxy.replies = [FakeUpstream(ANSWER_DOC)]
+        assert proxy.client.post("/v1/messages", json=request).status_code == 200
+        assert thoughts(proxy.sent[-1]) == later
+    b = backends.Backend("a", {"url": "http://x", "api": "anthropic", "chat_template": True})
+    body = {"messages": [{"role": "assistant", "content": "x", "reasoning_content": "A"}]}
+    relaying.fit_fields(body, b)
+    assert body == {"messages": [{"role": "assistant", "content": "x"}]}
+
+
 def test_app_l_effort_reste_le_meme_apres_un_outil_heberge(proxy, monkeypatch):
     """Les tours que le proxy relance après une recherche gardent l'effort."""
     monkeypatch.setitem(backends.BACKENDS, "essai", backends.Backend("essai", {
@@ -1395,6 +1525,18 @@ def test_app_search_then_fetch_each_under_its_own_max_uses(proxy, monkeypatch):
             ("web_search", "ok"), ("web_fetch", "ok"), ("web_fetch", "ok"),
             ("web_fetch", "limit"), ("web_search", "limit"))]
     assert len(proxy.hosted.memory) == 0
+
+
+def test_app_un_contexte_rempli_par_un_outil_heberge_se_dit_aussi(proxy):
+    """Le premier tour est parti, le résultat de l'outil fait déborder le
+    second : Claude Code doit encore savoir qu'il faut résumer."""
+    for streamed in (True, False):
+        proxy.replies = [search_then_answer(streamed)[0], FakeUpstream(json.dumps(
+            {"error": {"message": "prompt exceeds the 8-token context"}}).encode(), status=400)]
+        r = post(proxy, stream=streamed)
+        body = events(r.content)[-1][1] if streamed else r.json()
+        assert body["error"] == {"type": "invalid_request_error", "message":
+                                 "prompt is too long: prompt exceeds the 8-token context"}
 
 
 def test_app_failure_takes_the_anthropic_error_form(proxy):

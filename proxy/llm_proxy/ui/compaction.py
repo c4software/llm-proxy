@@ -9,7 +9,7 @@ qui fabrique la demande), un tour mené par le proxy les appelle directement.
                             de l'utilisateur : certains gabarits refusent
                             deux messages de suite du même rôle)
   lighten(messages)         le même échange, allégé : chaque message coupé
-                            en son milieu, les images retirées — la seconde
+                            en son milieu, images et réflexion retirées — la seconde
                             demande, quand le contexte déborde déjà
   too_long(message)         une erreur du backend dit-elle « contexte trop
                             long » ?
@@ -75,7 +75,8 @@ def lighten(messages: list[dict]) -> list[dict]:
                 + " " + prompts.text("compact.image_removed")
         if isinstance(content, str):
             content = _clip_middle(content, LIGHT.get(m["role"], LIGHT_OTHER))
-        out.append({**m, "content": content})
+        out.append({**{k: v for k, v in m.items() if k != "reasoning_content"},
+                    "content": content})
     return out
 
 

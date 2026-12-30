@@ -75,7 +75,9 @@ def _blocks_to_parts(blocks, images: bool) -> list[dict]:
     """Blocs de contenu (text / image / document) → parties OpenAI.
     `images` = le backend accepte les `image_url` ; sinon un texte de
     remplacement. Un `document` n'a d'équivalent OpenAI que s'il est du
-    texte ; un PDF devient un texte de remplacement."""
+    texte ; un PDF devient un texte de remplacement. Une `tool_reference`
+    (l'outil qu'une recherche d'outils a trouvé) le nomme : sa déclaration est
+    déjà dans la requête."""
     parts = []
     for b in blocks if isinstance(blocks, list) else []:
         if not isinstance(b, dict):
@@ -86,6 +88,9 @@ def _blocks_to_parts(blocks, images: bool) -> list[dict]:
         elif t == "image":
             part = _image_part(b) if images else None
             parts.append(part or _placeholder(b, "image"))
+        elif t == "tool_reference":
+            parts.append({"type": "text",
+                          "text": f"Tool loaded: {b.get('tool_name') or ''}\n"})
         elif t == "document":
             src = b.get("source") or {}
             if isinstance(src, dict) and src.get("type") == "text":
@@ -127,8 +132,8 @@ def _user_message(content, images: bool) -> list[dict]:
                 text = "".join(p["text"] for p in inner_parts
                                if p["type"] == "text")
                 media = [p for p in inner_parts if p["type"] != "text"]
-            if b.get("is_error") and text:
-                text = f"Error: {text}"
+            if b.get("is_error"):
+                text = f"Error: {text}" if text else "Error"
             call_id = str(b.get("tool_use_id", ""))
             tools.append({"role": "tool", "tool_call_id": call_id,
                           "content": text})
@@ -265,10 +270,7 @@ _REPLAY = {"web_search_tool_result": _search_text,
 
 
 def _assistant_messages(content, hosted=None, results=None) -> list[dict]:
-    """thinking / redacted_thinking sont JETÉS : aucun backend OpenAI ne
-    les rejoue, et leur signature n'a de sens que chez Anthropic.
-
-    Un message assistant Anthropic donne UN message OpenAI — sauf s'il
+    """Un message assistant Anthropic donne UN message OpenAI — sauf s'il
     porte des appels exécutés par le proxy (`hosted`). Chaque paire
     `server_tool_use` + bloc de résultat redevient un appel suivi de son
     message `tool`, et ce qui suit un résultat ouvre un nouveau message
@@ -277,6 +279,11 @@ def _assistant_messages(content, hosted=None, results=None) -> list[dict]:
     que le backend a vu pendant la boucle, et tool_loop.py le reconstruit
     par ce même chemin : le préfixe reste stable d'un tour et d'une requête
     à l'autre.
+
+    La réflexion (`thinking`) d'un tour repart dans `reasoning_content` :
+    un modèle à gabarit qui n'en voit aucune dans l'historique cesse de
+    réfléchir, et son cache de préfixe diverge. relaying.fit_fields la
+    retire vers une API stricte. `redacted_thinking`, illisible, est jeté.
 
     `results` : id d'appel → texte exact rendu au modèle, pour la réponse
     EN COURS ; un bloc rejoué est relu par _REPLAY. Un `server_tool_use`
@@ -291,17 +298,20 @@ def _assistant_messages(content, hosted=None, results=None) -> list[dict]:
     answers = {str(b.get("tool_use_id")): b for b in blocks
                if b.get("type") in kinds}
     out: list[dict] = []
+    thoughts: list[str] = []
     text: list[str] = []
     calls: list[dict] = []
     tools: list[dict] = []
 
     def flush() -> None:
         msg: dict = {"role": "assistant", "content": "".join(text) or None}
+        if thoughts:
+            msg["reasoning_content"] = "".join(thoughts)
         if calls:
             msg["tool_calls"] = list(calls)
         out.append(msg)
         out.extend(tools)
-        text.clear(), calls.clear(), tools.clear()
+        thoughts.clear(), text.clear(), calls.clear(), tools.clear()
 
     for b in blocks:
         t = b.get("type")
@@ -309,8 +319,10 @@ def _assistant_messages(content, hosted=None, results=None) -> list[dict]:
         ours = t == "server_tool_use" and isinstance(name, str) \
             and name in hosted and answers.get(
                 str(b.get("id")), {}).get("type") == hosted[name].anthropic.block
-        if tools and (ours or t in ("text", "tool_use")):
+        if tools and (ours or t in ("thinking", "text", "tool_use")):
             flush()
+        if t == "thinking" and isinstance(b.get("thinking"), str) and b["thinking"]:
+            thoughts.append(b["thinking"])
         if t == "text":
             text.append(b.get("text", ""))
         elif t == "tool_use" or ours:
@@ -416,6 +428,12 @@ def to_openai(p: dict, images: bool = False, hosted=None,
             out[dst] = p[src]
     if effort:
         out["reasoning_effort"] = effort
+    config = p.get("output_config")
+    fmt = config.get("format") if isinstance(config, dict) else None
+    if isinstance(fmt, dict) and fmt.get("type") == "json_schema" \
+            and isinstance(fmt.get("schema"), dict):
+        out["response_format"] = {"type": "json_schema", "json_schema": {
+            "name": "response", "schema": fmt["schema"]}}
     if p.get("stream"):
         out["stream"] = True
         # Sans lui, un flux SSE OpenAI ne porte aucun `usage` : les stats

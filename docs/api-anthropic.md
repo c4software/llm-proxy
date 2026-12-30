@@ -89,7 +89,9 @@ modèle ne propose pas est ramené comme ci-dessus.
 | bloc `document` | son texte ; un PDF → `[document ignoré : …]` |
 | `tool_use` (assistant) | `tool_calls[]`, arguments sérialisés |
 | `tool_result` (user) | un message `tool` par résultat, avant le reste ; une image du résultat suit en message `user` |
-| `thinking` / `redacted_thinking` | jetés |
+| `thinking` (assistant) | `reasoning_content` du message, vers un backend `chat_template = true` seulement ; retiré sinon |
+| `redacted_thinking` | jeté |
+| `tool_reference` (résultat d'une recherche d'outils) | `Tool loaded: <nom>` |
 | `tools[{name, input_schema}]` | `tools[{type: function, …parameters}]` |
 | outil serveur `web_search_20250305` | fonction `web_search` du proxy si `[tools.web_search].enabled` ; ignoré sinon |
 | outil serveur `web_fetch_20250910` | fonction `web_fetch` du proxy si `[tools.web_fetch].enabled` ; ignoré sinon |
@@ -98,10 +100,12 @@ modèle ne propose pas est ramené comme ci-dessus.
 | `tool_choice` `auto` / `any` / `tool` / `none`, `disable_parallel_tool_use` | `auto` / `required` / `{function}` / `none`, `parallel_tool_calls: false` |
 | `stop_sequences`, `metadata.user_id`, `temperature`, `top_p`, `max_tokens` | `stop`, `user`, idem (plafond `max_tokens` du backend) |
 | `output_config.effort` ; `thinking: {type: disabled}` (`none`) | `reasoning_effort`, ramené aux niveaux du modèle ([Effort de réflexion](#effort-de-réflexion)) |
+| `output_config.format` (`json_schema`) | `response_format` |
 | `top_k`, `cache_control`, le reste de `thinking` et d'`output_config`, `context_management`, `?beta=true` | ignorés |
 | `stop_reason` `end_turn` / `max_tokens` / `tool_use` | `finish_reason` `stop` / `length` / `tool_calls` |
 | bloc `thinking` (`reasoning_as_thinking`) | `reasoning_content` du backend |
 | `{"type": "error", "error": {type, message}}` | `{"error": {…}}`, type déduit du statut |
+| `prompt is too long: …` (Claude Code résume alors la conversation) | erreur de contexte plein du backend, dans ses propres mots |
 
 **Rappels `system` et cache de préfixe.** Claude Code ajoute à chaque
 tour un message `role: "system"` dans `messages` et le garde dans les

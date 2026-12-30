@@ -36,6 +36,27 @@ def error_body(message: str, type_: str) -> dict:
     return {"type": "error", "error": {"type": type_, "message": message}}
 
 
+CONTEXT_FULL = "context_length_exceeded"
+
+# Ce qu'un backend sans ce code dit d'un prompt plus long que son contexte
+# (llama.cpp, vLLM, Mistral). Un `max_tokens` trop grand n'en est pas un.
+_FULL = re.compile(r"context.{0,20}(length|window|size)|exceeds?.{0,60}context"
+                   r"|prompt.{0,40}(too long|longer than)|input tokens exceed", re.I)
+_OUTPUT = re.compile(r"max_(completion_|output_)?tokens", re.I)
+
+
+def context_full(error, status: int) -> bool:
+    """L'erreur d'un backend (`error` : son objet ou son message) dit-elle le
+    contexte plein ? Claude Code et Codex la traitent à part, si elle leur
+    est dite dans leurs mots."""
+    if isinstance(error, dict):
+        if error.get("code") == CONTEXT_FULL:
+            return True
+        error = error.get("message")
+    return status in (400, 413, 422, 500) and isinstance(error, str) \
+        and bool(_FULL.search(error)) and not _OUTPUT.search(error)
+
+
 def path_of(request: Request) -> str:
     """Le chemin demandé, celui que lit le routage. Jamais `request.url.path`
     pour décider d'un droit : cette adresse se recompose avec l'en-tête Host,

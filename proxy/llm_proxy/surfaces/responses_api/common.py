@@ -14,7 +14,7 @@ ENABLED = config.flag("responses.enabled", False)
 
 
 # `reasoning_content` d'un backend → élément `reasoning` (résumé) pour le
-# client. Codex le renvoie au tour suivant, on le jette à la traduction.
+# client. Codex le renvoie au tour suivant : il redevient `reasoning_content`.
 REASONING_AS_SUMMARY = config.flag("responses.reasoning_as_summary", True)
 
 

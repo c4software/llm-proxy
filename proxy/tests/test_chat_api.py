@@ -11,6 +11,7 @@ from fakes import (
     ANSWER_TURN, FOUND, QUERY, SEARCH_DOC, SEARCH_TURN,
     FakeUpstream, chat_doc, chat_post as post, chunk, everywhere,
     search_then_answer, sse, stream, tool_call, usage,
+    thinking_search_then_answer, thoughts,
 )
 from llm_proxy import prompts
 from llm_proxy.access import auth
@@ -377,6 +378,47 @@ def test_next_request_gets_the_hidden_exchange_back_byte_for_byte(chat):
     chat.replies = search_then_answer(streamed=False)
     ask(chat, [Q2], stream=False)
     assert roles(ask(chat, [Q2, A1, Q1])) == "user assistant tool assistant user"
+
+
+@pytest.mark.parametrize("streamed", [True, False])
+def test_la_reflexion_suit_ses_tours(chat, monkeypatch, streamed):
+    """Le modèle retrouve sa réflexion au tour suivant de la boucle, puis à la
+    requête suivante, chacune avec son tour ; une API stricte n'en voit rien."""
+    for template, looped, later in ((True, ["A"], ["A", "B"]), (False, [None], [None, None])):
+        monkeypatch.setitem(backends.BACKENDS, "essai", backends.Backend("essai", {
+            "url": "http://backend.invalid", "chat_template": template}))
+        C.MEMORY.clear()
+        chat.replies = thinking_search_then_answer(streamed)
+        ask(chat, [Q1], stream=streamed)
+        assert thoughts(chat.sent[-1]) == looped
+        # Le client a reçu la réflexion des deux tours, d'un seul tenant.
+        whole = {**A1, "reasoning_content": "AB" if streamed else "A\n\nB"}
+        ask(chat, [Q1, whole, Q2])
+        assert thoughts(chat.sent[-1]) == later
+
+
+def test_une_api_stricte_ne_prend_pas_la_reflexion_gardee_en_memoire(chat, monkeypatch):
+    """Deux recherches, une question à une API stricte, puis retour au
+    backend à gabarit : chaque tour y retrouve la sienne, une seule fois."""
+    for streamed in (True, False):
+        C.MEMORY.clear()
+        first, last = thinking_search_then_answer(streamed)
+        second = thinking_search_then_answer(streamed)[0]
+        chat.replies = [first, second, last]
+        for template in (True, False, True):
+            monkeypatch.setitem(backends.BACKENDS, "essai", backends.Backend("essai", {
+                "url": "http://backend.invalid", "chat_template": template}))
+            if chat.replies:
+                r = chat.client.post("/v1/chat/completions", json={
+                    "model": "essai/qwen", "stream": streamed, "tools": [WEB], "messages": [Q1]})
+                content = "Je cherche.\n\nJe cherche.\n\nVoilà."
+                assert streamed or r.json()["choices"][0]["message"]["content"] == content
+            for whole, own in ((("AAB" if streamed else "A\n\nA\n\nB"), "B"),
+                               (("AA" if streamed else "A\n\nA"), "")):
+                ask(chat, [Q1, {"role": "assistant", "content": content,
+                                "reasoning_content": whole}, Q2])
+                assert thoughts(chat.sent[-1]) == (
+                    ["A", "A", own] if template else [None] * 3)
 
 
 def test_in_doubt_nothing_is_reinserted(chat, monkeypatch):

@@ -22,8 +22,8 @@ La tolérance de la requête reprend celle de gufo (gufo-org/gufo#434),
     `text.verbosity`, `prompt_cache_key`, `client_metadata`, `store`…)
     sont tolérés : le corps upstream est RECONSTRUIT, rien d'inconnu ne
     part vers un backend qui le refuserait ;
-  * les éléments `reasoning` rejoués sont jetés, comme les blocs
-    `thinking` d'un client Anthropic : aucun backend OpenAI ne les rejoue.
+  * les éléments `reasoning` rejoués redeviennent `reasoning_content`, comme
+    les blocs `thinking` d'un client Anthropic, vers un backend à gabarit.
 
 Ce qui demanderait un état côté serveur est refusé (400) plutôt que
 perdu en silence : `previous_response_id`, `conversation`, `background`,

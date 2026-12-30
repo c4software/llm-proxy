@@ -10,7 +10,7 @@ import time
 from collections import OrderedDict
 
 from ... import prompts
-from .common import MEMORY_CHARS, MEMORY_ENABLED, MEMORY_ENTRIES, MEMORY_TTL, Context
+from .common import GAP, MEMORY_CHARS, MEMORY_ENABLED, MEMORY_ENTRIES, MEMORY_TTL, Context
 
 
 # ── mémoire des échanges cachés ─────────────────────────────────────────
@@ -31,7 +31,8 @@ class Memory:
         """`messages` : l'échange, tel qu'envoyé au backend ; `tail` : le
         texte du dernier tour, celui que le backend a répondu ; `session` :
         l'identifiant de conversation sous lequel les outils ont tourné."""
-        size = len(tail) + sum(_weight(m) for m in messages)
+        size = len(tail) + sum(_weight(m) + len(m.get("reasoning_content") or "")
+                               for m in messages)
         self._drop((owner, key))
         if size > self.chars:
             return
@@ -66,7 +67,7 @@ class Memory:
 
 def _weight(msg: dict) -> int:
     """Caractères d'un message de l'échange : son contenu, les arguments
-    de ses appels."""
+    de ses appels. Sans sa réflexion : tous les backends ne la reçoivent pas."""
     return len(msg.get("content") or "") + sum(
         len(tc["function"]["arguments"]) for tc in msg.get("tool_calls", ()))
 
@@ -132,12 +133,32 @@ def _short(text: str) -> str:
         "tool_loop.condensed", chars=len(text) - CONDENSED_CHARS)
 
 
+def _own_thought(msg: dict, hidden: list[dict]) -> dict:
+    """La réflexion d'une réponse rendue par le client porte celle de tous ses
+    tours : ne reste que celle du dernier, l'échange réinséré portant les
+    autres."""
+    thoughts = [m["reasoning_content"] for m in hidden if m.get("reasoning_content")]
+    out = {}
+    for key in ("reasoning_content", "reasoning"):
+        text = msg.get(key)
+        if thoughts and isinstance(text, str):
+            if text == GAP.join(thoughts):      # le dernier tour n'a pas réfléchi
+                out[key] = ""
+                continue
+            for before in ("".join(thoughts), GAP.join(thoughts) + GAP):   # flux, JSON
+                if text.startswith(before):
+                    out[key] = text[len(before):]
+    return out
+
+
 def _condensed(msg: dict) -> dict:
     """Un message d'un échange ancien, condensé : le résultat d'un outil,
-    et les longues chaînes des arguments d'un appel (du code écrit) — qui
+    la réflexion, et les longues chaînes des arguments d'un appel (du code écrit) — qui
     restent du JSON valide. Le message rangé n'est pas touché."""
     if msg.get("role") == "tool" and isinstance(msg.get("content"), str):
         return {**msg, "content": _short(msg["content"])}
+    if msg.get("reasoning_content"):
+        msg = {**msg, "reasoning_content": _short(msg["reasoning_content"])}
     calls = msg.get("tool_calls")
     if not isinstance(calls, list):
         return msg
@@ -186,8 +207,10 @@ def restore(payload: dict, ctx: Context, client: str, full: int | None = None) -
                 # plus proche de la suite que le client demande.
                 session = entry.get("session") or session
                 # Le texte du dernier tour, pas celui de tous les tours
-                # que le client a reçu ; ses autres champs sont les siens.
-                sent = {**msg, "content": entry["tail"] or None}
+                # que le client a reçu, sa réflexion de même ; ses autres
+                # champs sont les siens.
+                sent = {**msg, "content": entry["tail"] or None,
+                        **_own_thought(msg, entry["messages"])}
         out.append(sent)
         if role not in ("system", "developer"):
             block = _canon(msg)

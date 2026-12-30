@@ -82,6 +82,33 @@ def test_la_page_rejoue_ses_tours_d_outils_en_appels():
     assert out[7]["tool_calls"][0]["id"] == "c3" and out[7]["content"] is None, "la réponse en cours"
 
 
+def test_la_reflexion_d_une_reponse_a_outils_suit_ses_tours():
+    """Coupée aux positions de la page (unités UTF-16 : un émoji en vaut
+    deux) ; des positions absentes ou fausses n'en rendent aucune."""
+    call = {"id": "c", "name": "run_js", "arguments": "{}", "result": "ok"}
+
+    def thoughts(reasoning, *ends, **extra):
+        msgs = [{"role": "user", "content": "x"},
+                {"role": "assistant", "content": "…", "final": "Fini.", "reasoning": reasoning,
+                 "steps": [{"content": "", "calls": [call],
+                            **({} if e is None else {"reasoningEnd": e})} for e in ends]},
+                {"role": "user", "content": "y"}]
+        done = chat_history.from_page(A, page(msgs))
+        live = chat_history.from_page(A, page(msgs, 1))      # la réponse en cours
+        found = [m.get("reasoning_content") for m in done if m["role"] == "assistant"]
+        assert [m.get("reasoning_content") for m in live if m["role"] == "assistant"] == found[:-1]
+        return found
+
+    assert thoughts("🦉A\nBC", 4, 5) == ["🦉A\n", "B", "C"]
+    assert thoughts("AB", 1, 1) == ["A", None, "B"]
+    for wrong in ((None, 1), (2, 1), (1, 9), (-1, 1), (True, 1)):
+        assert thoughts("AB", *wrong) == [None, None, None], wrong
+    # Un tour mené par le proxy l'aplatit en texte : sans elle.
+    doc = {"messages": [{"role": "assistant", "content": "…", "reasoning": "A",
+                         "steps": [{"content": "", "calls": [call], "reasoningEnd": 1}]}]}
+    assert "reasoning_content" not in chat_history.messages(A, doc, 1)[0]
+
+
 def test_un_tour_du_proxy_aplatit_les_outils_de_la_page_et_lit_les_images_du_compte():
     mine = conversations.add_asset(A, "c" * 16, "a.png", PNG)["url"]
     theirs = conversations.add_asset(B, "d" * 16, "b.png", PNG)["url"]

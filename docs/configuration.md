@@ -287,7 +287,7 @@ démarrage et dans `/healthz`.
 | `enabled` | `false` | Ouvre la surface Anthropic (`/v1/messages`…) |
 | `model_map` | `{}` | Noms Anthropic → noms préfixés. `default` attrape les inconnus. Voir [API Anthropic Messages](api-anthropic.md#noms-de-modèles--anthropicmodel_map) |
 | `ping_interval` | `10` | Secondes entre deux pings pendant une attente en flux (limiteur, partage équitable, outil hébergé), sur les trois surfaces : `event: ping` pour `/v1/messages`, commentaire SSE ailleurs. `0` = attendre avant de répondre |
-| `reasoning_as_thinking` | `true` | `reasoning_content` du backend → bloc `thinking` |
+| `reasoning_as_thinking` | `true` | `reasoning_content` du backend → bloc `thinking`, que le client rejoue. `false` : le modèle ne revoit plus sa réflexion, et peut cesser de réfléchir |
 | `trace` | `false` | Une ligne de log par réponse (toutes surfaces) : `stop_reason`, outils appelés (nom, extrait des arguments), tokens. Sert à diagnostiquer les actions ou répétitions d'un agent |
 
 ## `[responses]`
@@ -299,7 +299,7 @@ Voir [API OpenAI Responses](api-responses.md).
 | Clé | Défaut | Rôle |
 |---|---|---|
 | `enabled` | `false` | Ouvre la surface Responses (`POST /v1/responses`) |
-| `reasoning_as_summary` | `true` | `reasoning_content` du backend → élément `reasoning` (résumé) |
+| `reasoning_as_summary` | `true` | `reasoning_content` du backend → élément `reasoning` (résumé), que le client rejoue. `false` : même effet que `reasoning_as_thinking = false` |
 
 ## `[omarchy]`
 

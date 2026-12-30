@@ -16,8 +16,8 @@ décrivent.
                                    réflexion
 
 Un tour qui a appelé des outils de la page (`steps`) :
-  - pour la page (`calls`), rejoué tel quel : appels (`tool_calls`),
-    résultats (`tool`), images rendues ;
+  - pour la page (`calls`), rejoué tel quel : réflexion, appels
+    (`tool_calls`), résultats (`tool`), images rendues ;
   - pour un tour du proxy, APLATI en texte (prompts reminder.page_step,
     reminder.page_call) : ces outils ne sont pas déclarés ici, et un
     historique `tool_calls` sans `tools` déclarés est refusé par certains
@@ -103,18 +103,38 @@ def content(owner: str, m: dict, state: str = "", images: bool = True):
         + [{"type": "image_url", "image_url": {"url": u}} for u in urls]
 
 
-def _steps(owner: str, steps: list, images: bool) -> list[dict]:
+def _thoughts(m: dict) -> list[str]:
+    """La réflexion d'une réponse aux outils de la page, tour par tour, puis
+    celle de son dernier texte. `reasoningEnd` compte comme la page (unités
+    UTF-16) ; une réponse d'avant ces positions n'en rend aucune."""
+    steps = m.get("steps") or []
+    raw = (m.get("reasoning") or "").encode("utf-16-le", "surrogatepass")
+    ends = [s.get("reasoningEnd") for s in steps]
+    if not all(isinstance(e, int) and not isinstance(e, bool) for e in ends) \
+            or ends != sorted(ends) or (ends and not 0 <= ends[0] <= ends[-1] <= len(raw) // 2):
+        return [""] * (len(steps) + 1)
+    return [raw[a * 2:b * 2].decode("utf-16-le", "replace")
+            for a, b in zip([0, *ends], [*ends, len(raw) // 2])]
+
+
+def _thinking(msg: dict, thought: str) -> dict:
+    """relaying.fit_fields retire ce champ vers une API stricte."""
+    return {**msg, "reasoning_content": thought} if thought else msg
+
+
+def _steps(owner: str, m: dict, images: bool) -> list[dict]:
     """Les tours d'outils de la page, rejoués tels qu'ils ont été vus :
     chaque étape, un message assistant à `tool_calls` puis un message
     `tool` par appel ; une image rendue par un outil suit, dans un message
     de l'utilisateur (tous les backends le lisent)."""
     out: list[dict] = []
-    for step in steps:
+    for step, thought in zip(m.get("steps") or [], _thoughts(m)):
         calls = step.get("calls") or []
-        out.append({"role": "assistant", "content": step.get("content") or None,
-                    "tool_calls": [{"id": c.get("id"), "type": "function", "function": {
-                        "name": c.get("name"), "arguments": c.get("arguments") or "{}"}}
-                        for c in calls]})
+        out.append(_thinking(
+            {"role": "assistant", "content": step.get("content") or None,
+             "tool_calls": [{"id": c.get("id"), "type": "function", "function": {
+                 "name": c.get("name"), "arguments": c.get("arguments") or "{}"}}
+                 for c in calls]}, thought))
         out += [{"role": "tool", "tool_call_id": c.get("id"), "content": c.get("result")}
                 for c in calls]
         shown = [(c, u) for c in calls if images and (u := _image_url(owner, c.get("image")))]
@@ -175,9 +195,10 @@ def messages(owner: str, doc: dict, upto: int, images: bool = True,
         # Une réponse en erreur ou vide n'est pas renvoyée : le modèle ne
         # l'a jamais écrite.
         elif m.get("steps") and calls:
-            out += _steps(owner, m["steps"], images)
+            out += _steps(owner, m, images)
             if m.get("final"):
-                out.append({"role": "assistant", "content": m["final"]})
+                out.append(_thinking({"role": "assistant", "content": m["final"]},
+                                     _thoughts(m)[-1]))
         elif m.get("steps"):
             out.append({"role": "assistant", "content": _flatten(m)})
         elif m.get("content"):
@@ -203,7 +224,7 @@ def _well_formed(m: dict) -> bool:
         return value is None or (isinstance(value, list)
                                  and all(isinstance(x, dict) for x in value))
     steps = m.get("steps")
-    return all(isinstance(m.get(k), _TEXT) for k in ("role", "content", "state", "final")) \
+    return all(isinstance(m.get(k), _TEXT) for k in ("role", "content", "state", "final", "reasoning")) \
         and all(isinstance(m.get(k), (dict, type(None))) for k in ("wakeup", "reminder", "task")) \
         and objects(m.get("attachments")) and objects(steps) \
         and all(isinstance(s.get("content"), _TEXT) and objects(s.get("calls"))
@@ -246,7 +267,7 @@ def from_page(owner: str, history) -> list[dict]:
     out = messages(owner, doc, upto, True, guidance, calls=True)
     live = doc["messages"][upto] if upto < len(doc["messages"]) else {}
     if live.get("role") == "assistant":
-        out += _steps(owner, live.get("steps") or [], True)
+        out += _steps(owner, live, True)
     return out
 
 

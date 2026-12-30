@@ -296,6 +296,19 @@ def _replayed_call(it: dict, hosted, client: str = "") -> tuple[str, str, str] |
     return tool.name, json.dumps(args, ensure_ascii=False), hosted.expired
 
 
+def _reasoning_text(it: dict) -> str:
+    """La réflexion d'un élément `reasoning` : son texte (`content`) s'il est
+    là, sinon son résumé, où le proxy met celle des backends."""
+    for key in ("content", "summary"):
+        parts = it.get(key)
+        text = "".join(x["text"] for x in parts if isinstance(x, dict)
+                       and isinstance(x.get("text"), str)) \
+            if isinstance(parts, list) else ""
+        if text:
+            return text
+    return ""
+
+
 def _custom_arguments(text) -> str:
     """L'entrée texte d'un `custom_tool_call` rejoué → arguments de la
     fonction. Toujours la même sérialisation : le préfixe ne bouge pas
@@ -330,12 +343,16 @@ def _messages(p: dict, images: bool, ctx: Context, hosted=None) -> list[dict]:
     surface Anthropic (voir anthropic_api.to_openai) : fondus en tête du
     message user qui suit, ou posés en message user à leur place quand
     c'est un assistant qui suit — même position d'un tour à l'autre, le
-    préfixe rendu reste stable pour un backend à cache de préfixe."""
+    préfixe rendu reste stable pour un backend à cache de préfixe.
+
+    La réflexion rejouée va dans le `reasoning_content` de son tour, comme
+    celle d'un client Anthropic (voir anthropic_api.request)."""
     system: list[str] = []
     if isinstance(p.get("instructions"), str) and p["instructions"]:
         system.append(p["instructions"])
     messages: list[dict] = []
     pending: list[str] = []      # system/developer en cours de conversation
+    thoughts: list[str] = []     # réflexion du tour assistant qui va s'ouvrir
     media: list[dict] = []       # images de sorties d'outil, après les `tool`
     opened = False               # un élément non system a-t-il été vu ?
     shell_ids: dict[str, str] = {}   # id d'un local_shell_call → son call_id
@@ -350,6 +367,13 @@ def _messages(p: dict, images: bool, ctx: Context, hosted=None) -> list[dict]:
             messages.append({"role": "user", "content": "\n\n".join(pending)})
             pending.clear()
 
+    def assistant(msg: dict) -> None:
+        flush_pending()
+        if thoughts:
+            msg["reasoning_content"] = "".join(thoughts)
+            thoughts.clear()
+        messages.append(msg)
+
     def call(call_id: str, name: str, arguments: str) -> None:
         """Un appel d'outil de l'assistant. Texte puis appels du même
         tour : UN message assistant, la forme que chat/completions attend."""
@@ -359,12 +383,11 @@ def _messages(p: dict, images: bool, ctx: Context, hosted=None) -> list[dict]:
         entry = {"id": call_id, "type": "function",
                  "function": {"name": name, "arguments": arguments}}
         last = messages[-1] if messages else None
-        if last and last["role"] == "assistant":
+        if last and last["role"] == "assistant" and not thoughts:
             last.setdefault("tool_calls", []).append(entry)
         else:
-            flush_pending()
-            messages.append({"role": "assistant", "content": None,
-                             "tool_calls": [entry]})
+            assistant({"role": "assistant", "content": None,
+                       "tool_calls": [entry]})
 
     items = p.get("input")
     if isinstance(items, str):
@@ -387,10 +410,9 @@ def _messages(p: dict, images: bool, ctx: Context, hosted=None) -> list[dict]:
                 # Sans texte, rien à poser : l'appel d'outil qui suit
                 # ouvre lui-même son message assistant.
                 if _text_of(parts):
-                    flush_pending()
-                    messages.append({"role": "assistant",
-                                     "content": _text_of(parts)})
+                    assistant({"role": "assistant", "content": _text_of(parts)})
             elif role == "user":
+                thoughts.clear()      # tour coupé en pleine réflexion
                 msg = {"role": "user", "content": _content_of(parts)}
                 if pending:
                     _prepend_text(msg, "\n\n".join(pending))
@@ -437,7 +459,14 @@ def _messages(p: dict, images: bool, ctx: Context, hosted=None) -> list[dict]:
             messages.append({"role": "tool", "tool_call_id": call_id,
                              "content": text})
         elif kind == "reasoning":
-            continue
+            opened = True
+            text = _reasoning_text(it)
+            last = messages[-1] if messages else None
+            if text and last and last["role"] == "assistant" and not pending:
+                # Le même tour a repris sa réflexion après du texte.
+                last["reasoning_content"] = last.get("reasoning_content", "") + text
+            elif text:
+                thoughts.append(text)
         elif hosted and (replayed := _replayed_call(it, hosted, ctx.client)):
             # Appel que le proxy avait exécuté : il redevient un appel
             # suivi de son résultat, comme pendant la boucle (tool_loop.py

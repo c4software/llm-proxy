@@ -20,8 +20,11 @@ test("history : la conversation jusqu'à la réponse en cours comprise, réduite
   assert.deepEqual(history(conv, 1, "consignes"), {
     conversation: { system: "S", temperature: 0.3, reasoning: "none", messages: [
       { role: "user", content: "q", state: "", attachments: conv.messages[0].attachments },
-      { role: "assistant", content: "", steps: conv.messages[1].steps }] },
+      { role: "assistant", content: "", steps: conv.messages[1].steps, reasoning: "long" }] },
     upto: 1, guidance: "consignes" });
+  // Sans appel d'outil, la réflexion reste dans la page.
+  const plain = { messages: [user("q"), answer("r", { reasoning: "long" })] };
+  assert.deepEqual(history(plain, 1).conversation.messages[1], { role: "assistant", content: "r" });
 });
 
 test("history : les octets d'un fichier joint restent dans la page, seuls son nom et sa taille partent", () => {

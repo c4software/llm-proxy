@@ -16,7 +16,9 @@ from fakes import bearer, everywhere
 from fakes import (ANSWER_TURN, FOUND, QUERY, SEARCH_DOC,
                    SEARCH_TURN, SEARCHED, FakeUpstream, chat_doc, chunk, feed,
                    hosted_tools, search_then_answer, sse, sse_events, stream,
-                   tool_call, usage)
+                   tool_call, usage,
+    thinking_search_then_answer, thoughts,
+)
 from llm_proxy.core import settings
 from llm_proxy.core import identity
 from llm_proxy.access import auth
@@ -136,6 +138,44 @@ def test_to_chat_replayed_tool_turns():
                        "content": "a.txt"}
     assert tail[3]["content"] is None
     assert tail[4]["content"] == "bonjour"
+
+
+def test_to_chat_la_reflexion_reste_avec_son_tour():
+    """Les éléments `reasoning` tels que Codex les rejoue : chacun va au tour
+    assistant qu'il ouvre, ou à celui qu'il reprend ; un tour coupé en pleine
+    réflexion n'en laisse pas au suivant."""
+    def thought(text, **extra):
+        return {"type": "reasoning", "id": "rs", "content": None, "encrypted_content": None,
+                "summary": [{"type": "summary_text", "text": text}], **extra}
+
+    def said(text):
+        return {"type": "message", "role": "assistant",
+                "content": [{"type": "output_text", "text": text}]}
+
+    def ran(i):
+        return [{"type": "function_call", "call_id": i, "name": "f", "arguments": "{}"},
+                {"type": "function_call_output", "call_id": i, "output": "ok"}]
+    note = {"type": "message", "role": "developer", "content": "note"}
+
+    def sent(*items):
+        return [(m["role"], m.get("content"), m.get("reasoning_content"),
+                 len(m.get("tool_calls", ())))
+                for m in R.to_chat({"model": "b/m", "input": [user("x"), *items]})[0]["messages"][1:]]
+    tool = ("tool", "ok", None, 0)
+    assert sent(thought("A"), said("Je lance."), *ran("1"), thought("B"), *ran("2"),
+                thought("C"), said("Fini.")) == [
+        ("assistant", "Je lance.", "A", 1), tool, ("assistant", None, "B", 1), tool,
+        ("assistant", "Fini.", "C", 0)]
+    assert sent(thought("A"), said("t"), thought("B"), *ran("1")) == [
+        ("assistant", "t", "AB", 1), tool]
+    assert sent(thought("A"), user("stop"), said("t")) == [
+        ("user", "stop", None, 0), ("assistant", "t", None, 0)]
+    assert sent(said("t"), note, thought("A"), *ran("1")) == [
+        ("assistant", "t", None, 0), ("user", "note", None, 0),
+        ("assistant", None, "A", 1), tool]
+    full = [{"type": "reasoning_text", "text": "entier"}]
+    assert sent(thought("abrégé", content=full), said("t")) == [("assistant", "t", "entier", 0)]
+    assert sent(thought(""), said("t")) == [("assistant", "t", None, 0)]
 
 
 def test_to_chat_developer_mid_conversation_keeps_its_place():
@@ -379,6 +419,10 @@ def test_stream_error_mid_flight_and_missing_done():
     assert ev[-1]["type"] == "response.failed"
     assert ev[-1]["response"]["status"] == "failed"
     assert ev[-1]["response"]["error"]["message"] == "GPU perdu"
+    assert ev[-1]["response"]["error"]["code"] == "server_error"
+    # Un contexte plein garde son code : Codex ne réessaie pas.
+    _, ev = run({"error": {"message": "plein", "code": "context_length_exceeded"}}, done=False)
+    assert ev[-1]["response"]["error"]["code"] == "context_length_exceeded"
     # Flux coupé sans [DONE] : la réponse est close quand même.
     _, ev = run(chunk({"content": "dé"}), done=False)
     assert ev[-1]["type"] == "response.completed"
@@ -401,6 +445,9 @@ def test_json_response_and_upstream_errors():
     body = {"error": {"message": "trop long", "type": "invalid_request_error"}}
     t.feed(json.dumps(body).encode())
     assert json.loads(t.finish()) == body and not t.ok
+    t = R.Translator(400, "application/json", ctx_of())
+    t.feed(b'{"error": {"message": "maximum context length is 8 tokens", "code": 400}}')
+    assert json.loads(t.finish())["error"]["code"] == "context_length_exceeded"
     t = R.Translator(502, "text/html", ctx_of())
     t.feed(b"<html>Bad Gateway</html>")
     assert json.loads(t.finish())["error"]["message"] == "<html>Bad Gateway</html>"
@@ -954,6 +1001,20 @@ def test_app_loop_runs_hosted_calls_until_the_answer(proxy):
     assert all(u.closed for u in ups) and not proxy.replies
 
 
+def test_app_la_reflexion_suit_ses_tours(proxy, monkeypatch):
+    """Au tour que le proxy relance comme au rejeu du client ; jamais vers une
+    API stricte."""
+    for template, looped, later in ((True, ["A"], ["A", "B"]), (False, [None], [None, None])):
+        monkeypatch.setitem(backends.BACKENDS, "essai", backends.Backend("essai", {
+            "url": "http://backend.invalid", "chat_template": template}))
+        proxy.replies = thinking_search_then_answer()
+        final = events(post(proxy).content)[-1]["response"]
+        assert thoughts(proxy.sent[-1]) == looped
+        proxy.replies = [FakeUpstream(stream(*ANSWER_TURN))]
+        r = post(proxy, input=codex_request()["input"] + final["output"] + [user("Et ?")])
+        assert r.status_code == 200 and thoughts(proxy.sent[-1]) == later
+
+
 def test_app_loop_json_mode(proxy):
     proxy.replies = search_then_answer(streamed=False)
     resp = post(proxy, stream=False).json()
@@ -1025,10 +1086,15 @@ def test_app_loop_failure_on_a_later_turn(proxy):
     offline = (503, "backend_offline", "backend «essai» hors ligne")
     refused = FakeUpstream(json.dumps(
         {"error": {"message": "contexte dépassé"}}).encode(), status=400)
+    # Le résultat de l'outil a rempli le contexte : le code que Codex connaît.
+    full = lambda: FakeUpstream(json.dumps(
+        {"error": {"message": "prompt exceeds the 8-token context"}}).encode(), status=400)
     for first, second, status, message in (
         (stream(*SEARCH_TURN), offline, 503, "backend «essai» hors ligne"),
         (stream(*SEARCH_TURN), refused, 400, "contexte dépassé"),
         (SEARCH_DOC, offline, 503, "backend «essai» hors ligne"),
+        (stream(*SEARCH_TURN), full(), 400, "prompt exceeds the 8-token context"),
+        (SEARCH_DOC, full(), 400, "prompt exceeds the 8-token context"),
     ):
         proxy.lines.clear()
         proxy.replies = [FakeUpstream(first), second]
@@ -1036,7 +1102,8 @@ def test_app_loop_failure_on_a_later_turn(proxy):
         resp = r.json() if first is SEARCH_DOC \
             else events(r.content)[-1]["response"]
         assert r.status_code == 200 and resp["status"] == "failed"
-        assert resp["error"] == {"code": "server_error", "message": message}
+        assert resp["error"] == {"message": message, "code": "context_length_exceeded"
+                                 if "exceeds" in message else "server_error"}
         assert [o["type"] for o in resp["output"]] == ["message", "web_search_call"]
         assert len(proxy.lines) == 1 and proxy.lines[0][4] == status
         assert proxy.lines[0][6:9] == (100, 10, True)

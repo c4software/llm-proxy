@@ -102,6 +102,7 @@ class Translator(Robinet):
         self._doc: dict = {}
         self._client: list[dict] = []
         self._reasoning: dict[str, list[str]] = {}
+        self._thought: list[str] = []        # la réflexion du tour
 
     # ── interface robinet ──
     def start(self, call: dict) -> bytes:
@@ -165,6 +166,7 @@ class Translator(Robinet):
         for key in ("reasoning_content", "reasoning"):
             if isinstance(msg.get(key), str) and msg[key]:
                 self._reasoning.setdefault(key, []).append(msg[key])
+        self._think(msg)
         calls = msg.get("tool_calls")
         self._client = [kept for kept in (
             self._tool({**tc, "index": i}, whole=True)
@@ -178,7 +180,7 @@ class Translator(Robinet):
     @property
     def history(self) -> list[dict]:
         """Ce que la boucle ajoute aux messages d'origine pour le tour
-        suivant : par tour, le message assistant (son texte, ses appels
+        suivant : par tour, le message assistant (son texte, sa réflexion, ses appels
         HÉBERGÉS — ceux du client écartés d'un tour mixte n'y sont pas :
         le modèle les réémettra) puis un message `tool` par résultat."""
         return self._history + self._turn_messages()
@@ -192,6 +194,8 @@ class Translator(Robinet):
                         "name": call["name"],
                         "arguments": call["arguments"] or "{}"}}
                     for call, _ in self._done]}]
+        if self._thought:
+            out[0]["reasoning_content"] = "".join(self._thought)
         return out + [{"role": "tool", "tool_call_id": call["id"],
                        "content": result} for call, result in self._done]
 
@@ -223,7 +227,7 @@ class Translator(Robinet):
             self._past.append(self.usage)
         self.usage = None
         self._history += self._turn_messages()
-        self._done, self._text = [], []
+        self._done, self._text, self._thought = [], [], []
         self._buf.clear()
         self._slots, self._lead = {}, None
         self._finish, self._tail = None, None
@@ -301,6 +305,14 @@ class Translator(Robinet):
         self._all.append(text)
         self.out_chars += len(text)
         return text
+
+    def _think(self, said: dict) -> None:
+        """La réflexion d'un message ou d'un delta : notée pour le tour
+        suivant de la boucle (relaying.fit_fields la retire vers une API
+        stricte)."""
+        text = said.get("reasoning_content") or said.get("reasoning")
+        if isinstance(text, str) and text:
+            self._thought.append(text)
 
     def _tool(self, tc: dict, whole: bool = False) -> dict | None:
         """Un appel (ou un fragment d'appel, en flux) : rendu s'il va au
@@ -452,6 +464,7 @@ class Translator(Robinet):
                 delta = choice["delta"] = {}
             if self.turns > 1:
                 delta.pop("role", None)
+            self._think(delta)
             text = self._content(delta.get("content"))
             if text:
                 delta["content"] = text
