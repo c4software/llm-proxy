@@ -15,3 +15,4 @@
 .decision-bar i { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
 .decision-bar b { display: block; height: 100%; background: var(--accent); }
 .decision-p { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.decision-err { margin: 0; overflow-wrap: anywhere; }

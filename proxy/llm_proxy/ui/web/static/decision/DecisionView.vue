@@ -1,7 +1,5 @@
 <template>
   <div class="decision">
-    <p class="err" v-if="error" role="alert">{{ error }}</p>
-
     <div class="music-cols">
     <section class="panel music-compose">
       <div class="panel-head"><h2>Demander</h2></div>
@@ -44,6 +42,7 @@
           <button type="submit" class="btn" v-if="!running">Décider</button>
           <button type="button" class="btn ghost" v-else @click="running.abort()">Annuler</button>
         </div>
+        <p class="err decision-err" v-if="error" ref="problem" role="alert">{{ error }}</p>
       </form>
     </section>
 
@@ -83,7 +82,7 @@ import { call } from "../lib/http.js";
 import { readAttachment } from "../chat/attachments.js";
 import { TYPES, newQuestion, toRequest, toResults } from "./form.js";
 
-const { ref, shallowRef, watch, onUnmounted } = Vue;
+const { ref, shallowRef, watch, nextTick, onUnmounted } = Vue;
 
 const number = (/** @type {number} */ n) => n.toLocaleString("fr-FR", { maximumFractionDigits: 2 });
 const percent = (/** @type {number} */ p) => p.toLocaleString("fr-FR", { style: "percent", maximumFractionDigits: 1 });
@@ -105,6 +104,13 @@ export default {
     const done = shallowRef(null);
     /** @type {import("vue").Ref<HTMLInputElement | null>} */
     const picker = ref(null);
+    /** @type {import("vue").Ref<HTMLElement | null>} */
+    const problem = ref(null);
+    /** Le formulaire dépasse l'écran : l'erreur vient se montrer, même répétée. */
+    function fail(/** @type {string} */ message) {
+      error.value = message;
+      nextTick(() => problem.value?.scrollIntoView({ block: "nearest" }));
+    }
 
     async function attach(/** @type {any} */ e) {
       const files = [...e.target.files];
@@ -114,7 +120,7 @@ export default {
         try {
           if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error("image PNG, JPEG ou WebP attendue");
           images.value.push(await readAttachment(file, null));
-        } catch (err) { error.value = `${file.name} : ${/** @type {Error} */ (err).message}`; }
+        } catch (err) { fail(`${file.name} : ${/** @type {Error} */ (err).message}`); }
       }
     }
 
@@ -135,7 +141,7 @@ export default {
       } catch (err) {
         const e = /** @type {Error & {status?: number}} */ (err);
         if (e.status === 401) emit("unauthorized");
-        else if (!abort.signal.aborted) error.value = e.message;
+        else if (!abort.signal.aborted) fail(e.message);
       } finally {
         running.value = null;
       }
@@ -143,7 +149,7 @@ export default {
 
     onUnmounted(() => running.value?.abort());
 
-    return { TYPES, newQuestion, model, state, images, questions, error, running, done, picker, attach, decide, number, percent };
+    return { TYPES, newQuestion, model, state, images, questions, error, problem, running, done, picker, attach, decide, number, percent };
   },
 };
 </script>

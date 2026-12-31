@@ -61,8 +61,15 @@ test("les réponses gardent l'ordre du formulaire et disent la plus probable", (
 test("la vue montre la réponse aux questions POSÉES, pas à celles changées depuis", async () => {
   const { panel, props, events } = mount(DecisionView, { models: ["b/juge"] });
   panel.state.value = "tout est arrêté";
-  panel.decide();
-  assert.match(panel.error.value, /Question 1/);
+  // L'erreur vient à l'écran, répétée aussi.
+  let shown = 0;
+  panel.problem.value = { scrollIntoView: () => shown++ };
+  for (const times of [1, 2]) {
+    panel.decide();
+    await settle();
+    assert.match(panel.error.value, /Question 1/);
+    assert.equal(shown, times);
+  }
   assert.equal(pending.length, 0);
   panel.questions.value[0].text = "Une panne ?";
   panel.decide();
