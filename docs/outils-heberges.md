@@ -452,7 +452,7 @@ always_except = ["bigchuck/qwen3.8-nano*"]
 | `tool_choice: "none"` | rien : relais brut |
 | `tool_choice` forçant une fonction du client, ou `required` | la liste ; `tool_choice` tel quel (puis `auto` après un tour hébergé) |
 | `n` > 1 | rien : relais brut (pas de `400`) |
-| modèle non conversationnel au catalogue (image, voix, embeddings : `type` de `/v1/models`, `model_types`) | rien : relais brut. Catalogue non lu ou modèle inconnu : présentés |
+| modèle non conversationnel au catalogue (image, voix, embeddings, décision : `type` de `/v1/models`, `model_types`) | rien : relais brut. Catalogue non lu ou modèle inconnu : présentés |
 | modèle de `always_except` | rien d'office |
 
 Un nom qui ne désigne aucun outil actif, ou un `mcp:<serveur>` absent de

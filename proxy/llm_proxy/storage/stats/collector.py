@@ -66,11 +66,9 @@ def _usage_at(buf: bytes, pos: int) -> dict | None:
             buf[pos:pos + TAIL_BYTES].decode(errors="replace"))
     except (ValueError, UnicodeDecodeError):
         return None
-    if isinstance(obj, dict) and (
-        isinstance(obj.get("prompt_tokens"), int)
-        or isinstance(obj.get("completion_tokens"), int)
-        or isinstance(obj.get("total_tokens"), int)
-    ):
+    if isinstance(obj, dict) and any(isinstance(obj.get(k), int) for k in (
+            "prompt_tokens", "completion_tokens", "total_tokens",
+            "input_tokens", "output_tokens")):
         return obj
     return None
 
@@ -165,10 +163,13 @@ class UsageCollector:
         return b""
 
     def tokens(self, fallback_prompt: int) -> tuple[int, int, bool]:
-        """(prompt_tokens, completion_tokens, exact)."""
+        """(prompt_tokens, completion_tokens, exact). `input_tokens` et
+        `output_tokens` : le nom qu'une décision (/v1/systemone) ou une
+        transcription leur donne."""
         u = self.usage or {}
-        p = u.get("prompt_tokens")
-        c = u.get("completion_tokens")
+        p, c = (next((u[k] for k in keys if isinstance(u.get(k), int)), None)
+                for keys in (("prompt_tokens", "input_tokens"),
+                             ("completion_tokens", "output_tokens")))
         if isinstance(p, int) or isinstance(c, int):
             return (p if isinstance(p, int) else fallback_prompt,
                     c if isinstance(c, int) else _est(self.out_chars),

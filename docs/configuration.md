@@ -266,7 +266,7 @@ compris) n'a rien à router : `400 model_required`.
 | `meta_timeout` | `5` | Secondes pour `/v1/models`, `/v1/limits` et `tokenize_path`. Délai court pour ne pas bloquer le catalogue sur un backend lent |
 | `catalog_ttl` | `30` | Durée de mise en cache du catalogue d'un backend, réponse ou silence. À expiration, le proxy le relit en arrière-plan et continue de servir l'ancien |
 | `tool_choice` | `"auto"` | Valeur injectée lorsque `force_tool_choice = true` pour un backend |
-| `forward_post_paths` | `["/v1/completions", "/v1/embeddings", "/v1/rerank", "/v1/audio/transcriptions", "/v1/audio/speech", "/v1/images/generations", "/v1/images/edits", "/v1/ocr"]` | Routes POST relayées telles quelles, en plus des handlers dédiés. Toute autre route sans handler répond 404 |
+| `forward_post_paths` | `["/v1/completions", "/v1/embeddings", "/v1/rerank", "/v1/audio/transcriptions", "/v1/audio/speech", "/v1/images/generations", "/v1/images/edits", "/v1/ocr", "/v1/systemone"]` | Routes POST relayées telles quelles, en plus des handlers dédiés (`/v1/systemone` : modèles de décision). Toute autre route sans handler répond 404 |
 | `exempt_paths` | `["/embeddings", "/rerank", "/audio/transcriptions", "/ocr"]` | Suffixes exclus du limiteur de quotas et du partage équitable |
 | `log_level` | `"INFO"` | `INFO` enregistre chaque injection et chaque mise en attente |
 

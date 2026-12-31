@@ -109,7 +109,7 @@ _NAME_TYPES = (
 def converses(b: Backend, model: str) -> bool:
     """Peut-on présenter D'OFFICE des outils à ce modèle (nom préfixé ou
     non) ? Non si le catalogue de son backend le dit d'un autre type que
-    de conversation (image, voix, embeddings) : un `tools` qu'il n'attend
+    de conversation (image, voix, embeddings, décision) : un `tools` qu'il n'attend
     pas y serait refusé. Catalogue pas encore lu, modèle absent : oui — le
     backend n'est pas sondé pour ça. Le catalogue ne dit PAS si un modèle
     de conversation sait appeler des outils."""
@@ -225,6 +225,10 @@ def _model_type(m: dict, b: Backend | None = None) -> str:
     if isinstance(arch, dict):
         inp = arch.get("input_modalities") or []
         out = arch.get("output_modalities") or []
+        # Un modèle de décision (/v1/systemone) : avant l'entrée, qui peut
+        # annoncer image et audio.
+        if "decisions" in out:
+            return "text-classification"
         if "audio" in inp:
             return "automatic-speech-recognition"
         if "image" in inp and "text" in out:

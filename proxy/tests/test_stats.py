@@ -31,6 +31,11 @@ def test_usage_collector_json_without_details():
     c.finish()
     assert c.tokens(0) == (7, 2, True)
     assert c.cached() == 0
+    # Les noms d'une décision ou d'une transcription, même à côté d'un null.
+    c = stats.UsageCollector("application/json")
+    c.feed(b'{"usage": {"prompt_tokens": null, "input_tokens": 321, "output_tokens": 5}}')
+    c.finish()
+    assert c.tokens(9999) == (321, 5, True)
     # Le détail absent, ou insensé : zéro.
     assert stats.cached_tokens(None) == 0
     assert stats.cached_tokens({"prompt_tokens_details": {"cached_tokens": -3}}) == 0
@@ -127,6 +132,24 @@ def test_usage_api_exposes_input_cached_tokens(stats_db):
     assert r["input_tokens"] == 40000
     assert r["input_cached_tokens"] == 18000
     assert r["num_anthropic_requests"] == 2
+
+
+def test_a_decision_is_relayed_as_is_and_counted(proxy):
+    """POST /v1/systemone: only the model's prefix changes on the way in,
+    nothing on the way out, and the tokens are the backend's `input_tokens`,
+    not an estimate from the size of the body (an image in base64)."""
+    asked = {"state": {"ticket": "Paiement refusé"},
+             "images": ["data:image/png;base64," + "A" * 40_000],
+             "questions": {"urgent": {"type": "noul", "instructions": "Est-ce urgent ?"}}}
+    answered = json.dumps({"model": "clef-2", "answers": {"urgent": {"type": "noul", "noul": 0.9}},
+                           "usage": {"input_tokens": 321}}).encode()
+    proxy.replies = [FakeUpstream(answered)]
+    r = proxy.client.post("/v1/systemone", json={"model": "essai/clef-2", **asked})
+    assert (r.status_code, r.content) == (200, answered)
+    assert proxy.sent == [{"model": "clef-2", **asked}]
+    [line] = proxy.lines
+    assert line[1:5] == ("essai", "clef-2", "/v1/systemone", 200), line
+    assert line[6:9] == (321, 0, True), line
 
 
 # ── decode speed ────────────────────────────────────────────────────────

@@ -738,7 +738,7 @@ le proxy ne sert pas.
 
 | Route | Rôle |
 |---|---|
-| `GET /ui/models` | modèles de conversation (ni image, ni voix, ni embeddings), `vision` si le catalogue le dit, `speed` : sa [vitesse de génération](statistiques.md#vitesse-de-génération) en tokens par seconde (`null` : pas de mesure) ; `?images=1` ajoute les modèles d'images (`image`) |
+| `GET /ui/models` | modèles de conversation (ni image, ni voix, ni embeddings, ni décision), `vision` si le catalogue le dit, `speed` : sa [vitesse de génération](statistiques.md#vitesse-de-génération) en tokens par seconde (`null` : pas de mesure) ; `?images=1` ajoute les modèles d'images (`image`) |
 | `POST /ui/chat/completions` | `/v1/chat/completions` ; avec `X-Run` (16 à 64 caractères `[A-Za-z0-9_-]`, tiré par la page) et `X-Message`, la réponse est menée sans dépendre de la connexion et chaque événement porte `id: <n>` ; `409` si l'identifiant est déjà pris, `429` au-delà de 8 réponses en cours par compte (64 en tout). La page n'envoie pas `messages` mais `x_history` : `{"conversation": {"system", "temperature", "reasoning", "messages"}, "upto", "guidance"}`, sa conversation (même incognito) jusqu'à la réponse en cours ; le proxy en fait les `messages` (prompt système, résumé, consignes des outils de la page, état joint, images du compte, tours d'outils rejoués) et en tire `temperature` et le niveau de réflexion ; `400` s'il est mal formé |
 | `GET /ui/chat/runs/{id}?after=<n>` | les événements de la réponse après le numéro `n` (`-1` : depuis le début), puis la suite ; `alone=1` : `409` si un autre onglet la suit ; `410` si ces événements ne sont plus gardés (32 Mo par réponse) ; `404` inconnue |
 | `POST /ui/chat/runs/{id}/stop` | arrête la réponse |

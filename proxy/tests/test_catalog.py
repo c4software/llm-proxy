@@ -215,6 +215,21 @@ def test_un_catalogue_multi_protocoles_ne_garde_que_ce_que_le_backend_sert():
         assert b.responses_models == ({"gpt"} if api == "openai" else set()), api
 
 
+def test_un_modele_de_decision_ne_converse_pas():
+    """Un modèle dont la sortie est `decisions` (/v1/systemone) n'est pas
+    proposé à un client de chat et ne reçoit pas d'outils, même s'il annonce
+    lire l'image ou l'audio ; ses modalités restent celles du backend."""
+    archs = {"+".join(inputs): {"input_modalities": inputs, "output_modalities": ["decisions"]}
+             for inputs in (["text"], ["text", "image"], ["text", "image", "audio"])}
+    b = serving([{"id": mid, "architecture": arch} for mid, arch in archs.items()])
+    got = {e["id"].removeprefix("cat/"): e for e in asyncio.run(catalog.fetch_models(b))}
+    assert got.keys() == archs.keys()
+    for mid, arch in archs.items():
+        assert got[mid]["type"] == "text-classification", mid
+        assert got[mid]["architecture"] == {"modality": f"{mid}->decisions", **arch}
+        assert not catalog.converses(b, f"cat/{mid}"), mid
+
+
 def test_un_catalogue_mistral_est_type_par_ses_capacites():
     """Mistral met `type: "base"` (ou `fine-tuned`) sur chaque carte : c'est
     son origine, pas sa tâche, que disent les `capabilities`. Ses modèles de
