@@ -167,6 +167,9 @@ def _architecture(m: dict, kind: str, b: Backend | None = None) -> dict:
         # llama.cpp ne donne que l'entrée : la sortie, celle du type.
         if not (isinstance(out, list) and out):
             out = _TYPE_MODALITIES.get(kind, (["text"], ["text"]))[1]
+        # Un modèle de décision reste reconnu à sa sortie, sans l'entrée.
+        if not (isinstance(inp, list) and inp) and decides(m):
+            inp = ["text"]
         if isinstance(inp, list) and inp:
             inp, out = [str(x) for x in inp], [str(x) for x in out]
             return {"modality": "+".join(inp) + "->" + "+".join(out),
@@ -198,6 +201,13 @@ def _capability_type(caps: dict) -> str:
     return "other"
 
 
+def decides(m: dict) -> bool:
+    """Un modèle de décision (/v1/systemone) : sa sortie est `decisions`."""
+    arch = m.get("architecture")
+    out = arch.get("output_modalities") if isinstance(arch, dict) else None
+    return isinstance(out, list) and "decisions" in out
+
+
 def _model_type(m: dict, b: Backend | None = None) -> str:
     """`type` d'une entrée /v1/models, par ordre de confiance : le motif
     de [backends.<nom>.model_types] ; les `capabilities` (Mistral) ; le
@@ -225,9 +235,8 @@ def _model_type(m: dict, b: Backend | None = None) -> str:
     if isinstance(arch, dict):
         inp = arch.get("input_modalities") or []
         out = arch.get("output_modalities") or []
-        # Un modèle de décision (/v1/systemone) : avant l'entrée, qui peut
-        # annoncer image et audio.
-        if "decisions" in out:
+        # Avant l'entrée, qui peut annoncer image et audio.
+        if decides(m):
             return "text-classification"
         if "audio" in inp:
             return "automatic-speech-recognition"

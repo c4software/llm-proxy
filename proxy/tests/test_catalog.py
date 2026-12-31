@@ -224,6 +224,10 @@ def test_un_modele_de_decision_ne_converse_pas():
     b = serving([{"id": mid, "architecture": arch} for mid, arch in archs.items()])
     got = {e["id"].removeprefix("cat/"): e for e in asyncio.run(catalog.fetch_models(b))}
     assert got.keys() == archs.keys()
+    muet = serving([{"id": "muet", "architecture": {"output_modalities": ["decisions"]}}], name="muet")
+    [sans_entree] = asyncio.run(catalog.fetch_models(muet))
+    assert sans_entree["architecture"]["modality"] == "text->decisions"
+    assert not catalog.decides({"architecture": {"output_modalities": "decisions"}})
     for mid, arch in archs.items():
         assert got[mid]["type"] == "text-classification", mid
         assert got[mid]["architecture"] == {"modality": f"{mid}->decisions", **arch}

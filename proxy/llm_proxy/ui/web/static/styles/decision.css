@@ -1,0 +1,17 @@
+/* ── Décision (decision/DecisionView.vue) : la disposition et les champs
+   sont ceux de Musique (music.css). ─────────────────────────────────── */
+.decision-question { border: 1px solid var(--line); border-radius: 10px; margin: 0; padding: 8px 12px 12px;
+  display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.decision-question legend { font-size: 12.5px; color: var(--muted); padding: 0 6px; }
+.decision-question .btn { margin-left: auto; }
+.decision-image { display: inline-flex; align-items: center; gap: 6px; }
+.decision-image img { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+.decision-text { margin: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.decision-answer { margin: 2px 0 8px; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.decision-answer .status { font-weight: 400; margin-left: 8px; }
+.decision-bar { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 56px; align-items: center;
+  gap: 10px; font-size: 13px; line-height: 24px; }
+.decision-bar span { overflow-wrap: anywhere; }
+.decision-bar i { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.decision-bar b { display: block; height: 100%; background: var(--accent); }
+.decision-p { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }

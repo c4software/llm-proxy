@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import * as Vue from "vue";
 
 const realFetch = globalThis.fetch;
-/** Les requêtes sans réponse, la plus ancienne d'abord : {method, url, headers, body, resolve}. */
+/** Les requêtes sans réponse, la plus ancienne d'abord : {method, url, headers, body, signal, resolve}. */
 export const pending = [];
 const apps = [];
 afterEach(() => {
@@ -20,7 +20,7 @@ const { createApp } = Vue.createRenderer({ insert() {}, remove() {}, createComme
 
 /** Ce que rend le setup() du composant, ses props (réactives), ses événements. */
 export function mount(component, props = {}) {
-  globalThis.fetch = (url, { method, headers, body }) => new Promise((resolve) => pending.push({ method, url, headers, body, resolve }));
+  globalThis.fetch = (url, { method, headers, body, signal }) => new Promise((resolve) => pending.push({ method, url, headers, body, signal, resolve }));
   const given = Vue.reactive({ ...props });
   const events = [];
   let panel;

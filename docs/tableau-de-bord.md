@@ -3,6 +3,7 @@
 La page web du proxy est accessible par `GET /ui` (ou `/`). Elle fournit
 les vues *Activité* (onglets [*En direct*](#la-vue-en-direct) et
 [*Statistiques*](#la-vue-statistiques)), [*Chat*](chat.md), *Musique*,
+[*Décision*](decision.md),
 [*Connaissances*](#la-vue-connaissances) et *Configuration*. *En direct*
 est l'accueil : la page s'y ouvre sans adresse (`#live`) et après la
 connexion, et le logo comme le titre *Activité* y ramènent. Le mode
@@ -17,7 +18,8 @@ proxy, l'image la construit elle-même ([Architecture](architecture.md)).
 Le **menu latéral** devient un tiroir ☰ sous 760 px de large. Il affiche
 en haut *Chat* et la liste des conversations ; en bas, une ligne d'icônes
 (*Activité*, *Musique* quand elle est disponible
-([Musique](musique.md)), *Connaissances* quand un de ses outils est
+([Musique](musique.md)), *Décision* quand un backend sert un modèle de
+décision ([Décision](decision.md)), *Connaissances* quand un de ses outils est
 actif, *Configuration*, le thème : auto, clair, sombre), la clé
 connectée, *Se déconnecter* et la **version** de l'image. Cette version est
 le tag ou, à défaut, `sha-xxxxxxx` ; hors image, elle vaut `dev`. Quand

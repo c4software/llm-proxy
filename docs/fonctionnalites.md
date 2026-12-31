@@ -147,6 +147,9 @@ réglage et outil.
   paroles) par le modèle de musique d'un backend et le garde dans la
   bibliothèque du compte.
   [Musique](musique.md)
+- **Décision** : l'onglet *Décision* pose des questions fermées sur un texte,
+  un JSON ou une image à un modèle de décision, qui rend la probabilité de
+  chaque réponse. [Décision](decision.md)
 - **Statistiques persistantes** : une ligne SQLite par requête
   (`data/stats.db`), lues par l'Usage API d'OpenAI
   (`/v1/organization/usage/completions`, `/v1/organization/usage/tools`),
