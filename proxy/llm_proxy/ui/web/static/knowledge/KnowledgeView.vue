@@ -5,9 +5,8 @@
   conversation à l'autre, que le compte relit. Un sélecteur de parties
   (parts.js), chacune un composant (le Graphe regroupe les deux outils) :
 
-    celles des modules         modules/ : les fichiers de l'outil `memory`
-    SolutionsPart.vue          les solutions de l'outil `solution`, en
-                               lecture ; SolutionGraph.vue, leur graphe
+    celles des modules         modules/ : les fichiers de l'outil `memory`,
+                               les solutions de l'outil `solution`
     KnowledgeGraph.vue         le graphe des notes, manquants et solutions
 
   La vue reste montée quand on la quitte, et une partie quand on passe à

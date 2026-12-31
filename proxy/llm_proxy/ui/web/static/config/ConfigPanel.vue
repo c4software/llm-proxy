@@ -2,14 +2,12 @@
 // @ts-check
 /*
   L'onglet « Configuration » : un sélecteur de PARTIES, chacune un
-  composant à part, dans ce dossier :
+  composant à part, celles des modules (modules/index.js, `config`) ou de
+  ce dossier :
 
     ClientsPart.vue   les fichiers à poser pour brancher un client
     KeysPart.vue      ses clés (comptes OIDC) ; ToolRights.vue, le choix
                       des droits d'une clé, et rights.js, leur libellé
-    WebhooksPart.vue  ses webhooks entrants et sortants (si actifs)
-    RemindersPart.vue ses rappels (si actifs)
-    ReposPart.vue     ses sources de dépôts (si [repos] est actif)
     McpPart.vue       ses serveurs MCP ([user_mcp]) et ceux du proxy (son
                       jeton ; l'admin les gère)
     BackendsPart.vue  ses backends (si [user_backends] est actif)
@@ -36,9 +34,6 @@ import * as Vue from "vue";
 import * as VueUse from "@vueuse/core";
 import ClientsPart from "./ClientsPart.vue";
 import KeysPart from "./KeysPart.vue";
-import WebhooksPart from "./WebhooksPart.vue";
-import RemindersPart from "./RemindersPart.vue";
-import ReposPart from "./ReposPart.vue";
 import McpPart from "./McpPart.vue";
 import BackendsPart from "./BackendsPart.vue";
 import RuntimePart from "./RuntimePart.vue";
@@ -48,6 +43,7 @@ import QuotasPart from "./QuotasPart.vue";
 import AccountsPart from "./AccountsPart.vue";
 import ProxyPart from "./ProxyPart.vue";
 import { useAccount, useUsers } from "./shared.js";
+import { CONFIGS } from "../modules/index.js";
 
 const { computed, onMounted, ref } = Vue;
 const STORE_PART = "llm-proxy-config-part";
@@ -57,7 +53,7 @@ const STORE_PART = "llm-proxy-config-part";
 const mcpTab = (m) => !!m && (m.personal || m.shared || m.admin);
 
 const ConfigPanel = {
-  components: { ClientsPart, KeysPart, WebhooksPart, RemindersPart, ReposPart, McpPart, BackendsPart, RuntimePart, ExtensionsPart, PromptsPart, QuotasPart, AccountsPart, ProxyPart },
+  components: { ClientsPart, KeysPart, McpPart, BackendsPart, RuntimePart, ExtensionsPart, PromptsPart, QuotasPart, AccountsPart, ProxyPart },
   props: {
     session: { type: Object, required: true },
     health: { type: Object, default: null },
@@ -69,9 +65,7 @@ const ConfigPanel = {
     const parts = computed(() => [
       { id: "clients", label: "Clients" },
       ...(account.value ? [{ id: "keys", label: "Clés" }] : []),
-      ...(props.session.webhooks ? [{ id: "webhooks", label: "Webhooks" }] : []),
-      ...(props.session.reminders ? [{ id: "reminders", label: "Rappels" }] : []),
-      ...(props.session.repos ? [{ id: "repos", label: "Dépôts" }] : []),
+      ...CONFIGS.filter((m) => props.session[m.id]),
       ...(mcpTab(props.session.mcp) ? [{ id: "mcp", label: "MCP" }] : []),
       ...(props.session.backends ? [{ id: "backends", label: "Backends" }] : []),
       ...(props.session.executor ? [{ id: "runtime", label: "Exécution" }] : []),
@@ -87,6 +81,7 @@ const ConfigPanel = {
       const want = stored.value === "settings" ? "proxy" : stored.value;
       return parts.value.some((p) => p.id === want) ? want : "clients";
     });
+    const modulePart = computed(() => CONFIGS.find((m) => m.id === part.value));
     function setPart(p) {
       stored.value = p;
     }
@@ -103,7 +98,7 @@ const ConfigPanel = {
       }
     });
 
-    return { parts, part, setPart, pendingCount, tabs };
+    return { parts, part, modulePart, setPart, pendingCount, tabs };
   },
 };
 
@@ -122,9 +117,8 @@ export default ConfigPanel;
     <clients-part v-if="part === 'clients'" :session="session" :health="health"
                   @goto="setPart"></clients-part>
     <keys-part v-else-if="part === 'keys'" :session="session" @goto="setPart"></keys-part>
-    <webhooks-part v-else-if="part === 'webhooks'" :session="session"></webhooks-part>
-    <reminders-part v-else-if="part === 'reminders'"></reminders-part>
-    <repos-part v-else-if="part === 'repos'"></repos-part>
+    <component v-else-if="modulePart" :is="modulePart.config.component" :key="part"
+               v-bind="modulePart.config.props ? modulePart.config.props(session) : {}"></component>
     <mcp-part v-else-if="part === 'mcp'" :session="session" @session="$emit('session')"
               @try="$emit('try', $event)"></mcp-part>
     <backends-part v-else-if="part === 'backends'" :session="session"></backends-part>

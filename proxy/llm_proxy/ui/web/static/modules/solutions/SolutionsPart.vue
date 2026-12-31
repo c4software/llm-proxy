@@ -11,8 +11,8 @@
   à l'écran : la liste se relit.
 */
 import * as Vue from "vue";
-import { call } from "../lib/http.js";
-import { num, stamp as when } from "../lib/format.js";
+import { call } from "../../lib/http.js";
+import { num, stamp as when } from "../../lib/format.js";
 import SolutionGraph from "./SolutionGraph.vue";
 
 const { nextTick, onMounted, ref, watch } = Vue;

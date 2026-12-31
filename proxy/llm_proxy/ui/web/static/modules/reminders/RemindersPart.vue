@@ -9,8 +9,8 @@
   (lien Ouvrir).
 */
 import * as Vue from "vue";
-import { call } from "../lib/http.js";
-import { stamp as when } from "../lib/format.js";
+import { call } from "../../lib/http.js";
+import { stamp as when } from "../../lib/format.js";
 
 const { ref, onMounted } = Vue;
 

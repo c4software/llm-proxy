@@ -1,7 +1,4 @@
-/* ── Solutions (knowledge/SolutionsPart.vue) ─────────────────────────── */
-.solution-text { margin: 0; font: inherit; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
-
-/* Le graphe d'une solution (knowledge/SolutionGraph.vue). `clip` : sous un
+/* Le graphe d'une solution (SolutionGraph.vue). `clip` : sous un
    `hidden`, le texte de l'étape choisie ne resterait pas à l'écran. */
 .panel:has(.solution-graph) { overflow: clip; }
 .solution-graph { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -34,3 +31,5 @@
 }
 /* Amené à l'écran, un nœud s'arrête au-dessus du texte de l'étape choisie. */
 .graph .node { scroll-margin: 12px 0 calc(40vh + 12px); }
+/* Le texte de l'étape choisie. */
+.solution-text { margin: 0; font: inherit; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }

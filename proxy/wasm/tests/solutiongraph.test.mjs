@@ -1,8 +1,8 @@
-// Le graphe d'une solution gardée (web/static/knowledge/solutiongraph.js) :
+// Le graphe d'une solution gardée (web/static/modules/solutions/solutiongraph.js) :
 // ce qui relie les étapes, et leur mise en page.
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { graphOf, layout, NODE } from "../../llm_proxy/ui/web/static/knowledge/solutiongraph.js";
+import { graphOf, layout, NODE } from "../../llm_proxy/ui/web/static/modules/solutions/solutiongraph.js";
 
 /** Les abscisses d'un lien à la hauteur `y` (tracé M, C, L : « x y »). */
 const crossing = (edge, y) => [...edge.d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)]

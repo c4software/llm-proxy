@@ -6,7 +6,7 @@ ou d'un autre client du même compte (storage/solutions.py).
 
   save    {title, problem, steps, result, replaces?}   en garde une
           nouvelle ; `steps` : [{kind, text, after?}], reliées entre elles
-          — le graphe que la page dessine (knowledge/SolutionGraph.vue) ;
+          — le graphe que la page dessine (modules/solutions/SolutionGraph.vue) ;
           `replaces` : l'identifiant de celle qu'elle corrige
   search  {query?}   les titres et identifiants, les plus proches d'abord ;
           une solution corrigée laisse la place à sa correction

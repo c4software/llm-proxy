@@ -2,6 +2,7 @@
    coquille et le chat, assemblés par dashboard.css. */
 @import "./memory/memory.css";
 @import "./memory/side.css";
+@import "./solutions/graph.css";
 @import "./music/music.css";
 @import "./music/library.css";
 @import "./music/score.css";

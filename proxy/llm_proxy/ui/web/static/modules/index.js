@@ -25,22 +25,31 @@
              tool       l'outil dont un appel fait relire le panneau
              component  il reçoit `compact` et `stamp` (qui change quand il
                         faut relire), et émet `close`
+    config  une PARTIE de Configuration (config/ConfigPanel.vue) :
+             component  la partie
+             props      (session) → ce qu'elle reçoit ; sans : rien
 */
 import decision from "./decision/index.js";
 import memory from "./memory/index.js";
 import music from "./music/index.js";
+import reminders from "./reminders/index.js";
+import repos from "./repos/index.js";
+import solutions from "./solutions/index.js";
+import webhooks from "./webhooks/index.js";
 
 /**
  * @typedef {{icon: string, component: any, missing: string,
  *   props: (session: any) => object | null | undefined | Promise<object | null>}} Tab
  * @typedef {{tool: string, component: any}} Part
  * @typedef {{icon: string, title: string, tool: string, component: any}} Panel
- * @typedef {{id: string, label: string, tab?: Tab, part?: Part, panel?: Panel}} Module
+ * @typedef {{component: any, props?: (session: any) => object}} Config
+ * @typedef {{id: string, label: string, tab?: Tab, part?: Part, panel?: Panel, config?: Config}} Module
  */
 
 /** Dans l'ordre où la page les montre. @type {Module[]} */
-export const MODULES = [music, decision, memory];
+export const MODULES = [music, decision, memory, solutions, webhooks, reminders, repos];
 
 export const TABS = MODULES.filter((m) => m.tab);
 export const PARTS = MODULES.filter((m) => m.part);
 export const PANELS = MODULES.filter((m) => m.panel);
+export const CONFIGS = MODULES.filter((m) => m.config);
