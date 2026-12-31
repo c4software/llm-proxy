@@ -147,7 +147,8 @@ applique les règles suivantes :
 
 - La [mémoire des résultats](outils-heberges.md#mémoire-des-résultats) et le
   cache web (recherches, pages, OCR, transcriptions) sont désactivés ;
-- l'outil `memory` est retiré, même s'il est déclaré ;
+- un outil qui garde ce que le modèle lui donne ([`Tool.incognito`](outils.md) :
+  `memory`) est retiré, même s'il est déclaré ;
 - l'outil `reminder` refuse toute commande ;
 - l'outil `solution` relit, mais ne garde rien ;
 - un fichier produit par un outil est conservé uniquement le temps de son
@@ -748,7 +749,7 @@ le proxy ne sert pas.
 | `POST /ui/images/edits` | corps JSON (`model`, `prompt`, `image` en data URL, `size`) converti en formulaire pour `/v1/images/edits` |
 | `POST /ui/audio/speech`, `GET /ui/audio/voices` | `/v1/audio/*` (voir [Voix](voix.md)) |
 | `POST /ui/audio/transcriptions` | JSON (`model`, `file` en data URL, `language`, `prompt`) relayé en formulaire à `/v1/audio/transcriptions` |
-| `POST /ui/tools/{nom}` | `/v1/tools/{nom}`, pour un programme du [Code Mode](navigateur.md#code-mode--run_tools_program) : corps `{"arguments": {…}, "hosts": [sites connus]}`, réponse avec `hosts` (ces sites, et ceux que le résultat fait connaître) ; `404` sans `[ui].chat`, sans `[chat].hosted_tools`, ou si `run_tools_program` est dans `[ui].page_tools_disabled` ; `memory` refusé en incognito |
+| `POST /ui/tools/{nom}` | `/v1/tools/{nom}`, pour un programme du [Code Mode](navigateur.md#code-mode--run_tools_program) : corps `{"arguments": {…}, "hosts": [sites connus]}`, réponse avec `hosts` (ces sites, et ceux que le résultat fait connaître) ; `404` sans `[ui].chat`, sans `[chat].hosted_tools`, ou si `run_tools_program` est dans `[ui].page_tools_disabled` ; en incognito, `403` pour un outil qui en est exclu ([`Tool.incognito`](outils.md)) |
 | `GET /ui/conversations` | conversations ; `?summary=1&limit=&offset=` : leurs résumés par pages, les épinglées d'abord (`next` : la page suivante) ; `?q=` : les résumés de celles qui contiennent chaque mot |
 | `GET` / `PUT` / `DELETE /ui/conversations/{id}` | une conversation |
 | `PATCH /ui/conversations/{id}` | `{title}` : le titre seul, ou `{pinned}` : épinglée (`true`) ou non ; permis pendant une [tâche longue](taches.md#dans-le-chat) |

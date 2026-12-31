@@ -105,16 +105,16 @@ export default SolutionsPart;
 </script>
 <template>
   <p class="err" v-if="error" role="status">{{ error }}</p>
-  <section class="panel memory">
+  <section class="panel split">
     <div class="panel-head"><h2>Solutions</h2>
       <button type="button" class="btn ghost" @click="load">Actualiser</button></div>
     <p class="note">La façon dont un modèle a résolu un problème, qu'il garde par l'outil <code>solution</code>
       (interrupteur « Solutions » du chat, serveur MCP <code>/mcp</code>, ou <code>/v1/tools/solution</code>)
       et relit dans une autre conversation. Une solution ne se modifie pas ; vous seul pouvez la supprimer.
       <template v-if="max">{{ num(max) }} au plus.</template></p>
-    <div class="memory-body">
-      <aside class="memory-list">
-        <form class="memory-actions" role="search" @submit.prevent="load">
+    <div class="split-body">
+      <aside class="split-list">
+        <form class="split-actions" role="search" @submit.prevent="load">
           <input type="search" v-model="query" placeholder="Chercher…" aria-label="Chercher une solution">
         </form>
         <ul v-if="list?.length">
@@ -129,20 +129,20 @@ export default SolutionsPart;
         </ul>
         <p v-else-if="list" class="note">{{ searched ? "Aucune solution ne contient ces mots." : "Aucune solution gardée." }}</p>
       </aside>
-      <article class="memory-editor" v-if="open" ref="article">
+      <article class="split-detail" v-if="open" ref="article">
         <h3>{{ open.title }}</h3>
-        <div class="memory-actions" v-if="open.replaced_by"><span class="dim">Remplacée par</span>
+        <div class="split-actions" v-if="open.replaced_by"><span class="dim">Remplacée par</span>
           <button type="button" class="btn ghost" @click="read(open.replaced_by.id)">{{ open.replaced_by.title }}</button></div>
-        <div class="memory-actions" v-if="open.replaces"><span class="dim">Corrige</span>
+        <div class="split-actions" v-if="open.replaces"><span class="dim">Corrige</span>
           <button type="button" class="btn ghost" @click="read(open.replaces.id)">{{ open.replaces.title }}</button></div>
         <solution-graph :solution="open"></solution-graph>
-        <div class="memory-actions">
+        <div class="split-actions">
           <button type="button" class="btn danger" :class="{ armed }" :disabled="busy" @click="remove">{{ armed ? "Confirmer la suppression" : "Supprimer" }}</button>
           <span class="dim">{{ when(open.created) }}<template v-if="open.model"> · {{ open.model }}</template> · {{ reads(open.reads) }}<template
             v-if="open.last_read">, la dernière le {{ when(open.last_read) }}</template> · <code>{{ open.id }}</code></span>
         </div>
       </article>
-      <p class="memory-editor note" v-else-if="list?.length">Choisissez une solution pour la lire.</p>
+      <p class="split-detail note" v-else-if="list?.length">Choisissez une solution pour la lire.</p>
     </div>
   </section>
 </template>

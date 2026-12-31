@@ -5,8 +5,8 @@
   réponse du modèle, puis le contrôle du proxy (/ui/music/score) ; ce qui
   ne se corrige pas tout seul est renvoyé au modèle, TRIES fois en tout.
 */
-import { ask } from "../chat/ask.js";
-import { call } from "../lib/http.js";
+import { ask } from "../../chat/ask.js";
+import { call } from "../../lib/http.js";
 
 const TRIES = 3;
 

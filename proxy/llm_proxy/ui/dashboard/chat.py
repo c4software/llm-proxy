@@ -41,7 +41,8 @@ def chat_tool_groups() -> list[dict]:
     fonctions que le proxy présentera au modèle pour ce groupe, que la
     page montre (le prompt qu'elle n'envoie pas) et compte en tokens.
     `guidance` : les consignes de ces outils (Tool.guidance), que la page
-    ajoute au prompt système quand le groupe est coché."""
+    ajoute au prompt système quand le groupe est coché. `incognito` : le
+    groupe reste proposé dans une conversation incognito (Tool.incognito)."""
     groups: dict[str, list] = {}
     for tool in tools.Hosted(offer=tools.Offer.WEB).tools:
         if tool.kinds:
@@ -55,7 +56,8 @@ def chat_tool_groups() -> list[dict]:
         present = frozenset(t.name for t in found)
         out.append({"type": kind, "tools": [t.name for t in found],
                     "specs": [t.spec(present) for t in found],
-                    "guidance": "\n\n".join(t.guidance for t in found if t.guidance)})
+                    "guidance": "\n\n".join(t.guidance for t in found if t.guidance),
+                    "incognito": all(t.incognito for t in found)})
     return out
 
 
@@ -314,8 +316,8 @@ async def ui_tool(name: str, request: Request):
     rendus à chaque réponse (`hosts`). Corps : {"arguments": {...},
     "hosts": [...]}. Fermée aussi quand l'admin a
     refusé run_tools_program ([ui].page_tools_disabled) : une page
-    modifiée ne la rouvre pas. Incognito : pas de mémoire persistante,
-    comme /ui/chat/completions."""
+    modifiée ne la rouvre pas. Incognito : pas d'outil qui garde quelque
+    chose (tools.barred), comme /ui/chat/completions."""
     program = next(t for t in tools.PAGE if t.name == tools.ToolName.RUN_TOOLS_PROGRAM)
     if not (UI_CHAT and chat_api.ENABLED) or not page_tools.served(program):
         return error_response("openai", 404, "unknown_route",
@@ -325,10 +327,10 @@ async def ui_tool(name: str, request: Request):
     if (bad := json_only(request)) is not None:
         return bad
     incognito(request)
-    if INCOGNITO.get() and name == tools.ToolName.MEMORY:
+    if INCOGNITO.get() and tools.barred(name):
         return error_response("openai", 403, "tool_not_permitted",
-                              "conversation incognito : pas de mémoire "
-                              "persistante")
+                              f"conversation incognito : pas d'outil «{name}», "
+                              f"qui garde ce qu'il écrit")
     body = parse_json(await request.body())
     body = body if isinstance(body, dict) else {}
     hosts = body.get("hosts")

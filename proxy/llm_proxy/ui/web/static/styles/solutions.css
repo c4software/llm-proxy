@@ -1,0 +1,36 @@
+/* ── Solutions (knowledge/SolutionsPart.vue) ─────────────────────────── */
+.solution-text { margin: 0; font: inherit; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Le graphe d'une solution (knowledge/SolutionGraph.vue). `clip` : sous un
+   `hidden`, le texte de l'étape choisie ne resterait pas à l'écran. */
+.panel:has(.solution-graph) { overflow: clip; }
+.solution-graph { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.graph-scroll { overflow-x: auto; padding: 4px; }
+.solution-graph .chosen {
+  position: sticky; bottom: 0; max-height: 40vh; overflow-y: auto;
+  padding: 10px 0; background: var(--panel); border-top: 1px solid var(--line);
+}
+.solution-graph .chosen > span:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.graph { position: relative; margin: 0 auto; }
+.graph svg { position: absolute; inset: 0; }
+.graph path { fill: none; stroke: var(--muted); stroke-width: 1.5; opacity: .55; }
+.graph path.dead { stroke-dasharray: 4 4; }
+.graph path.near { stroke: var(--accent); opacity: 1; }
+.graph .node {
+  position: absolute; display: flex; flex-direction: column; gap: 3px; overflow: hidden;
+  padding: 8px 10px; text-align: left; font: inherit; color: var(--ink); cursor: pointer;
+  background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: 8px;
+}
+.graph .node:hover { background: var(--track); }
+.graph .node[aria-pressed="true"] { background: var(--accent-soft); outline: 2px solid var(--accent); }
+.graph .node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.graph .node[data-kind="problem"], .graph .node[data-kind="cause"] { border-left-color: var(--accent); }
+.graph .node[data-kind="action"], .graph .node[data-kind="result"] { border-left-color: var(--ok); }
+.graph .node[data-kind="dead_end"] { border-left-color: var(--err); border-style: dashed; border-left-style: solid; }
+.graph .node .kind { font-size: 11px; color: var(--muted); }
+.graph .node .excerpt {
+  font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+/* Amené à l'écran, un nœud s'arrête au-dessus du texte de l'étape choisie. */
+.graph .node { scroll-margin: 12px 0 calc(40vh + 12px); }

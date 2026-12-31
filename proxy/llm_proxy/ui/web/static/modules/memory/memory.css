@@ -1,0 +1,7 @@
+/* ── Mémoire (MemoryPanel.vue) : ce que l'éditeur ajoute à la liste et son
+   détail (styles/split.css) ─────────────────────────────────────────── */
+.memory .name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+.memory .expiry { color: var(--accent); }
+.memory-lifetime { display: flex; flex-wrap: wrap; gap: 8px; }
+.memory-lifetime input { width: auto; flex: 1 1 200px; }
+.memory textarea { min-height: 320px; resize: vertical; }

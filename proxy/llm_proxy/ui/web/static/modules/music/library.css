@@ -1,0 +1,56 @@
+/* ── La bibliothèque : un morceau par ligne, sa lecture, ses actions ───── */
+.music-row { display: flex; align-items: center; gap: 12px; }
+.music-play {
+  flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 50%; background: none; color: var(--accent);
+}
+.music-play:hover { border-color: var(--accent); }
+.tab-list li.on .music-play { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* Titre et ligne du dessous : des hauteurs fixes, que la ligne porte le
+   style, la barre de lecture ou l'état d'une génération. */
+.music-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; }
+.music-title {
+  font: inherit; font-size: 14.5px; font-weight: 600; line-height: 22px; text-align: left; color: var(--ink);
+  background: none; border: 0; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+button.music-title { cursor: pointer; }
+button.music-title:hover { color: var(--accent); }
+.music-line, .music-seek, .music-time { font-size: 12.5px; line-height: 20px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.music-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.music-seek { display: flex; align-items: center; gap: 10px; height: 20px; }
+/* Le curseur : `--at`, la part écoutée. */
+.music-seek input {
+  flex: 1; min-width: 0; height: 4px; margin: 0; cursor: pointer; appearance: none; border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent) var(--at), var(--line) var(--at));
+}
+.music-seek input::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
+.music-seek input::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--accent); }
+.music-seek input:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
+/* Au premier plan (popover), sous son bouton ou au-dessus selon la place. */
+.music-menu {
+  position-area: bottom span-left; position-try-fallbacks: flip-block; inset: auto; margin: 4px 0;
+  min-width: 160px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, .45);
+}
+.music-menu > * {
+  display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: none;
+  font: inherit; font-size: 13.5px; text-align: left; text-decoration: none; color: var(--ink); cursor: pointer;
+}
+.music-menu > :hover:not(:disabled) { background: var(--accent-soft); }
+.music-menu > :disabled { opacity: .45; cursor: default; }
+.music-menu > .danger { color: var(--err); }
+.music-more { padding: 8px 0 4px 50px; font-size: 13px; }
+.music-more p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.music-more pre { white-space: pre-wrap; font-size: 12.5px; margin: 0 0 8px; }
+.music-more .dim { font-size: 12px; margin: 0; }
+
+/* La génération en cours : un reflet à la place du bouton de lecture, sauf
+   prefers-reduced-motion. */
+.music-bone {
+  cursor: default; border: 0;
+  background: linear-gradient(90deg, var(--track) 25%, color-mix(in srgb, var(--track) 55%, var(--bg)) 50%, var(--track) 75%);
+  background-size: 200% 100%;
+  animation: music-shimmer 1.6s ease-in-out infinite;
+}
+@keyframes music-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .music-bone { animation: none; } }

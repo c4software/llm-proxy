@@ -1,9 +1,9 @@
 <template>
-  <div class="decision">
-    <div class="music-cols">
-    <section class="panel music-compose">
+  <div class="tab decision">
+    <div class="tab-cols">
+    <section class="panel tab-ask">
       <div class="panel-head"><h2>Demander</h2></div>
-      <form class="music-form" @submit.prevent="decide">
+      <form class="tab-form" @submit.prevent="decide">
         <label class="field" v-if="models.length > 1">
           <span>Modèle</span>
           <select v-model="model"><option v-for="m in models" :key="m">{{ m }}</option></select>
@@ -12,7 +12,7 @@
           <span>État</span>
           <textarea v-model="state" rows="8" placeholder="Ce sur quoi décider : un message, un journal, un objet JSON…"></textarea>
         </label>
-        <div class="music-actions">
+        <div class="tab-actions">
           <button type="button" class="btn ghost" @click="picker.click()">Joindre une image</button>
           <input type="file" ref="picker" accept="image/png,image/jpeg,image/webp" multiple hidden @change="attach">
           <span class="decision-image" v-for="(img, i) in images" :key="i">
@@ -22,7 +22,7 @@
         </div>
         <fieldset class="decision-question" v-for="(q, i) in questions" :key="i">
           <legend>Question {{ i + 1 }}</legend>
-          <div class="music-actions">
+          <div class="tab-actions">
             <div class="seg" role="group" aria-label="Réponse attendue">
               <button type="button" v-for="t in TYPES" :key="t.id" :aria-pressed="String(q.type === t.id)"
                       @click="q.type = t.id">{{ t.label }}</button>
@@ -37,7 +37,7 @@
                       :placeholder="q.type === 'choice' ? 'facturation : paiements, factures\ntechnique : panne, bug' : 'peut attendre\ncette semaine\naujourd\'hui'"></textarea>
           </label>
         </fieldset>
-        <div class="music-actions">
+        <div class="tab-actions">
           <button type="button" class="btn ghost" @click="questions.push(newQuestion())">Ajouter une question</button>
           <button type="submit" class="btn" v-if="!running">Décider</button>
           <button type="button" class="btn ghost" v-else @click="running.abort()">Annuler</button>
@@ -49,10 +49,10 @@
     <section class="panel" aria-live="polite">
       <div class="panel-head"><h2>Réponses</h2>
         <span class="meta" v-if="done && !running">{{ done.seconds }} s · {{ done.tokens }} tokens</span></div>
-      <p class="music-empty" v-if="running"><span class="spinner" aria-hidden="true"></span>
+      <p class="tab-empty" v-if="running"><span class="spinner" aria-hidden="true"></span>
         Décision en cours… Un modèle déchargé peut mettre une minute à revenir.</p>
-      <p class="music-empty" v-else-if="!done">Le modèle ne rédige pas : il donne une probabilité à chaque réponse possible.</p>
-      <ul class="music-list" v-else>
+      <p class="tab-empty" v-else-if="!done">Le modèle ne rédige pas : il donne une probabilité à chaque réponse possible.</p>
+      <ul class="tab-list" v-else>
         <li v-for="(r, i) in done.results" :key="i">
           <p class="decision-text">{{ r.text }}</p>
           <p class="decision-answer">{{ r.answer || "Sans réponse" }}
@@ -78,8 +78,8 @@
   tant que la page est ouverte.
 */
 import * as Vue from "vue";
-import { call } from "../lib/http.js";
-import { readAttachment } from "../chat/attachments.js";
+import { call } from "../../lib/http.js";
+import { readAttachment } from "../../chat/attachments.js";
 import { TYPES, newQuestion, toRequest, toResults } from "./form.js";
 
 const { ref, shallowRef, watch, nextTick, onUnmounted } = Vue;
@@ -88,7 +88,10 @@ const number = (/** @type {number} */ n) => n.toLocaleString("fr-FR", { maximumF
 const percent = (/** @type {number} */ p) => p.toLocaleString("fr-FR", { style: "percent", maximumFractionDigits: 1 });
 
 export default {
-  props: { models: { type: Array, required: true } },     // les modèles de décision du compte
+  props: {
+    active: { type: Boolean, default: false },   // la vue affichée
+    models: { type: Array, required: true },     // les modèles de décision du compte
+  },
   emits: ["unauthorized"],
   setup(props, { emit }) {
     const model = ref(String(props.models[0]));

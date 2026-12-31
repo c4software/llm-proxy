@@ -50,18 +50,18 @@ export const takesFiles = (specs) => specs.some((t) => {
   return !!files && !!files.items && files.items.type === "string";
 });
 
-/** Les outils d'une requête. Incognito : rien de persistant, donc pas
- * l'outil `memory`. Ceux de la page (tools/) : ceux des familles actives —
+/** Les outils d'une requête. Incognito : sans ceux que le proxy
+ * en exclut (`groups[].incognito`). Ceux de la page (tools/) : ceux des familles actives —
  * le dossier s'il est ouvert. `guidance` : les consignes des uns et des
  * autres, au prompt système. Pose `ctx.hosted` : les fonctions des outils
  * hébergés présentés (`groups`, ceux de /ui/session), ce qu'un programme du
  * Code Mode peut appeler.
  * @param {any} conv @param {any} ctx
  * @param {{available: Set<string>, families: string[],
- *   groups?: {type: string, tools: string[], guidance?: string}[]}} o */
+ *   groups?: {type: string, tools: string[], guidance?: string, incognito?: boolean}[]}} o */
 export function requestTools(conv, ctx, { available, families, groups = [] }) {
   const hosted = conv.tools.filter((/** @type {string} */ t) => available.has(t)
-    && !(conv.incognito && t === "memory"));
+    && !(conv.incognito && !groups.find((g) => g.type === t)?.incognito));
   const shown = groups.filter((g) => hosted.includes(g.type));
   ctx.hosted = shown.flatMap((g) => g.tools);
   return { hosted, page: tools.specs(ctx, families),

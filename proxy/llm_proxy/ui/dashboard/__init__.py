@@ -11,7 +11,7 @@ Rangé en parties :
   page.py        la page, son service worker, connexion et déconnexion
   accounts.py    OIDC, sauvegarde, clés, utilisateurs
   chat.py        session, modèles, chat, images, voix, usage
-  memory.py      la mémoire de l'outil memory et le graphe des connaissances
+  memory.py      la mémoire de l'outil memory
 """
 
 from .page import (  # noqa: F401

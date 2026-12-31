@@ -1,0 +1,38 @@
+/* ── L'habillage d'un onglet à formulaire (modules/) : `.tab` à la racine,
+   une demande à gauche, ce qu'elle a donné à droite. ─────────────────── */
+.tab { display: flex; flex-direction: column; gap: 16px; container: tab / inline-size; }
+.tab-cols { display: flex; flex-direction: column; gap: 16px; }
+/* Deux colonnes dès 1100 px de contenu (1440 px d'écran avec le menu) :
+   la demande (5/12, ~455 px) reste en haut quand on fait défiler, dans la
+   limite de l'écran (au-delà, elle défile en elle-même) ; le résultat
+   (7/12, ~640 px) se voit dès le clic. */
+@container tab (min-width: 1100px) {
+  .tab-cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start; }
+  .tab-ask { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; }
+}
+.tab-form { display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 18px; }
+.tab-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tab-empty { padding: 14px 20px; color: var(--muted); margin: 0; }
+.tab-list { list-style: none; margin: 0; padding: 0; }
+.tab-list li { padding: 10px 20px; border-bottom: 1px solid var(--line); }
+.tab-list li:last-child { border-bottom: 0; }
+
+/* Champs et boutons */
+.tab .field { display: flex; flex-direction: column; gap: 5px; }
+.tab .field > span, .tab .field > label {
+  font-size: 11.5px; letter-spacing: .11em; text-transform: uppercase; color: var(--muted);
+}
+.tab textarea, .tab input:not([type=range]), .tab-form select {
+  width: 100%; font: inherit; font-size: 13.5px; line-height: 1.5; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+}
+.tab textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.tab input:focus, .tab textarea:focus, .tab-form select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.tab .btn {
+  font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent); color: #fff; text-decoration: none;
+}
+.tab .btn.ghost { background: none; color: var(--ink); border-color: var(--line); }
+.tab .btn:disabled { opacity: .45; cursor: default; }
+.tab .status { font-size: 12.5px; color: var(--muted); }
+.tab .status.err { color: var(--err); }

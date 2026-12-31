@@ -55,10 +55,10 @@
 <script>
 // @ts-check
 import * as Vue from "vue";
-import { vendorUrl } from "../chat/tools/sandbox/vendor.js";
+import { vendorUrl } from "../../chat/tools/sandbox/vendor.js";
 import { useLocalStorage } from "@vueuse/core";
-import { catalog, catalogState } from "../lib/catalog.js";
-import { call } from "../lib/http.js";
+import { catalog, catalogState } from "../../lib/catalog.js";
+import { call } from "../../lib/http.js";
 import { problemText, write } from "./writer.js";
 import { drawn, moved, tempo, withTempo } from "./score.js";
 

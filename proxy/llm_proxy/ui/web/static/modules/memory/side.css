@@ -1,0 +1,19 @@
+/* ── Le panneau latéral du chat (`compact`) ────────────────────────────── */
+.memory-side {
+  margin-top: 0; scrollbar-gutter: stable;
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto;
+}
+.memory-side .chat-head h2 { font-size: 17px; }
+.memory-side .split-body { grid-template-columns: 1fr; }
+.memory-side .split-list { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 0; }
+.memory-side .split-list ul { max-height: 220px; }
+.memory-side .split-detail { padding: 12px 14px 16px; }
+.memory-side textarea { min-height: 200px; }
+@media (max-width: 1100px) {
+  /* Pas la place pour trois colonnes : par-dessus le fil. */
+  .chat.with-side .memory-side {
+    position: absolute; z-index: 6; inset: 0 0 0 auto; width: min(92%, 380px);
+    box-shadow: 0 10px 40px rgb(0 0 0 / .18);
+  }
+}

@@ -1,5 +1,5 @@
-/* ── Décision (decision/DecisionView.vue) : la disposition et les champs
-   sont ceux de Musique (music.css). ─────────────────────────────────── */
+/* ── Décision (DecisionView.vue) : les questions et leurs réponses ; la
+   disposition et les champs sont communs (styles/tab.css) ───────────── */
 .decision-question { border: 1px solid var(--line); border-radius: 10px; margin: 0; padding: 8px 12px 12px;
   display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .decision-question legend { font-size: 12.5px; color: var(--muted); padding: 0 6px; }

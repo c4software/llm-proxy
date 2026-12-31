@@ -1,0 +1,19 @@
+/* ── Musique (MusicView.vue) : ce que le formulaire ajoute à l'habillage
+   commun (styles/tab.css) ─────────────────────────────────────────────── */
+.music-seed { max-width: 240px; margin-top: 8px; }
+.music .seg { align-self: flex-start; }
+.music-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.music-tags button {
+  font: inherit; font-size: 12px; padding: 2px 9px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line); background: none; color: var(--muted);
+}
+.music-tags button:hover { border-color: var(--accent); color: var(--ink); }
+.music summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.music textarea.music-style { font-family: inherit; font-size: 13.5px; }
+.music .ico { width: 18px; height: 18px; display: block; fill: none; stroke: currentColor;
+  stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.music .btn.music-icon { flex: none; padding: 6px; }
+.music-sr {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}

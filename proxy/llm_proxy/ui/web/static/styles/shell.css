@@ -4,7 +4,7 @@
 html { overflow-x: clip; }
 /* Place de la barre de défilement toujours réservée : changer de vue ou de
    conversation ne décale rien. */
-html, .thread, .nav-chats ul, .memory-side { scrollbar-gutter: stable; }
+html, .thread, .nav-chats ul { scrollbar-gutter: stable; }
 .shell.has-nav {
   display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100dvh;
 }
@@ -118,4 +118,10 @@ button.icon:disabled { opacity: .4; cursor: default; }
 .login p { margin: 0; color: var(--muted); font-size: 14px; }
 .login-bar { display: flex; align-items: center; gap: 12px; }
 .login-bar .err { font-size: 13px; }
-
+/* Un choix en segments : des boutons accolés, le choisi enfoncé. */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { font: inherit; font-size: 13px; padding: 4px 12px; background: none; border: 0;
+  color: var(--ink); cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--track); font-weight: 600; }
+.seg button:disabled { opacity: .45; cursor: default; }

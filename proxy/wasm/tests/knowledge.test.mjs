@@ -1,4 +1,4 @@
-// Les panneaux de la vue Connaissances (memory/MemoryPanel.vue,
+// Les panneaux de la vue Connaissances (modules/memory/MemoryPanel.vue,
 // knowledge/SolutionsPart.vue) devant des réponses qui tardent : le test
 // répond à chaque requête quand il veut. Montés sans affichage : ce que le
 // gabarit lit et appelle, rien du rendu.
@@ -9,7 +9,7 @@ import * as Vue from "vue";
 import { renderToString } from "vue/server-renderer";
 import { mount, pending, reply, settle } from "./mount.mjs";
 
-const { default: MemoryPanel } = await import("../../llm_proxy/ui/web/static/memory/MemoryPanel.vue");
+const { default: MemoryPanel } = await import("../../llm_proxy/ui/web/static/modules/memory/MemoryPanel.vue");
 const { default: SolutionsPart } = await import("../../llm_proxy/ui/web/static/knowledge/SolutionsPart.vue");
 const { default: SolutionGraph } = await import("../../llm_proxy/ui/web/static/knowledge/SolutionGraph.vue");
 

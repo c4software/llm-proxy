@@ -5,8 +5,7 @@
   conversation à l'autre, que le compte relit. Un sélecteur de parties
   (parts.js), chacune un composant (le Graphe regroupe les deux outils) :
 
-    ../memory/MemoryPanel.vue  les fichiers de l'outil `memory`, à lire et
-                               corriger (aussi le panneau latéral du chat)
+    celles des modules         modules/ : les fichiers de l'outil `memory`
     SolutionsPart.vue          les solutions de l'outil `solution`, en
                                lecture ; SolutionGraph.vue, leur graphe
     KnowledgeGraph.vue         le graphe des notes, manquants et solutions

@@ -1,13 +1,13 @@
 <template>
-  <div class="music">
+  <div class="tab music">
     <p class="err" v-if="error" role="alert">{{ error }}</p>
 
     <!-- Large : Composer à gauche (collant), Bibliothèque à droite ; étroit :
-         l'un sous l'autre (styles/music.css). -->
-    <div class="music-cols">
-    <section class="panel music-compose" ref="composer">
+         l'un sous l'autre (styles/tab.css). -->
+    <div class="tab-cols">
+    <section class="panel tab-ask" ref="composer">
       <div class="panel-head"><h2>Composer</h2></div>
-      <form class="music-form" @submit.prevent="generate">
+      <form class="tab-form" @submit.prevent="generate">
         <label class="field">
           <span>Titre</span>
           <input v-model="form.title" :maxlength="limits ? limits.max_title_input : null">
@@ -29,7 +29,7 @@
           <textarea id="music-lyrics" ref="lyrics" v-model="form.lyrics" rows="10"
                     :maxlength="limits ? limits.max_lyrics_chars : null"></textarea>
         </div>
-        <div class="music-actions">
+        <div class="tab-actions">
           <button type="button" class="btn ghost" @click="scored = NEW">Partition</button>
           <template v-if="form.score.trim()">
             <span class="status">fournie : le modèle la jouera</span>
@@ -44,7 +44,7 @@
             <input type="number" v-model="form.seed" min="0" placeholder="au hasard">
           </label>
         </details>
-        <div class="music-actions">
+        <div class="tab-actions">
           <button type="submit" class="btn" :disabled="!ready || !form.prompt.trim() || (!form.instrumental && !words)">Générer</button>
           <span class="status" v-if="!served">Modèle de musique indisponible.</span>
           <!-- En cours : la carte fantôme de la bibliothèque le montre. -->
@@ -56,8 +56,8 @@
     <section class="panel music-library">
       <div class="panel-head"><h2>Bibliothèque</h2>
         <span class="meta" v-if="limits">{{ size(used) }} sur {{ size(limits.library_max_bytes) }}</span></div>
-      <p class="music-empty" v-if="!tracks.length && !running">Aucun morceau pour l'instant.</p>
-      <ul class="music-list" v-else>
+      <p class="tab-empty" v-if="!tracks.length && !running">Aucun morceau pour l'instant.</p>
+      <ul class="tab-list" v-else>
         <!-- La génération en cours : une ligne au gabarit d'un morceau, à sa
              place : le morceau la remplace sans déplacer la suite. L'état
              visible bouge chaque seconde : il est caché aux lecteurs d'écran,
@@ -127,9 +127,9 @@
 /*
   L'onglet MUSIQUE (/ui/music, ui/music_routes.py) : un titre facultatif,
   le style, les paroles, puis la génération par le modèle de musique, menée
-  par le proxy dans une tâche de fond — la page peut se fermer, le morceau arrive dans la
-  bibliothèque du compte. La génération en cours est relue toutes les
-  POLL_MS tant qu'elle n'est pas finie et que la vue est affichée.
+  par le proxy dans une tâche de fond — la page peut se fermer, le morceau
+  arrive dans la bibliothèque du compte (useLibrary.js ; usePlayer.js,
+  l'écoute d'un morceau).
   « Régénérer » renvoie la même entrée sans graine (le proxy en tire une),
   « Reprendre » la remet dans le formulaire, partition comprise,
   « Partition » (ScoreDialog.vue) la rejoue, même graine, sur une partition
@@ -137,14 +137,15 @@
   écrirait.
 */
 import * as Vue from "vue";
-import { call } from "../lib/http.js";
-import { clock, size } from "../lib/format.js";
+import { call } from "../../lib/http.js";
+import { clock, size } from "../../lib/format.js";
 import { sung } from "./score.js";
 import ScoreDialog from "./ScoreDialog.vue";
+import { useLibrary } from "./useLibrary.js";
+import { audioUrl, usePlayer } from "./usePlayer.js";
 
-const { ref, shallowRef, reactive, computed, watch, onMounted, onUnmounted, nextTick } = Vue;
+const { ref, shallowRef, reactive, computed, nextTick } = Vue;
 
-const POLL_MS = 2000;
 // Les parties d'une chanson, telles que le modèle les lit.
 const SECTIONS = ["Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Outro"];
 // La partition du morceau à créer, à la place de celle d'un morceau.
@@ -162,93 +163,29 @@ export default {
   },
   emits: ["unauthorized"],
   setup(props, { emit }) {
-    const limits = ref(null);
-    const job = ref(null);
-    const tracks = ref([]);
-    const used = ref(0);
     const error = ref("");
-    const tick = ref(Date.now());
     // Les morceaux dépliés dans la bibliothèque.
     const opened = reactive({});
     const form = reactive({ title: "", prompt: "", lyrics: "", seed: "", score: "", instrumental: false });
     // Le morceau dont la partition est ouverte, et les partitions modifiées.
     const scored = shallowRef(null);
     const drafts = reactive({});
-    // Le morceau écouté, sa position (s), et s'il joue.
-    const playing = reactive({ id: "", at: 0, on: false });
-    /** @type {import("vue").Ref<HTMLAudioElement | null>} */
-    const player = ref(null);
     /** @type {import("vue").Ref<HTMLTextAreaElement | null>} */
     const lyrics = ref(null);
     /** @type {import("vue").Ref<HTMLElement | null>} */
     const composer = ref(null);
-    let timer = null;
-    let polling = false;
-    // L'instant (horloge de la page) où l'état de la génération a été lu.
-    let readAt = Date.now();
-
-    const running = computed(() => !!job.value && ["queued", "running"].includes(job.value.state));
-    const ready = computed(() => props.served && !running.value);
-    const words = computed(() => sung(form.lyrics));
 
     /** @param {any} e */
     function fail(e) {
       if (e.status === 401) emit("unauthorized");
       else error.value = e.message;
     }
-
-    async function load() {
-      try {
-        const r = await call("GET", "/ui/music");
-        limits.value = r.limits;
-        job.value = r.job;
-        readAt = Date.now();
-        tracks.value = r.tracks;
-        used.value = r.used;
-        error.value = "";
-      } catch (e) { fail(e); }
-    }
-
-    // Une lecture à la fois : une réponse lente ne se croise pas avec la suivante.
-    async function poll() {
-      tick.value = Date.now();
-      if (polling || !props.active || document.hidden || !running.value) return;
-      polling = true;
-      try {
-        const r = await call("GET", "/ui/music/jobs/current");
-        // Finie (celle-ci ou une autre du compte, lancée d'un autre onglet),
-        // ou oubliée par le proxy (redémarré) : la bibliothèque a pu changer.
-        // load() rend l'état et la bibliothèque ensemble : la carte fantôme
-        // laisse place au morceau d'un coup, sans trou entre les deux. Une
-        // seule fois : sans génération en cours, poll ne lit plus rien.
-        if (r.job && ["queued", "running"].includes(r.job.state)) {
-          job.value = r.job;
-          readAt = Date.now();
-        } else await load();
-      } catch (e) { fail(e); } finally { polling = false; }
-    }
-
-    // L'état sans les secondes : ce qu'annonce un lecteur d'écran.
-    const jobState = computed(() => !job.value ? ""
-      : job.value.state === "queued" ? "en file d'attente"
-      : job.value.state !== "running" ? ""
-      : job.value.step === "plan" ? "écriture de la partition"
-      : job.value.step === "render" ? "rendu du son" : "composition");
-    const jobText = computed(() => {
-      const j = job.value;
-      if (!j) return "";
-      // Le temps écoulé selon l'horloge du proxy (`now`, à la lecture),
-      // plus ce qui s'est passé dans la page depuis cette lecture : aucun
-      // écart d'horloge entre les deux n'entre dans le calcul.
-      const since = (t) => Math.max(0, Math.round((j.now - t + (tick.value - readAt)) / 1000));
-      if (j.state === "queued") return "en file d'attente…";
-      if (j.state === "running") return [
-        jobState.value, j.progress != null && `${j.progress} %`, `${since(j.started)} s`].filter(Boolean).join(" · ");
-      // Terminée, le morceau entre dans la bibliothèque ; annulée, la page
-      // vient de le demander : rien à dire de plus. Seul un échec se dit.
-      if (j.state === "failed") return "échec : " + (j.error || "raison inconnue");
-      return "";
-    });
+    const { limits, tracks, used, load, job, running, jobText, jobState, launch, cancel } = useLibrary({
+      active: () => props.active, fail, ok: () => { error.value = ""; } });
+    const { player, playing, sounding, listen, seek, unplayable, forget } = usePlayer({
+      failed: () => { error.value = "Morceau illisible."; } });
+    const ready = computed(() => props.served && !running.value);
+    const words = computed(() => sung(form.lyrics));
 
     /** @type {import("vue").Ref<HTMLElement | null>} */
     const ghost = ref(null);
@@ -267,9 +204,7 @@ export default {
     /** @param {any} body */
     async function start(body) {
       try {
-        job.value = await call("POST", "/ui/music/jobs", body);
-        readAt = Date.now();
-        error.value = "";
+        await launch(body);
         await nextTick();
         show(ghost.value, "nearest");
         return true;
@@ -316,68 +251,14 @@ export default {
       nextTick(() => { el.focus(); el.setSelectionRange(head.length, head.length); });
     }
 
-    /** @param {any} t */
-    const sounding = (t) => playing.id === t.id && playing.on;
-    /** Écoute un morceau ; celui qu'on écoute : pause ou reprise. @param {any} t */
-    function listen(t) {
-      const el = player.value;
-      if (sounding(t)) return el.pause();
-      if (playing.id !== t.id) {
-        Object.assign(playing, { id: t.id, at: 0 });
-        el.src = audioUrl(t);
-      }
-      // Un refus (morceau illisible) arrive par l'événement `error` ; un
-      // morceau quitté avant d'avoir commencé n'en est pas un.
-      return el.play().catch(() => {});
-    }
-    /** @param {Event} e */
-    function seek(e) {
-      player.value.currentTime = playing.at = /** @type {HTMLInputElement} */ (e.target).valueAsNumber;
-    }
-    function silence() {
-      player.value.pause();
-      Object.assign(playing, { id: "", at: 0, on: false });
-    }
-    function unplayable() {
-      if (!playing.id) return;
-      silence();
-      error.value = "Morceau illisible.";
-    }
     /** @param {MouseEvent} e */
     const closeMenu = (e) => /** @type {HTMLElement} */ (e.currentTarget).hidePopover();
-
-    async function cancel() {
-      try { await call("DELETE", "/ui/music/jobs/current"); await load(); } catch (e) { fail(e); }
-    }
 
     /** @param {any} t */
     async function remove(t) {
       if (!window.confirm(`Supprimer « ${t.title} » ?`)) return;
-      try { await call("DELETE", `/ui/music/tracks/${t.id}`); if (playing.id === t.id) silence(); await load(); } catch (e) { fail(e); }
+      try { await call("DELETE", `/ui/music/tracks/${t.id}`); forget(t.id); await load(); } catch (e) { fail(e); }
     }
-
-    /** @param {any} t */
-    const audioUrl = (t) => `/ui/music/tracks/${encodeURIComponent(t.id)}/audio`;
-
-    watch(() => props.active, (on) => { if (on) load(); });
-    onMounted(() => { load(); timer = setInterval(poll, POLL_MS); });
-    // Quitter la page (fermer l'onglet, recharger, aller ailleurs) pendant
-    // une génération du compte : le navigateur demande confirmation, avec
-    // son propre texte. Changer de vue dans l'application, non : la
-    // génération continue côté proxy.
-    /** @param {BeforeUnloadEvent} e */
-    function stay(e) {
-      e.preventDefault();
-      e.returnValue = "";
-    }
-    watch(running, (on) => {
-      if (on) window.addEventListener("beforeunload", stay);
-      else window.removeEventListener("beforeunload", stay);
-    }, { immediate: true });
-    onUnmounted(() => {
-      clearInterval(timer);
-      window.removeEventListener("beforeunload", stay);
-    });
 
     return { limits, job, tracks, used, error, form, ready, words, running, jobText, jobState, opened, ghost,
              composer, lyrics, scored, drafts, playing, player, SECTIONS, NEW, sung,

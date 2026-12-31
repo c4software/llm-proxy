@@ -28,8 +28,8 @@
 
   INCOGNITO : jamais envoyée à l'historique, disparaît dès qu'on la
   quitte (ou qu'on recharge). Ses requêtes portent `X-Incognito: 1` : le
-  proxy n'en garde rien (ni échange d'outils, ni cache web, pas l'outil
-  `memory`), et un fichier rendu ne vit que le temps de s'afficher. Les
+  proxy n'en garde rien (ni échange d'outils, ni cache web, aucun outil
+  qui garde ce qu'il écrit), et un fichier rendu ne vit que le temps de s'afficher. Les
   statistiques (des comptes, sans contenu) restent.
 
   MODÈLES D'IMAGES (`image` au catalogue) : le dernier message, précédé
@@ -75,7 +75,7 @@ import * as replies from "./replies.js";
 import ArtifactPanel from "./ArtifactPanel.vue";
 import AssetPanel, { conversationImages } from "./AssetPanel.vue";
 import LinuxPanel from "./LinuxPanel.vue";
-import MemoryPanel from "../memory/MemoryPanel.vue";
+import { PANELS } from "../modules/index.js";
 import ChatHeader from "./ChatHeader.vue";
 import ChatSettings from "./ChatSettings.vue";
 import ProfileSettings from "./ProfileSettings.vue";
@@ -103,7 +103,7 @@ import * as api from "./api.js";
 import { SLOT_MARK, argText, chipFor, recordCall, endStep, closeStep, pushStep, timeline } from "./turn.js";
 
 const ChatPanel = {
-  components: { ArtifactPanel, AssetPanel, LinuxPanel, MemoryPanel, ChatHeader, ChatSettings, ProfileSettings, ChatModals, ShareDialog, RetryDialog,
+  components: { ArtifactPanel, AssetPanel, LinuxPanel, ChatHeader, ChatSettings, ProfileSettings, ChatModals, ShareDialog, RetryDialog,
                 ChatComposer, ChatThread },
   // `shown` : la vue Chat est à l'écran.
   props: { session: { type: Object, required: true }, shown: { type: Boolean, required: true } },
@@ -114,7 +114,7 @@ const ChatPanel = {
     // Une réponse du proxy (webhook) encore « en cours » passé ce délai :
     // le proxy a redémarré pendant le tour, elle ne viendra plus.
     const SERVER_STALE = 30 * 60 * 1000;
-    const MEMORY_OPEN = "llm-proxy-chat-memory";
+    const PANEL_OPEN = "llm-proxy-chat-panel";
     // Noms lisibles des types d'outils ; un type inconnu garde le sien.
     const TOOL_LABELS = {
       web_search: "Web", code_execution: "Code", code_interpreter: "Code",
@@ -210,38 +210,36 @@ const ChatPanel = {
     const dropZone = ref(null);
     const { isOverDropZone: dragging } = VueUse.useDropZone(dropZone, {
       onDrop: (files) => { if (files && files.length) addFiles(files); } });
-    // Panneau mémoire : ouvert ou non (préférence de ce navigateur), et
-    // un compteur qui le fait se relire après un appel de l'outil.
-    const memoryOpen = VueUse.useLocalStorage(MEMORY_OPEN, false,
-                                              { serializer: { read: (v) => v === "1", write: (v) => (v ? "1" : "0") } });
-    const memoryStamp = ref(0);
-    // Les artifacts de la conversation (show_artifact) : leur panneau, à la
-    // place de celui de la mémoire — un seul panneau à la fois.
-    const artifactsOpen = ref(false);
+    // Le panneau latéral ouvert, un seul à la fois : « artifacts », « assets »,
+    // « linux », ou l'id de celui d'un module (modules/index.js), seul
+    // gardé d'une visite à l'autre (préférence de ce navigateur).
+    const kept = (id) => (PANELS.some((m) => m.id === id) ? id : "");
+    const side = VueUse.useLocalStorage(PANEL_OPEN, "", { serializer: { read: kept, write: kept } });
+    function toggleSide(id, open = side.value !== id) {
+      if (open) side.value = id;
+      else if (side.value === id) side.value = "";
+    }
+    // Les panneaux des modules ouverts à ce compte, et celui qui est affiché ;
+    // `stamps` : les appels finis de chaque outil hébergé, qui font relire
+    // le panneau du sien.
+    const panels = computed(() => PANELS.filter((m) => props.session[m.id]));
+    const modulePanel = computed(() => panels.value.find((m) => m.id === side.value));
+    const stamps = reactive({});
+    // Les artifacts de la conversation (show_artifact).
+    const artifactsOpen = computed(() => side.value === "artifacts");
     const artifactId = ref("");
     function openArtifact(id) {
       artifactId.value = id;
-      artifactsOpen.value = true;
-      memoryOpen.value = false;
-      linuxOpen.value = false;
-      assetsOpen.value = false;
+      side.value = "artifacts";
     }
     // Le modèle teste un artifact (inspect_artifact, run_in_artifact) : le
     // panneau s'ouvre dessus s'il ne l'est pas.
     artifactBridge.setOpener(openArtifact, onScreen);
-    function toggleArtifacts(open = !artifactsOpen.value) {
-      artifactsOpen.value = open;
-      if (open) { memoryOpen.value = false; linuxOpen.value = false; assetsOpen.value = false; }
-    }
-    // Les images générées de la conversation (AssetPanel) : un panneau de
-    // plus, un seul à la fois. `assetKey` vide : la dernière.
-    const assetsOpen = ref(false);
+    // Les images générées de la conversation (AssetPanel). `assetKey` vide :
+    // la dernière.
+    const assetsOpen = computed(() => side.value === "assets");
     const assetKey = ref("");
     const assets = computed(() => conversationImages(current.value));
-    function toggleAssets(open = !assetsOpen.value) {
-      assetsOpen.value = open;
-      if (open) { memoryOpen.value = false; artifactsOpen.value = false; linuxOpen.value = false; }
-    }
     // Retrouver une image dans le fil : son message, à l'écran.
     function locateAsset(a) {
       const el = thread.value && thread.value.querySelector(`[data-msg="${CSS.escape(a.msgId)}"]`);
@@ -249,22 +247,18 @@ const ChatPanel = {
       pinned = false;
       el.scrollIntoView({ block: "center", behavior: "smooth" });
     }
-    // Le terminal de la VM Linux (LinuxPanel) : un panneau de plus, un
-    // seul à la fois. Toujours proposé (la famille Linux ne fait que donner
-    // run_shell au modèle), sauf dans un navigateur qui ne sait pas, ou si
-    // le proxy refuse la famille ([ui].page_tools_disabled).
-    const linuxOpen = ref(false);
+    // Le terminal de la VM Linux (LinuxPanel). Toujours proposé (la famille
+    // Linux ne fait que donner run_shell au modèle), sauf dans un navigateur
+    // qui ne sait pas, ou si le proxy refuse la famille
+    // ([ui].page_tools_disabled).
+    const linuxOpen = computed(() => side.value === "linux");
     const linuxOffered = computed(() => !!current.value
       && deviceFamilies.value.some((f) => f.key === tools.FAMILY.LINUX));
-    function toggleLinux(open = !linuxOpen.value) {
-      linuxOpen.value = open;
-      if (open) { memoryOpen.value = false; artifactsOpen.value = false; assetsOpen.value = false; }
-    }
     // Le premier run_shell d'une conversation ouvre le terminal, si c'est
     // celle qui est affichée.
     setLinuxOpener((conv) => {
       if (!onScreen(conv)) return false;
-      toggleLinux(true);
+      toggleSide("linux", true);
       return true;
     });
     // Un RÉVEIL du modèle (l'outil wakeup) : sa consigne revient dans sa
@@ -292,10 +286,6 @@ const ChatPanel = {
     // Prévenir de la fin d'une réponse (notify.js), réglage du navigateur.
     const notifyOn = ref(notify.enabled());
     async function toggleNotify(e) { notifyOn.value = await notify.setEnabled(e.target.checked); }
-    function toggleMemory(open = !memoryOpen.value) {
-      memoryOpen.value = open;
-      if (open) { artifactsOpen.value = false; linuxOpen.value = false; assetsOpen.value = false; }
-    }
     const threadComp = ref(null);
     const thread = computed(() => threadComp.value && threadComp.value.el);
     // Écran étroit : textes courts (la zone de saisie, sur mobile).
@@ -359,7 +349,7 @@ const ChatPanel = {
     // Le menu « Outils » : ceux du proxy (hébergés) et ceux du navigateur,
     // cochés par conversation.
     const hostedOn = (g) => !!current.value && current.value.tools.includes(g.type)
-      && !(current.value.incognito && g.type === "memory");
+      && !(current.value.incognito && !g.incognito);
     const activeTools = computed(() => [
       ...toolGroups.value.filter(hostedOn).map((g) => g.label),
       ...deviceFamilies.value.filter((f) => deviceOn.value.includes(f.key)).map((f) => f.label)]);
@@ -761,7 +751,7 @@ const ChatPanel = {
                 }
               }
               got = await runs.read(run, r, live, {
-                calls, onCall: (slot) => writing(live, slot, calls), onMemory: () => { memoryStamp.value++; },
+                calls, onCall: (slot) => writing(live, slot, calls), onHosted: (name) => { stamps[name] = (stamps[name] || 0) + 1; },
               }, {
                 signal: ctrl.signal, window: detachWindow(),
                 onRetry: (n) => replies.say(conv.id, n ? `Connexion perdue : reprise de la réponse (essai ${n})…` : ""),
@@ -1449,12 +1439,12 @@ const ChatPanel = {
              ownImage, filePreview, openOut, writableFolder, intoFolder, outIntoFolder, previewCopied, copyPreview, models, modelGroups, modelsError, modelsLoading, modelsTitle, reloadModels, blind, unsent, unopened, imageMode, imageSizes, imageSteps, imageLoras, upscaleOpt, upscaleFactor, upscaleStrength, strengthText, upscale,
              voiceMode, asrMode, rec, toggleRecord, genMode, voiceChoices, newVoice, studioOpen, voiceSaved, voiceLang, justSpoken, onlyOne, toggleIncognito, zoom, retouch, exportMd: S.exportMd, draft, pending, streaming, status,
              settingsOpen,
-             profiles, profileNamed, saveProfile, removeProfile, useProfile, storageWarning, copying, duplicate, conflict, conflictBusy, resolveConflict, dragging, narrow, memoryOpen, memoryStamp, toggleMemory, threadComp, composer, canSend,
+             profiles, profileNamed, saveProfile, removeProfile, useProfile, storageWarning, copying, duplicate, conflict, conflictBusy, resolveConflict, dragging, narrow, side, toggleSide, panels, modulePanel, stamps, threadComp, composer, canSend,
              toggleTool, pickFiles, pickFolderFiles, closeFolder, folderReady, folderCount, attachOpen,
              toolsOpen, deviceFamilies, hostedOn, activeTools, deviceOn, toggleDevice,
              promptOpen, hiddenPrompt, hostedCost, familyCost, toolsCost, showPrompt,
-             canPick, pickFolder, generateMore, moreCount, assets, assetsOpen, assetKey, toggleAssets, locateAsset, zoomIndex, zoomGo, artifactsOpen, artifactId, openArtifact, toggleArtifacts, panelArtifacts, openLive,
-             linuxOpen, linuxOffered, toggleLinux,
+             canPick, pickFolder, generateMore, moreCount, assets, assetsOpen, assetKey, locateAsset, zoomIndex, zoomGo, artifactsOpen, artifactId, openArtifact, panelArtifacts, openLive,
+             linuxOpen, linuxOffered,
              notifyOn, toggleNotify, notifySupported: notify.supported(),
              voiceName, voiceSupported, playing, listen,
              sheet, sheetOpen, cardAct, cardView, keptView, keptAct, keptNotes, body, keptComponent, keptBelow, cardComponent, cardPlacement, cardPending, folderCtx,
@@ -1479,7 +1469,7 @@ export default ChatPanel;
     </div>
   </div>
   <div class="panel chat" v-else
-       :class="{ 'with-memory': (memoryOpen && $props.session.memory) || (artifactsOpen && current && panelArtifacts.length)
+       :class="{ 'with-side': modulePanel || (artifactsOpen && current && panelArtifacts.length)
                    || (linuxOpen && current) || (assetsOpen && assets.length),
                  'side-wide': artifactsOpen || linuxOpen || (assetsOpen && assets.length), incognito: current && current.incognito }">
     <section class="chat-main chat-loading" v-if="!current" :aria-busy="String(!loadError)">
@@ -1506,12 +1496,12 @@ export default ChatPanel;
                    :models-loading="modelsLoading" :models-title="modelsTitle" :streaming="streaming"
                    :artifacts-open="artifactsOpen" :assets-count="assets.length" :assets-open="assetsOpen"
                    :linux-offered="linuxOffered" :linux-open="linuxOpen"
-                   :memory-enabled="!!$props.session.memory" :memory-open="memoryOpen"
+                   :panels="panels" :panel-open="side"
                    :settings-open="settingsOpen" :shareable="shareable" :share-wait="streaming || serverBusy"
                    @update:model="current.model = $event"
                    @reload-models="reloadModels" @toggle-incognito="toggleIncognito"
-                   @toggle-artifacts="toggleArtifacts()" @toggle-assets="toggleAssets()"
-                   @toggle-linux="toggleLinux()" @toggle-memory="toggleMemory()"
+                   @toggle-artifacts="toggleSide('artifacts')" @toggle-assets="toggleSide('assets')"
+                   @toggle-linux="toggleSide('linux')" @toggle-panel="toggleSide"
                    @toggle-settings="settingsOpen = !settingsOpen" @share="shareOpen = true"></chat-header>
 
       <chat-settings v-if="settingsOpen" :current="current"
@@ -1610,14 +1600,14 @@ export default ChatPanel;
                      @new-voice="newVoice" @compact-now="compactNow"
                      @set-conv="(k, v) => (current[k] = v)"></chat-composer>
     </section>
-    <memory-panel v-if="memoryOpen && $props.session.memory" compact
-                  :stamp="memoryStamp" @close="toggleMemory(false)"></memory-panel>
+    <component v-if="modulePanel" :is="modulePanel.panel.component" :key="modulePanel.id" compact
+               :stamp="stamps[modulePanel.panel.tool] || 0" @close="toggleSide(modulePanel.id, false)"></component>
     <artifact-panel v-else-if="artifactsOpen && current && panelArtifacts.length"
                     :artifacts="panelArtifacts" :selected="artifactId" :folder="writableFolder" :into-folder="intoFolder"
-                    @select="artifactId = $event" @close="toggleArtifacts(false)"></artifact-panel>
+                    @select="artifactId = $event" @close="toggleSide('artifacts', false)"></artifact-panel>
     <asset-panel v-else-if="assetsOpen && assets.length" :images="assets" :selected="assetKey" :busy="streaming"
-                 @select="assetKey = $event" @retouch="retouch" @locate="locateAsset" @close="toggleAssets(false)"></asset-panel>
-    <linux-panel v-else-if="linuxOpen && current" :conv="current" @open-file="openOut" @close="toggleLinux(false)"></linux-panel>
+                 @select="assetKey = $event" @retouch="retouch" @locate="locateAsset" @close="toggleSide('assets', false)"></asset-panel>
+    <linux-panel v-else-if="linuxOpen && current" :conv="current" @open-file="openOut" @close="toggleSide('linux', false)"></linux-panel>
     <share-dialog v-if="shareOpen && current" :conv="current" :options="$props.session.share"
                   :save="saveNow" @close="shareOpen = false"></share-dialog>
     <retry-dialog v-if="retryOpen" :conv="current" :model-groups="modelGroups"

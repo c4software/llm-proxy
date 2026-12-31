@@ -1,10 +1,10 @@
-// Une partition écrite par un modèle de conversation (music/writer.js) : la
+// Une partition écrite par un modèle de conversation (modules/music/writer.js) : la
 // demande, la réponse lue, et ce que le contrôle du proxy refuse renvoyé au
 // modèle, un nombre de fois borné.
 import "./setup.mjs";
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { messages, scoreOf, write } from "../../llm_proxy/ui/web/static/music/writer.js";
+import { messages, scoreOf, write } from "../../llm_proxy/ui/web/static/modules/music/writer.js";
 
 const BRIEF = { style: "reggae", lyrics: "[Verse]\nla pluie", sung: true, wish: "", score: "" };
 const bad = { score: null, problems: [{ line: 7, text: "durée 6 au lieu de 8", fixable: false },

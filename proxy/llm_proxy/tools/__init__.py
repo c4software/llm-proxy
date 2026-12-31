@@ -231,6 +231,12 @@ def enabled(offer: Offer = Offer.API) -> list[Tool]:
                     and active(t, offer) and granted(t, rights)]
 
 
+def barred(kind) -> bool:
+    """Un outil de ce nom, ou de ce type de déclaration, est-il exclu d'une
+    conversation incognito (Tool.incognito) ? Actif ou non."""
+    return any(not t.incognito and (kind == t.name or kind in t.kinds) for t in REGISTRY)
+
+
 def lookup(name: str, owner: str | None) -> Tool | None:
     """L'outil de ce nom pour ce compte, actif ou non, dans l'ordre de
     enabled() : celui du registre (sauf l'outil d'un serveur MCP retiré de

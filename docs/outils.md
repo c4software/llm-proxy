@@ -117,6 +117,7 @@ arguments. Le reste a un défaut.
 | `kinds` | Calculé : les types qui le déclarent dans `tools` en chat/completions. Ceux de sa liaison Responses, sinon son nom |
 | `render(args, sources) -> str` | Refait le texte depuis des sources. Seulement pour un outil lié au bloc Anthropic `web_search_tool_result`, dont le client rejoue les sources et non le texte |
 | `offered` | Où l'outil est **offert**, un ensemble de `Offer` : `api` (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/tools`, `/mcp`), `web` (le chat de la page, `/ui/tools`, et les réponses des webhooks entrants). Ailleurs, il n'est ni présenté, ni listé, ni exécutable. C'est une présentation, pas une autorisation : voir [Sécurité](securite.md#extensions). Défaut : les deux |
+| `incognito` | L'outil reste-t-il dans une conversation incognito du chat ? `True` (défaut), ou `False` pour un outil qui garde ce que le modèle lui donne (`memory`) : la page ne le propose pas, le proxy le retire de la requête et refuse `POST /ui/tools/{nom}` |
 | `runs` | Où l'outil **s'exécute** : `Runs.PROXY` (défaut, son `run`) ou `Runs.BROWSER` (`BrowserTool` : la page l'exécute ; il n'a ni `run`, ni liaison, ni `timeout`, ni `max_calls`, et n'est offert qu'au `web`) |
 | `guidance` | La consigne que le chat de la page ajoute au prompt système quand l'outil est coché, en anglais : pour un outil que sa description seule ne fait pas appeler au bon moment. Figée d'un tour à l'autre. Sans effet sur un outil du navigateur (sa famille a la sienne). Défaut : `""` |
 | `settings` | Des valeurs que le prompt cite et que l'exécution applique (une borne, un délai), écrites une fois. Pour un outil du navigateur, la page les reçoit avec la déclaration. Défaut : vide |
@@ -149,8 +150,10 @@ peuvent pas prendre un nom natif, d'un moteur ou de l'autre.
   natif ; un nom déjà pris ;
 - une liaison `responses` ou `anthropic` qui n'est pas un `Responses`
   (avec ses `kinds`) ou un `Anthropic` ;
+- un `incognito` qui n'est pas un booléen ;
 - un `offered` vide ou hors de `Offer` ; pour un outil du navigateur, un
-  `offered` autre que `web`, une liaison, un `timeout` ou un `max_calls`.
+  `offered` autre que `web`, une liaison, un `timeout`, un `max_calls` ou
+  `incognito` à `False`.
 
 `register_family(family, provider="")` tient de même les familles des
 outils du navigateur : une clé de `FamilyKey` pour une famille native,

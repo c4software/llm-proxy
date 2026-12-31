@@ -8,7 +8,8 @@
   et les appels que la PAGE doit exécuter (`tool_calls` : chat/tools/),
   rassemblés morceau par morceau dans `hooks.calls` (index → {id, name,
   arguments}) ; `hooks.onCall(slot)` à chaque morceau — un artifact peut
-  mettre des minutes à s'écrire.
+  mettre des minutes à s'écrire. `hooks.onHosted(nom)` à la fin de chaque
+  appel d'un outil hébergé.
 
   readStream rend { done, finish } : `done`, le flux s'est clos par
   `[DONE]` (sinon il a été coupé en route) ; `finish`, le dernier
@@ -96,7 +97,7 @@ export function take(doc, live, hooks = {}) {
         live.tools.push({ ...ev });
         hostedCut(live);
       }
-      if (ev.name === "memory" && ev.status !== "running" && hooks.onMemory) hooks.onMemory();
+      if (ev.status !== "running" && hooks.onHosted) hooks.onHosted(ev.name);
     }
     for (const a of d.annotations || []) {
       const c = a.url_citation;

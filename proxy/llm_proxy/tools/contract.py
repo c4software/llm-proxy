@@ -325,6 +325,10 @@ class Tool:
     # l'outil est coché, si sa description ne suffit pas à le faire appeler
     # au bon moment. En anglais, figée d'un tour à l'autre ; «» = aucune.
     guidance = ""
+    # Reste-t-il dans une conversation INCOGNITO du chat de la page ? False :
+    # il garde ce que le modèle lui donne, la page ne le propose pas et le
+    # proxy l'en refuse. True : tout au plus, il relit.
+    incognito = True
     # Les membres publics qu'un outil FOURNI ajoute à l'interface (l'état
     # d'un outil MCP : son serveur, son schéma…). Un outil natif n'en a pas.
     extra: frozenset[str] = frozenset()
@@ -491,9 +495,9 @@ def faults(tool, provider: str = "") -> list[str]:
         if set(tool.offered) != {Offer.WEB}:
             out.append(f"{where} : un outil du navigateur n'est offert qu'au web")
         if tool.responses or tool.anthropic or tool.timeout is not None \
-                or tool.max_calls is not None or tool.extra:
+                or tool.max_calls is not None or tool.extra or not tool.incognito:
             out.append(f"{where} : un outil du navigateur n'a ni liaison, ni timeout, "
-                       f"ni max_calls, ni extra")
+                       f"ni max_calls, ni extra, ni incognito = False")
         # Sa description : au catalogue pour un outil natif ; écrite par
         # l'extension, qui n'écrit pas dans le catalogue.
         text = getattr(tool, "_description", None)
@@ -513,6 +517,8 @@ def faults(tool, provider: str = "") -> list[str]:
         out.append(f"{where} : `anthropic` doit être un Anthropic")
     if not isinstance(tool.settings, Mapping):
         out.append(f"{where} : `settings` doit être un dict")
+    if not isinstance(tool.incognito, bool):
+        out.append(f"{where} : `incognito` doit être un booléen")
     if not isinstance(tool.offered, (set, frozenset)) or not tool.offered \
             or not set(tool.offered) <= set(Offer):
         out.append(f"{where} : `offered` doit être un ensemble non vide de "

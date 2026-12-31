@@ -1839,6 +1839,9 @@ def test_le_registre_refuse_un_outil_hors_contrat(monkeypatch):
     class Ailleurs(Echo):
         offered = frozenset({"mobile"})             # un canal inconnu
 
+    class Texte(Echo):
+        incognito = "false"                         # vrai, pour Python
+
     class PageRun(tools.BrowserTool):               # le navigateur l'exécute
         async def run(self, args, call):
             return tools.Result("x")
@@ -1849,6 +1852,9 @@ def test_le_registre_refuse_un_outil_hors_contrat(monkeypatch):
     class PageDelai(tools.BrowserTool):
         timeout = 5
 
+    class PageIncognito(tools.BrowserTool):
+        incognito = False
+
     for tool, provider, fault in [
             (Typo(), "exemple", "membre public inconnu 'sumary'"),
             (SansRun(), "exemple", "run() non écrit"),
@@ -1857,9 +1863,11 @@ def test_le_registre_refuse_un_outil_hors_contrat(monkeypatch):
             (Etat(), "", "`extra` est réservé"),
             (Nulle(), "exemple", "`offered` doit être"),
             (Ailleurs(), "exemple", "`offered` doit être"),
+            (Texte(), "exemple", "`incognito` doit être"),
             (PageRun("p", description="x"), "exemple", "run() écrit, mais le navigateur l'exécute"),
             (PageApi("p", description="x"), "exemple", "qu'au web"),
             (PageDelai("p", description="x"), "exemple", "ni liaison, ni timeout"),
+            (PageIncognito("p", description="x"), "exemple", "ni incognito = False"),
             (tools.BrowserTool(tools.ToolName.ASK_USER, description="x"), "exemple", "un nom d'outil natif"),
             # Sa description : écrite par une extension, au catalogue pour un natif.
             (tools.BrowserTool("p"), "exemple", "écrit sa description"),

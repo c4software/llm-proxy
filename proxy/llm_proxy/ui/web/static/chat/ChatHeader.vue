@@ -2,7 +2,7 @@
 // @ts-check
 // En-tête du chat : titre, sélecteur de modèle (les profils en tête), rechargement du catalogue et
 // boutons d'ouverture des panneaux (Incognito, Artifacts, Images, Terminal,
-// Mémoire, Partager, Réglages).
+// ceux des modules, Partager, Réglages).
 export default {
   props: {
     current: { type: Object, required: true },
@@ -17,15 +17,15 @@ export default {
     assetsOpen: { type: Boolean, default: false },
     linuxOffered: { type: Boolean, default: false },
     linuxOpen: { type: Boolean, default: false },
-    memoryEnabled: { type: Boolean, default: false },
-    memoryOpen: { type: Boolean, default: false },
+    panels: { type: Array, default: () => [] },         // ceux des modules (modules/index.js)
+    panelOpen: { type: String, default: "" },           // l'id de celui qui est ouvert
     settingsOpen: { type: Boolean, default: false },
     shareable: { type: Boolean, default: false },
     shareWait: { type: Boolean, default: false },       // une réponse s'écrit, ici ou chez le proxy
   },
   emits: [
     "update:model", "use-profile", "reload-models", "toggle-incognito", "toggle-artifacts",
-    "toggle-assets", "toggle-linux", "toggle-memory", "toggle-settings",
+    "toggle-assets", "toggle-linux", "toggle-panel", "toggle-settings",
     "share",
   ],
   setup(props, { emit }) {
@@ -82,11 +82,10 @@ export default {
             title="Terminal : la VM Linux de la conversation, celle où le modèle exécute ses scripts">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7 10l3 2-3 2M12 15h5"/></svg>
       <span class="lbl">Terminal</span></button>
-    <button type="button" class="btn ghost ico-btn" v-if="memoryEnabled"
-            :aria-pressed="String(memoryOpen)" @click="$emit('toggle-memory')"
-            title="Mémoire : ce que les modèles ont retenu">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l3 3v15H6zM9 9h6M9 13h6M9 17h4"/></svg>
-      <span class="lbl">Mémoire</span></button>
+    <button type="button" class="btn ghost ico-btn" v-for="p in panels" :key="p.id"
+            :aria-pressed="String(panelOpen === p.id)" @click="$emit('toggle-panel', p.id)" :title="p.panel.title">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path :d="p.panel.icon"/></svg>
+      <span class="lbl">{{ p.label }}</span></button>
     <button type="button" class="btn ghost ico-btn share-btn" v-if="shareable"
             :disabled="shareWait" @click="$emit('share')"
             title="Partager la conversation par un lien, lisible sans compte">Partager</button>

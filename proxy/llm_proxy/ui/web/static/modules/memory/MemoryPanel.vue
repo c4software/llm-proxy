@@ -27,8 +27,8 @@
   fichier ouvert aussi s'il n'est pas en cours de modification.
 */
 import * as Vue from "vue";
-import { call } from "../lib/http.js";
-import { num, stamp as when } from "../lib/format.js";
+import { call } from "../../lib/http.js";
+import { num, stamp as when } from "../../lib/format.js";
 
 const MemoryPanel = {
   props: { compact: { type: Boolean, default: false },
@@ -227,7 +227,7 @@ export default MemoryPanel;
 </script>
 
 <template>
-  <section class="memory" :class="compact ? 'memory-side' : 'panel'" v-if="enabled">
+  <section class="split memory" :class="compact ? 'memory-side' : 'panel'" v-if="enabled">
     <header class="chat-head" v-if="compact">
       <h2>Mémoire</h2>
       <span class="dim" v-if="usage">{{ num(usage.files) }} fichier{{ usage.files > 1 ? "s" : "" }}</span>
@@ -240,9 +240,9 @@ export default MemoryPanel;
         <template v-if="usage">{{ num(usage.files) }} fichier{{ usage.files > 1 ? "s" : "" }},
           {{ num(usage.chars) }} car. sur {{ num(usage.max_chars) }}.</template></p>
     </template>
-    <div class="memory-body">
-      <aside class="memory-list">
-        <div class="memory-actions">
+    <div class="split-body">
+      <aside class="split-list">
+        <div class="split-actions">
           <button type="button" class="btn" @click="fresh">Nouveau fichier</button>
           <button type="button" class="btn ghost" v-if="compact" @click="load">Actualiser</button>
         </div>
@@ -261,7 +261,7 @@ export default MemoryPanel;
           MCP <code>/mcp</code>, ou <code>/v1/tools/memory</code>) ; on peut
           aussi créer un fichier ici.</p>
       </aside>
-      <section class="memory-editor">
+      <section class="split-detail">
         <label class="field">
           <span>Chemin</span>
           <input v-model="path" spellcheck="false" placeholder="/memories/notes.md">
@@ -282,7 +282,7 @@ export default MemoryPanel;
           <textarea v-model="content" spellcheck="false"
                     placeholder="Texte libre, en général du Markdown."></textarea>
         </label>
-        <div class="memory-actions">
+        <div class="split-actions">
           <button type="button" class="btn" :disabled="busy || (!dirty && selected !== null)"
                   @click="save">{{ renaming ? "Renommer et enregistrer" : "Enregistrer" }}</button>
           <button type="button" class="btn danger" v-if="selected !== null" :class="{ armed: confirming }"

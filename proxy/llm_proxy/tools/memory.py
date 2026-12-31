@@ -218,6 +218,7 @@ def execute(owner: str, args: dict) -> str:
 
 class MemoryTool(Tool):
     name = NAME
+    incognito = False
 
     @property
     def enabled(self) -> bool:

@@ -44,17 +44,17 @@ test("takesFiles : une famille cochée dont un outil prend des fichiers par leur
   ]) assert.equal(takesFiles(page), want, cas);
 });
 
-test("requestTools : ce que le proxy propose et que la conversation coche ; pas de mémoire en incognito", () => {
+test("requestTools : ce que le proxy propose et que la conversation coche ; en incognito, sans ceux que le proxy en exclut", () => {
   const conv = { tools: ["web_search", "memory", "absent"], incognito: true };
   const ctx = {};
-  const groups = [{ type: "web_search", tools: ["web_search", "web_fetch"], guidance: "Cherche d'abord." },
-                  { type: "memory", tools: ["memory"], guidance: "Note tout." }];
+  const groups = [{ type: "web_search", tools: ["web_search", "web_fetch"], guidance: "Cherche d'abord.", incognito: true },
+                  { type: "memory", tools: ["memory"], guidance: "Note tout.", incognito: false }];
   const got = requestTools(conv, ctx, { available: new Set(["web_search", "memory"]),
                                         families: [], groups });
   assert.deepEqual(got.hosted, ["web_search"]);
   assert.equal(got.guidance, "Cherche d'abord.", "la consigne d'un outil présenté, d'aucun autre");
   assert.deepEqual(ctx.hosted, ["web_search", "web_fetch"], "un programme du Code Mode ne joint que les outils présentés");
-  assert.deepEqual(requestTools({ ...conv, incognito: false }, {}, { available: new Set(["memory"]), families: [] }).hosted, ["memory"]);
+  assert.deepEqual(requestTools({ ...conv, incognito: false }, {}, { available: new Set(["memory"]), families: [], groups }).hosted, ["memory"]);
 });
 
 test("tours d'outils : appel fait, tour clos, tour laissé en plan rejouable", () => {
@@ -198,4 +198,13 @@ test("chronologie : les outils hébergés d'un même tour de la page s'affichent
   take(delta({ content: " Trouvé." }), solo);
   assert.deepEqual(timeline(solo).segments.map((s) => [s.content, s.tools.map((c) => c.id)]),
     [["Je cherche.", ["w"]], [" Trouvé.", []]]);
+});
+
+test("un appel d'outil hébergé fini se dit (onHosted) : le panneau de son module se relit", () => {
+  const m = { content: "", reasoning: "", tools: [], sources: [] };
+  const seen = [];
+  for (const status of ["running", "done"]) {
+    take(delta({ x_hosted_tool: { id: "m", name: "memory", status } }), m, { onHosted: (name) => seen.push(name) });
+  }
+  assert.deepEqual(seen, ["memory"]);
 });

@@ -1,0 +1,8 @@
+/* Les styles des modules (index.js), une feuille par partie. Avant la
+   coquille et le chat, assemblés par dashboard.css. */
+@import "./memory/memory.css";
+@import "./memory/side.css";
+@import "./music/music.css";
+@import "./music/library.css";
+@import "./music/score.css";
+@import "./decision/decision.css";

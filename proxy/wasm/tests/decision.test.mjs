@@ -1,10 +1,10 @@
-// L'onglet Décision : le formulaire en requête /v1/systemone (decision/form.js),
+// L'onglet Décision : le formulaire en requête /v1/systemone (modules/decision/form.js),
 // la réponse en barres, et la vue (DecisionView.vue).
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { mount, pending, reply, settle } from "./mount.mjs";
-import { toRequest, toResults } from "../../llm_proxy/ui/web/static/decision/form.js";
-import DecisionView from "../../llm_proxy/ui/web/static/decision/DecisionView.vue";
+import { toRequest, toResults } from "../../llm_proxy/ui/web/static/modules/decision/form.js";
+import DecisionView from "../../llm_proxy/ui/web/static/modules/decision/DecisionView.vue";
 
 const QUESTIONS = [
   { type: "noul", text: " Une panne ? ", options: "ignoré" },

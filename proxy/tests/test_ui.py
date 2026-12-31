@@ -301,12 +301,13 @@ def test_chat_gives_the_page_its_known_sites_with_its_calls(ui):
 
 def test_chat_offers_one_switch_per_mcp_server(ui, monkeypatch):
     """Les outils d'un serveur MCP se déclarent ensemble (`mcp:<serveur>`) :
-    un seul interrupteur pour eux, un par type pour les autres."""
+    un seul interrupteur pour eux, un par type pour les autres. Un groupe
+    reste en incognito si tous ses outils y restent."""
     from types import SimpleNamespace as T
 
     def tool(name, kinds, guidance=""):
         # Sa fonction dit avec qui elle est présentée : son groupe.
-        return T(name=name, kinds=kinds, guidance=guidance,
+        return T(name=name, kinds=kinds, guidance=guidance, incognito=name != "pulls",
                  spec=lambda present: {"name": name, "with": sorted(present)})
     found = [tool("web_search", ("web_search",)),
              tool("web_fetch", ("web_search",)),
@@ -319,10 +320,10 @@ def test_chat_offers_one_switch_per_mcp_server(ui, monkeypatch):
     assert ui.client.get("/ui/session").json()["chat"]["tools"] == [
         {"type": "web_search", "tools": ["web_search", "web_fetch"],
          "specs": [{"name": "web_search", "with": web}, {"name": "web_fetch", "with": web}],
-         "guidance": ""},
+         "guidance": "", "incognito": True},
         {"type": "mcp:github", "tools": ["issues", "pulls"],
          "specs": [{"name": "issues", "with": github}, {"name": "pulls", "with": github}],
-         "guidance": "Issues first.\n\nThen pulls."}]
+         "guidance": "Issues first.\n\nThen pulls.", "incognito": False}]
 
 
 def test_models_for_chat_or_the_whole_catalogue(ui, monkeypatch):
@@ -562,15 +563,15 @@ def test_incognito_chat_leaves_nothing_behind(ui, monkeypatch, caplog):
 
 def test_incognito_chat_never_declares_memory(ui, monkeypatch):
     """L'outil `memory` (persistant) est retiré d'une requête incognito,
-    même déclaré ; une requête ordinaire le garde."""
+    même déclaré, et lui seul ; une requête ordinaire le garde."""
     login(ui)
     everywhere(monkeypatch, C, "ENABLED", False)    # relais brut : `tools` tel quel
-    for headers, kept in (({"x-incognito": "1"}, []),
-                          ({}, [{"type": "memory"}])):
+    for headers, kept in (({"x-incognito": "1"}, [{"type": "solution"}]),
+                          ({}, [{"type": "memory"}, {"type": "solution"}])):
         ui.replies = [FakeUpstream(stream(*ANSWER_TURN))]
         chat_body = {"model": "essai/qwen", "stream": True,
                      "messages": [{"role": "user", "content": "Bonjour"}],
-                     "tools": [{"type": "memory"}]}
+                     "tools": [{"type": "memory"}, {"type": "solution"}]}
         assert ui.client.post("/ui/chat/completions", json=chat_body,
                               headers=headers).status_code == 200
         assert ui.sent[-1]["tools"] == kept

@@ -3,8 +3,8 @@
 /*
   L'application de la page : la SESSION et l'entrée, les VUES et le menu
   latéral (montée par main.js). Chaque vue est un composant dans son
-  dossier (stats/, chat/, config/, knowledge/, music/, decision/) ; lib/ : appels, formats,
-  fichiers, Markdown, thème.
+  dossier (stats/, chat/, config/, knowledge/), ou l'onglet d'un module
+  (modules/) ; lib/ : appels, formats, fichiers, Markdown, thème.
 
   La page lit d'abord /ui/session : auth active sans clé valide (401), elle
   montre l'écran d'entrée — la clé saisie part à /ui/login, qui ouvre une
@@ -26,7 +26,8 @@ import * as replies from "./chat/replies.js";
 import { useTheme } from "./lib/theme.js";
 import { knowledgeParts } from "./knowledge/parts.js";
 import { lazy } from "./lib/lazy.js";
-import { call } from "./lib/http.js";
+import { TABS } from "./modules/index.js";
+import { useTabs } from "./modules/useTabs.js";
 
 const { ref, reactive, computed, watch, onMounted, onUnmounted } = Vue;
 
@@ -35,21 +36,18 @@ const { ref, reactive, computed, watch, onMounted, onUnmounted } = Vue;
 const ConfigPanel = lazy(() => import("./config/ConfigPanel.vue"));
 const StatsView = lazy(() => import("./stats/StatsView.vue"));
 const LiveView = lazy(() => import("./stats/LiveView.vue"));
-const MusicView = lazy(() => import("./music/MusicView.vue"));
-const DecisionView = lazy(() => import("./decision/DecisionView.vue"));
 const KnowledgeView = lazy(() => import("./knowledge/KnowledgeView.vue"));
 const SetupPanel = lazy(() => import("./config/SetupPanel.vue"));
 const REFRESH = 5000;
 const HOME = "live";
 
 export default {
-  components: { ConfigPanel, StatsView, LiveView, MusicView, DecisionView, KnowledgeView, SetupPanel },
+  components: { ConfigPanel, StatsView, LiveView, KnowledgeView, SetupPanel },
   setup() {
     // ── vues ────────────────────────────────────────────────────────────
     // Activité : deux onglets, En direct (live) et Statistiques (stats).
     const views = [{ id: "live", label: "En direct" }, { id: "stats", label: "Statistiques" },
-                   { id: "chat", label: "Chat" }, { id: "music", label: "Musique" },
-                   { id: "decision", label: "Décision" },
+                   { id: "chat", label: "Chat" }, ...TABS,
                    { id: "knowledge", label: "Connaissances" },
                    { id: "config", label: "Configuration" }];
     const ACTIVITY = ["live", "stats"];
@@ -154,15 +152,9 @@ export default {
       if (/^sha-[0-9a-f]+$/.test(version)) return `${source}/commit/${version.slice(4)}`;
       return source;
     });
-    // Les modèles de décision du compte ; null : pas encore lus. Lus à part
-    // de la session (le catalogue d'un backend lent ne retient pas la page),
-    // oubliés dès que le compte change.
-    const decisionModels = ref(null);
-    watch(session, (s, old) => {
-      if (!s || s.client !== old?.client) decisionModels.value = null;
-      if (s) call("GET", "/ui/decision").then((d) => { if (session.value === s) decisionModels.value = d.models; },
-                                                 () => { if (session.value === s) decisionModels.value ??= []; });
-    });
+    // Les onglets des modules ouverts à ce compte, et celui qui est affiché.
+    const tabs = useTabs(session);
+    const tab = computed(() => TABS.find((m) => m.id === view.value));
     // La vue Connaissances n'est au menu que si un de ses outils est actif.
     const hasKnowledge = computed(() => !!session.value && knowledgeParts(session.value).length > 0);
     const needLogin = ref(false);
@@ -293,7 +285,7 @@ export default {
     });
 
     return { NEWS, convNews, views, view, visited, setView, ACTIVITY, HOME, navOpen, navCompact, chats, chatState, chatList, moreRef, searchRef, browse, openChat, tryTool,
-             newChat, session, hasKnowledge, decisionModels, needLogin, loginKey, loginError,
+             newChat, session, hasKnowledge, TABS, tabs, tab, needLogin, loginKey, loginError,
              loginBusy, login, logout, onUnauthorized, authMode, authLabel,
              inactive, setup, loadSession, health, theme, themeLabel, cycleTheme, versionLink };
   },
@@ -369,14 +361,11 @@ export default {
         <button type="button" class="nav-item" :aria-current="ACTIVITY.includes(view) ? 'page' : null"
                 @click="setView(HOME)" title="Activité" aria-label="Activité">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button>
-        <!-- La musique (session.music) : son modèle servi, ou la bibliothèque
-             d'un compte qui a déjà des morceaux. -->
-        <button type="button" class="nav-item" v-if="session.music" :aria-current="view === 'music' ? 'page' : null"
-                @click="setView('music')" title="Musique" aria-label="Musique">
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></button>
-        <button type="button" class="nav-item" v-if="decisionModels?.length" :aria-current="view === 'decision' ? 'page' : null"
-                @click="setView('decision')" title="Décision" aria-label="Décision">
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5l2 2 4-4M3 17l2 2 4-4M13 7h8M13 17.5h8"/></svg></button>
+        <template v-for="m in TABS" :key="m.id">
+          <button type="button" class="nav-item" v-if="tabs[m.id]" :aria-current="tab === m ? 'page' : null"
+                  @click="setView(m.id)" :title="m.label" :aria-label="m.label">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path :d="m.tab.icon"/></svg></button>
+        </template>
         <button type="button" class="nav-item" v-if="hasKnowledge" :aria-current="view === 'knowledge' ? 'page' : null"
                 @click="setView('knowledge')" title="Connaissances : ce que les modèles ont gardé" aria-label="Connaissances">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></button>
@@ -427,8 +416,7 @@ export default {
                 :aria-pressed="String(view === v.id)" @click="setView(v.id)">{{ v.label }}</button>
       </div>
     </template>
-    <h1 v-else-if="view === 'music'">Musique</h1>
-    <h1 v-else-if="view === 'decision'">Décision</h1>
+    <h1 v-else-if="tab">{{ tab.label }}</h1>
     <h1 v-else-if="view === 'knowledge'">Connaissances</h1>
     <h1 v-else-if="view === 'config'">Configuration</h1>
   </header>
@@ -490,16 +478,13 @@ export default {
   <live-view v-if="session && visited.live" v-show="view === 'live'"
              :active="view === 'live'" @unauthorized="onUnauthorized"></live-view>
 
-  <music-view v-if="session && session.music && visited.music" v-show="view === 'music'"
-              :active="view === 'music'" :served="session.music.served" :chat="!!(session.chat && session.chat.enabled)"
-              @unauthorized="onUnauthorized"></music-view>
-  <div class="panel login" v-if="session && !session.music && view === 'music'">
-    <p>La génération de musique n'est pas disponible sur ce proxy pour l'instant.</p></div>
-
-  <decision-view v-if="session && decisionModels?.length && visited.decision" v-show="view === 'decision'"
-                 :key="session.client || 'open'" :models="decisionModels" @unauthorized="onUnauthorized"></decision-view>
-  <div class="panel login" v-if="session && decisionModels && !decisionModels.length && view === 'decision'">
-    <p>Aucun modèle de décision n'est servi pour l'instant.</p></div>
+  <!-- Les onglets des modules (modules/). -->
+  <template v-for="m in TABS" :key="m.id">
+    <component :is="m.tab.component" v-if="session && tabs[m.id] && visited[m.id]" v-show="tab === m"
+               :key="session.client || 'open'" v-bind="tabs[m.id]" :active="tab === m"
+               @unauthorized="onUnauthorized"></component>
+    <div class="panel login" v-if="session && tabs[m.id] === null && tab === m"><p>{{ m.tab.missing }}</p></div>
+  </template>
 </div>
 </div>
 </template>

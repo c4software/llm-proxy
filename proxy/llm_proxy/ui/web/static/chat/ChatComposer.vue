@@ -65,20 +65,22 @@ export default {
     "toggle-record", "toggle-tool", "toggle-device", "show-prompt",
     "new-voice", "compact-now", "set-conv",
   ],
-  setup(_, { expose, emit }) {
+  setup(props, { expose, emit }) {
     const textarea = ref(null);
     expose({ textarea });
     // « Connecter → » : Configuration, sur l'onglet MCP (la partie ouverte
     // est un choix gardé par ce navigateur, que ConfigPanel suit).
     const configPart = VueUse.useLocalStorage("llm-proxy-config-part", "clients");
     function openMcp() { configPart.value = "mcp"; emit("update:toolsOpen", false); }
+    // Exclu d'une conversation incognito (Tool.incognito, dit par le proxy).
+    const barred = (/** @type {any} */ g) => !!props.current.incognito && !g.incognito;
     // Un serveur MCP : son nombre d'outils (la liste au survol), pas
     // leurs noms, qui allongent le menu ; un autre groupe : ses outils.
     function toolsHint(g) {
       if (!g.type.startsWith("mcp:")) return g.tools.join(", ");
       return g.tools.length === 1 ? g.tools[0] : `${g.tools.length} outils`;
     }
-    return { textarea, REASONING, num, size, kTokens: Compact.kTokens, autoAt: Compact.autoAt, charsPerToken: Compact.charsPerToken, openMcp,
+    return { barred, textarea, REASONING, num, size, kTokens: Compact.kTokens, autoAt: Compact.autoAt, charsPerToken: Compact.charsPerToken, openMcp,
              toolsHint };
   },
 };
@@ -170,12 +172,12 @@ export default {
             <p class="menu-head">Proxy</p>
             <label role="menuitemcheckbox" v-for="g in toolGroups" :key="g.type"
                    :aria-checked="String(hostedOn(g))"
-                   :title="current.incognito && g.type === 'memory' ? 'Pas de mémoire en incognito'
+                   :title="barred(g) ? 'Pas en incognito : cet outil garde ce qu’il écrit'
                      : g.type.startsWith('mcp:') ? g.tools.join(', ') : ''">
               <input type="checkbox" :checked="hostedOn(g)" @change="$emit('toggle-tool', g.type)"
-                     :disabled="current.incognito && g.type === 'memory'">
-              <span>{{ g.label }}<small>{{ current.incognito && g.type === 'memory'
-                ? "pas de mémoire en incognito" : toolsHint(g) }}<template v-if="g.specs">
+                     :disabled="barred(g)">
+              <span>{{ g.label }}<small>{{ barred(g)
+                ? "pas en incognito" : toolsHint(g) }}<template v-if="g.specs">
                 · ≈ {{ kTokens(hostedCost(g)) }} tokens</template></small></span></label>
             <a role="menuitem" class="menu-pending" v-for="n in mcpPending" :key="'mcp:' + n"
                href="#config" @click="openMcp" title="Ce serveur attend votre jeton (Configuration → MCP)">

@@ -2,10 +2,11 @@
    dans l'ordre exact de cascade). */
 @import "./styles/base.css";
 @import "./styles/stats.css";
-@import "./styles/memory.css";
+@import "./styles/split.css";
 @import "./styles/knowledge.css";
-@import "./styles/music.css";
-@import "./styles/decision.css";
+@import "./styles/solutions.css";
+@import "./styles/tab.css";
+@import "./modules/index.css";
 @import "./styles/shell.css";
 @import "./styles/chat.css";
 @import "./styles/config.css";

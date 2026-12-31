@@ -74,10 +74,10 @@ export default SolutionGraph;
       </div>
     </div>
     <div class="field chosen" ref="detail"><span ref="title" tabindex="-1">{{ label(node) }}</span>
-      <p class="memory-text" aria-live="polite">{{ node.text }}</p>
-      <div class="memory-actions" v-if="before.length"><span class="dim">Découle de</span>
+      <p class="solution-text" aria-live="polite">{{ node.text }}</p>
+      <div class="split-actions" v-if="before.length"><span class="dim">Découle de</span>
         <button type="button" class="btn ghost" v-for="n in before" :key="n.id" @click="follow(n.id)">{{ label(n) }}</button></div>
-      <div class="memory-actions" v-if="after.length"><span class="dim">Mène à</span>
+      <div class="split-actions" v-if="after.length"><span class="dim">Mène à</span>
         <button type="button" class="btn ghost" v-for="n in after" :key="n.id" @click="follow(n.id)">{{ label(n) }}</button></div>
     </div>
   </div>

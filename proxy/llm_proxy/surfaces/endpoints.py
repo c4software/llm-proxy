@@ -79,9 +79,9 @@ async def chat(request: Request, page: bool = False, raw: bytes | None = None):
     payload = parse_json(raw)
     if INCOGNITO.get() and isinstance(payload, dict) \
             and isinstance(payload.get("tools"), list):
-        # Incognito : pas de mémoire persistante, même déclarée.
+        # Incognito : pas d'outil qui garde quelque chose, même déclaré.
         kept = [t for t in payload["tools"]
-                if not (isinstance(t, dict) and t.get("type") == tools.ToolName.MEMORY)]
+                if not (isinstance(t, dict) and tools.barred(t.get("type")))]
         payload["tools"] = kept
 
     # Le chat de la page : ses outils refusés à tous ([ui].page_tools_disabled)

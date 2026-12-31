@@ -1,8 +1,8 @@
-// La partition d'un morceau (web/static/music/score.js) : ce qu'on dessine,
+// La partition d'un morceau (web/static/modules/music/score.js) : ce qu'on dessine,
 // et ce qu'une note glissée ou un tempo y changent.
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { drawn, moved, tempo, withTempo } from "../../llm_proxy/ui/web/static/music/score.js";
+import { drawn, moved, tempo, withTempo } from "../../llm_proxy/ui/web/static/modules/music/score.js";
 
 // Au format de YuE2 : une note tenue d'un groupe à l'autre, entre deux
 // groupes de l'autre voix.

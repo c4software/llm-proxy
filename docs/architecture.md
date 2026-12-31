@@ -284,7 +284,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 
 | Fichier | Rôle |
 |---|---|
-| `ui/dashboard/` | Routes `/ui/*` : entrée, session, comptes et clés, chat, mémoire et `GET /ui/knowledge/graph`. Paquet : `page`, `accounts`, `chat`, `memory`, sur un routeur commun |
+| `ui/dashboard/` | Routes `/ui/*` : entrée, session, comptes et clés, chat, mémoire. Paquet : `page`, `accounts`, `chat`, `memory`, sur un routeur commun |
 | `ui/static_files.py` | Les fichiers de la page : le build de Vite (`web/dist/`, ses `assets/` à empreinte gardés un an) et `vendor/` sous `/ui/static/` ; `/ui` sert `dist/index.html` (une page d'erreur sans build), `/share/<jeton>` `dist/share/share.html` et `/share/static/` le reste de `dist/share/` |
 | `ui/share_routes.py` | `/ui/shares`, `/ui/conversations/{id}/share` et, sans compte, `/share/<jeton>` : une conversation partagée (`storage/shares.py`) |
 | `ui/conversation_routes.py` | `/ui/conversations`, `/ui/assets` : l'historique du chat (`storage/conversations.py`) |
@@ -301,6 +301,7 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `ui/music_score.py` | La partition, au format de YuE2 : celle écrite ailleurs contrôlée et mise au format (`check`), la mélodie chantée d'un instrumental passée à l'instrument (`instrumental`), ses parties en balises (`sections`) |
 | `ui/music_routes.py` | `/ui/music` : l'onglet Musique — bornes, génération en cours, bibliothèque, lancement et annulation, contrôle d'une partition, MP3 servi au compte |
 | `ui/decision_routes.py` | `/ui/decision` : l'onglet Décision — les modèles de décision du compte (`catalog.decides`), et `/v1/systemone` relayé pour la session |
+| `ui/knowledge_routes.py` | `/ui/knowledge/graph` : le graphe des connaissances du compte (`tools/knowledge.py`) |
 | `ui/repo_routes.py` | `/ui/repos` : les sources de dépôts du compte |
 | `ui/mcp_routes.py` | `/ui/mcp` : l'onglet MCP — `probe` (l'essai de l'assistant), les serveurs personnels (`/ui/mcp/servers`), les partagés écrits dans `config.toml` (`/ui/mcp/shared/<nom>`, par `config_view.commit`) et le jeton du compte (`/ui/mcp/shared/<nom>/token`) |
 | `ui/backend_routes.py` | `/ui/backends` : les backends du compte, et ceux que d'autres partagent ; `/ui/backends/{id}/models`, son catalogue entier pour cocher ses modèles exposés |
@@ -318,8 +319,38 @@ remplacer aussi les copies importées dans ses sous-modules.
 | `ui/reminder_routes.py` | `/ui/reminders` : les rappels du compte (liste, suspension, suppression) |
 | `ui/solution_routes.py` | `/ui/solutions` : les solutions du compte (recherche, lecture, suppression) |
 | `ui/dataurl.py` | Lecture des URL `data:` envoyées par la page (images, audio) |
-| `ui/web/static/` | Les sources de la page, racine de Vite (`proxy/wasm/vite.config.mjs`) : `index.html` (l'entrée), `main.js` (monte l'application, enregistre le chat), `share.html` et `share/` (la page d'une conversation partagée, construite à part : `--mode share`), `App.vue` (session, vues, menu), composants `.vue` et modules ES par domaine — `stats/` (Activité : `LiveView.vue`, En direct ; `StatsView.vue`, Statistiques), `chat/`, `config/` (une partie par fichier), `knowledge/` (la vue Connaissances : `parts.js`, ses parties et leur composant ; `knowledgegraph.js`, la disposition pure du graphe des notes (forces refroidies jusqu'à l'arrêt, puis séparation des formes) ; `graphview.js`, les calculs purs de lisibilité à l'écran ; `solutiongraph.js`, la mise en page du graphe d'une solution), `memory/`, `music/` (l'onglet Musique : `score.js`, la partition dessinée et modifiée ; `writer.js`, écrite par un modèle), `lib/` (appels, formats, fichiers, identifiants, chargement différé, Markdown, prompts, thème) —, `dashboard.css` (qui assemble `styles/*.css` par domaine), `public/` (manifeste, icônes, copiés tels quels). Vue 3 (avec son compilateur de gabarits, pour les cartes des extensions) et VueUse 15 sont des imports (`vue`, `@vueuse/core`) |
+| `ui/web/static/` | Les sources de la page, racine de Vite (`proxy/wasm/vite.config.mjs`) : `index.html` (l'entrée), `main.js` (monte l'application, enregistre le chat), `share.html` et `share/` (la page d'une conversation partagée, construite à part : `--mode share`), `App.vue` (session, vues, menu), composants `.vue` et modules ES par domaine — `stats/` (Activité : `LiveView.vue`, En direct ; `StatsView.vue`, Statistiques), `chat/`, `config/` (une partie par fichier), `knowledge/` (la vue Connaissances : `parts.js`, ses parties et leur composant ; `knowledgegraph.js`, la disposition pure du graphe des notes (forces refroidies jusqu'à l'arrêt, puis séparation des formes) ; `graphview.js`, les calculs purs de lisibilité à l'écran ; `solutiongraph.js`, la mise en page du graphe d'une solution), `modules/` (voir [Les modules de la page](#les-modules-de-la-page)), `lib/` (appels, formats, fichiers, identifiants, chargement différé, Markdown, prompts, thème) —, `dashboard.css` (qui assemble `styles/*.css` par domaine et `modules/index.css`), `public/` (manifeste, icônes, copiés tels quels). Vue 3 (avec son compilateur de gabarits, pour les cartes des extensions) et VueUse 15 sont des imports (`vue`, `@vueuse/core`) |
 | `ui/web/dist/` | Le build de la page (`npm run build`), non versionné |
 | `ui/web/static/chat/` | `ChatPanel.vue` (avec `ChatHeader.vue`, `ChatSettings.vue`, `ChatThread.vue`, `ChatComposer.vue`, `ChatModals.vue`, `useChatModels.js`, `useChatVoice.js`, `useChatImages.js`, `useChatCards.js`, `useChatCompact.js`, `useChatTasks.js`, `useChatProfiles.js` et `ProfileSettings.vue`, `useChatRetry.js` et `RetryDialog.vue`, `ShareDialog.vue`), `api.js` (l'échange `x_history` et les outils d'une requête, règle « ajout seul »), `turn.js` (les étapes d'un tour et leur chronologie d'affichage), `store.js`, `replies.js` (les réponses en cours, une par conversation au plus : arrêt, ligne d'état, nouvelles non vues), `stream.js`, `ask.js` (une question au modèle hors du fil : résumé, partition), `attachments.js`, `images.js` ; `tools/`, les outils de la page (voir ci-dessous) ; `workspace.js` (le dossier ouvert), `artifacts.js` (le rendu isolé d'un artifact, et son pont de débogage ; pour un projet, l'aperçu d'un HTML avec le CSS et le JS du projet mis en ligne, la source colorée d'un fichier, l'archive `.zip`), `artifact-bridge.js` (la page ↔ l'artifact affiché), `diff.js`, `ArtifactPanel.vue`, `ToFolder.vue` (enregistrer dans le dossier ouvert), `LinuxPanel.vue` (le terminal de la VM Linux), `LinuxFiles.vue`, `LinuxPreview.vue` et `preview.js` (l'aperçu d'une appli web de la VM : son document isolé et son pont), `SidePanel.vue` (leur panneau commun : largeur, Large, Réseau), `voice/` (la voix : moteurs navigateur et proxy, voix clonées et leur studio, normalisation de la référence, transcription des modèles ASR), `notify.js` |
 | `ui/web/static/chat/tools/` | L'exécution des outils du navigateur (leurs déclarations : `tools/page/` du proxy) : `contract.js` (les listes `TOOL` et `FAMILY`, l'interface `PageTool`), `index.js` (le registre, qui vérifie chaque outil au chargement et y installe les déclarations de `/ui/session`, et les modules des extensions), `page/` (questions, fichiers, artifacts, dossier), `device/` (l'appareil ; `vueuse.js`, les composables VueUse des outils ; `media.js`, les flux ; `guide.js`, le guidage à l'écran, et `screenshare.js`, son partage gardé ouvert et sa fenêtre flottante, Document Picture-in-Picture), `sandbox/` (`bac.js`, le bac commun ; `files.js` ; `javascript.js`, `typescript.js`, `php.js`, `sql.js`, `postgres.js`, `sqlbase.js`, `tables.js` ; `linux.js` et `linuxvm.js`, la VM Linux ; `programs.js`, le Code Mode, dont les `tools.x()` passent par la page et `/ui/tools`) ; `text.js`, lire, chercher et retoucher un texte (artifacts et fichiers de la VM). Voir [Écrire un outil de la page](navigateur.md#écrire-un-outil-de-la-page) |
 | `ui/web/static/vendor/` | Construit par `proxy/wasm/`, non versionné : `php.js`/`php.wasm` (PHP 8.3, @php-wasm), `sql.js`/`sql.wasm` (SQLite, sql.js), `chart.js` (Chart.js), `html-to-image.js` (la capture d'un artifact), `highlight.js` (la coloration d'un artifact de code), `abcjs.js` (la partition d'un morceau, onglet Musique), `sucrase.js`, `typescript.js` (le compilateur TypeScript 6 et ses `lib.*.d.ts`), `pglite.*` et `initdb.wasm` (PostgreSQL, PGlite), `xterm.*` (le terminal) ; `linux/`, la VM Linux, construite par `proxy/linux/build.sh` |
+
+### Les modules de la page
+
+Un module est une fonction de la page que l'application ne connaît pas par
+son nom : un dossier de `ui/web/static/modules/`, avec ses composants, son
+JS et son CSS.
+
+| Module | Ce qu'il inscrit | Fichiers |
+|---|---|---|
+| `music/` | l'onglet Musique | `MusicView.vue` (`useLibrary.js`, la bibliothèque et la génération en cours ; `usePlayer.js`, l'écoute), `ScoreDialog.vue` (`score.js`, la partition dessinée et modifiée ; `writer.js`, écrite par un modèle) ; `music.css`, `library.css`, `score.css` |
+| `decision/` | l'onglet Décision | `DecisionView.vue`, `form.js` (la requête et ses réponses) ; `decision.css` |
+| `memory/` | une partie de Connaissances et un panneau latéral du chat | `MemoryPanel.vue` ; `memory.css`, `side.css` (dans le chat) |
+
+Son `index.js` le déclare : un onglet du menu (`tab`), une partie de la vue
+Connaissances (`part`), un panneau du chat (`panel`), un au moins. Les champs
+de chacun sont décrits en tête de `modules/index.js`. `App.vue`,
+`knowledge/parts.js` et `chat/ChatPanel.vue` montrent ce qui est inscrit.
+
+Pour en ajouter un :
+
+1. son dossier `modules/<id>/`, avec un `index.js` ;
+2. sa ligne dans `MODULES` (`modules/index.js`), qui donne aussi l'ordre des
+   onglets ;
+3. l'import de ses feuilles dans `modules/index.css`. Leurs classes sont
+   préfixées par l'identifiant du module ; ce que plusieurs vues partagent
+   est dans `styles/` (`tab.css`, un onglet en colonnes ; `split.css`, une
+   liste et son détail).
+
+Un module n'importe pas un autre module : il se sert de `lib/` et de
+`chat/`. Ses routes sont côté proxy, dans `ui/`, inscrites par `app.py`.

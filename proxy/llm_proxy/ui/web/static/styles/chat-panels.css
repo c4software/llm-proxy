@@ -74,13 +74,13 @@
 .guide-panel .guide-shot img { max-height: 55vh; }
 
 /* ── Chat : panneau des artifacts (chat/ArtifactPanel.vue) ── */
-.chat.with-memory.side-wide { grid-template-columns: minmax(0, 1fr) minmax(360px, 46%); }
+.chat.with-side.side-wide { grid-template-columns: minmax(0, 1fr) minmax(360px, 46%); }
 /* Plein écran (useFullscreen) : le panneau occupe l'écran, sur le fond de la page. */
 /* Le modèle teste l'artifact (artifact-bridge.js). */
 .artifact-inspect { margin: 0; padding: 6px 12px; font-size: 12.5px; color: var(--accent); background: var(--accent-soft); }
 .artifact-side:fullscreen { background: var(--bg); width: 100vw !important; height: 100vh; max-width: none; }
 /* La largeur tirée par la poignée (ArtifactPanel) : la colonne suit le panneau. */
-.chat.with-memory.side-wide:has(.artifact-side.sized) { grid-template-columns: minmax(280px, 1fr) auto; }
+.chat.with-side.side-wide:has(.artifact-side.sized) { grid-template-columns: minmax(280px, 1fr) auto; }
 .artifact-side { position: relative; }
 .artifact-side.sized { max-width: calc(100vw - 16px); }
 .artifact-resize {
@@ -97,7 +97,7 @@
   display: flex; flex-direction: column; min-width: 0; min-height: 0;
   border-left: 1px solid var(--line); background: var(--panel);
 }
-.chat.with-memory.side-wide:has(.artifact-side.wide) { grid-template-columns: minmax(280px, 32%) minmax(0, 1fr); }
+.chat.with-side.side-wide:has(.artifact-side.wide) { grid-template-columns: minmax(280px, 32%) minmax(0, 1fr); }
 .artifact-warn {
   padding: 12px 14px; border-bottom: 1px solid var(--line); font-size: 13px;
   background: var(--accent-soft); display: flex; flex-direction: column; gap: 10px;
@@ -233,18 +233,18 @@
 /* Pleine page (SidePanel.vue) : le panneau couvre toute la fenêtre — menu,
    barre du haut et fil dessous ; son en-tête reste, de quoi en sortir.
    Le terminal (z-index 7, plus loin dans <body>) passe dessus. */
-.chat.with-memory .artifact-side.page {
+.chat.with-side .artifact-side.page {
   position: fixed; z-index: 7; inset: 0; height: 100dvh; border-left: 0;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 .artifact-side.page .artifact-resize { display: none; }
 @media (max-width: 1100px) {
-  .chat.with-memory.side-wide { grid-template-columns: minmax(0, 1fr); }
-  .chat.with-memory .artifact-side {
+  .chat.with-side.side-wide { grid-template-columns: minmax(0, 1fr); }
+  .chat.with-side .artifact-side {
     position: absolute; z-index: 6; inset: 0 0 0 auto; width: min(96%, 720px);
     box-shadow: 0 10px 40px rgb(0 0 0 / .18);
   }
-  .chat.with-memory .artifact-side.page { width: auto; box-shadow: none; }
+  .chat.with-side .artifact-side.page { width: auto; box-shadow: none; }
 }
 /* Panneau étroit : ses boutons passent sous le titre plutôt que d'en sortir
    (Pleine page et Fermer compris). */
@@ -411,12 +411,6 @@ button.link.danger { color: var(--err); }
 .voice-studio .small { font-size: 12px; }
 .studio-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .studio-head .icon { margin-left: auto; }
-:is(.voice-studio, .music, .decision) .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-:is(.voice-studio, .music, .decision) .seg button { font: inherit; font-size: 13px; padding: 4px 12px; background: none; border: 0;
-  color: var(--ink); cursor: pointer; }
-:is(.voice-studio, .music, .decision) .seg button + button { border-left: 1px solid var(--line); }
-:is(.voice-studio, .music, .decision) .seg button[aria-pressed="true"] { background: var(--track); font-weight: 600; }
-:is(.voice-studio, .music, .decision) .seg button:disabled { opacity: .45; cursor: default; }
 .studio-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 13px; }
 .studio-bar input[type=text] { flex: 1 1 220px; width: auto !important; }
 .studio-bar .spinner { width: 13px; height: 13px; vertical-align: -2px; }
