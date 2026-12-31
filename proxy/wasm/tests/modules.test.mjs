@@ -13,6 +13,7 @@ import { useTabs } from "../../llm_proxy/ui/web/static/modules/useTabs.js";
 const { default: ConfigPanel } = await import("../../llm_proxy/ui/web/static/config/ConfigPanel.vue");
 const { default: IncomingWebhooks } = await import("../../llm_proxy/ui/web/static/modules/webhooks/IncomingWebhooks.vue");
 const { default: WebhooksPart } = await import("../../llm_proxy/ui/web/static/modules/webhooks/WebhooksPart.vue");
+const { default: RemindersPart } = await import("../../llm_proxy/ui/web/static/modules/reminders/RemindersPart.vue");
 const DIR = join(import.meta.dirname, "../../llm_proxy/ui/web/static/modules");
 
 test("un dossier par module, inscrit une fois, et chacune de ses feuilles de style", () => {
@@ -86,4 +87,12 @@ test("Webhooks : les entrants et les sortants partagent listes, erreur et deuxi�
   entrants.saveIn();
   await reply("POST", "/ui/webhooks/in", { error: { message: "nom déjà pris" } }, 409);
   assert.match(hooks.error, /nom déjà pris/);
+});
+
+test("Rappels : « Actualiser » relit la liste", async () => {
+  const { panel } = mount(RemindersPart);
+  await reply("GET", "/ui/reminders", { reminders: [] });
+  panel.load();
+  await reply("GET", "/ui/reminders", { reminders: [{ id: "r" }] });
+  assert.deepEqual(panel.list.value, [{ id: "r" }]);
 });

@@ -55,7 +55,7 @@ const RemindersPart = {
       } catch (e) { error.value = e.message; }
     }
     onMounted(load);
-    return { list, max, perDay, error, armed, state, pause, remove, when };
+    return { list, max, perDay, error, armed, load, state, pause, remove, when };
   },
 };
 export default RemindersPart;
